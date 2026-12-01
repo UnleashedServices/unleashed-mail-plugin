@@ -1,7 +1,8 @@
 # COREDEV-3527 — The plan gate's Gemini arm runs Gemini 4 Neon xhigh through the Antigravity CLI; the `gemini` CLI stays as the owner's fallback
 
-**Status:** Planning, revision 2. Round 1: gemini (`gemini-3.1-pro-preview`) `APPROVE` (Q1: 0, Q2: 0); codex
-`REQUEST_CHANGES` (Q1: 6, Q2: 3). Not gated, not implemented.
+**Status:** Planning, revision 3. Round 1: gemini (`gemini-3.1-pro-preview`) `APPROVE` (Q1: 0, Q2: 0); codex
+`REQUEST_CHANGES` (Q1: 6, Q2: 3). Round 2: gemini `REQUEST_CHANGES` (Q1: 3 — one declined with a measurement, two
+adopted); codex `REQUEST_CHANGES` (Q1: 2, Q2: 2). Not gated, not implemented.
 **Created:** 2026-12-01 · **Last updated:** 2026-12-01
 **Ticket:** COREDEV-3527 (Task, High; Epic COREDEV-2485). Relates to COREDEV-2887, COREDEV-2607, COREDEV-2645.
 **Branch / worktree:** `feat/COREDEV-3527-agy-neon-arm`, cut from `origin/alpha` at `617b193` (plugin 2.8.36).
@@ -44,6 +45,37 @@ Implementation follows only after both approve. The new backend runs live only t
      clone's adapter, keeping the XHigh expectations, and requires the `.agylog` to show the High label; L4's positive
      control is a direct agy run with the F13 grant, not the adapter.
   On §8 both arms recommended the same answers; they are now decisions (§8).
+- **Round 2 (revision 2), codex `REQUEST_CHANGES`, Q1: 2, Q2: 2.** It confirmed round-1 findings 3–9 closed and 1–2
+  open; all four adopted in revision 3:
+  1. **(Q1) The probe's unknown model id could resolve** — as a custom model in the operator's settings, or under a
+     changed resolver — so the probe itself could run a turn under the grants it exists to catch, and detecting the
+     turn afterwards proves nothing. **Fix (§2.2 item 7, F25):** the probe keeps the review's own model and passes an
+     EFFORT outside the CLI's enum (`--effort unleashed-mail-settings-probe`). Measured: rc 1, `invalid --effort …
+     (valid: low, medium, high, xhigh, max)`, the posture already logged, no turn; no model, custom ones included, can
+     make an out-of-enum effort valid. **Cell:** A2b asserts the probe's argv.
+  2. **(Q1) A symlink in a kept PATH directory can point a utility into a temporary root**, e.g. `~/bin/grep ->
+     /private/tmp/grep`, and the harness runs `grep`, `sed`, `diff` … after the fingerprints; the agy resolver checked
+     reviewed roots but not temporary targets. **Fix (§2.3):** on the antigravity backend the system directories
+     (`/usr/bin:/bin:/usr/sbin:/sbin`) come FIRST on PATH, and every command the harness or its fingerprints run after
+     the review must resolve (`type -P`) to a file in a directory the invoking user cannot write; agy's resolved file
+     must lie outside the temporary roots. **Cell:** A8b gains the symlinked `grep` with a protected-file witness.
+  3. **(Q2) agy's own process group escaped the PTY wrapper's timeout cleanup**, which signals only the adapter and
+     the adapter's group. **Fix (§2.2 item 11):** every exit path and SIGTERM/SIGHUP/SIGINT kill and reap (bounded)
+     every CLI group the adapter started, and each run's group is swept when its leader exits. **Cell:** A11.
+  4. **(Q2) The shared PATH filter would break the fallback's fixtures**, whose stubs live under `mkdtemp()`, and a
+     broken fixture reads as a killed mutant. **Fix (§2.3, §3 items 2b and 11):** the PATH changes apply to the
+     antigravity backend only (the gemini-cli reviewer has no shell, so its entries keep today's rule and its suites
+     their fixtures), and both mutation tables first run their cells unmutated and abort unless that baseline passes.
+- **Round 2 (revision 2), gemini `REQUEST_CHANGES`, Q1: 3.**
+  1. **(Q1, declined on a measurement; moot in revision 3)** "agy logs no `Resolving model <id>` for an unresolvable
+     id, so the probe always fails." Measured: the unknown-id probe's log carried `Resolving model
+     unleashed-mail-settings-probe` (twice) before `invalid model selection`. Revision 3's probe no longer asserts a
+     resolve line.
+  2. **(Q1, adopted)** `python3` is a shell function in the arm (`reviewer-env.sh`), so `command -v python3` names the
+     function, not a file. **Fix (§2.3):** executables are resolved with `type -P`.
+  3. **(Q1, adopted)** The `DEFAULT_MODEL` `sed` pattern cannot read a label with spaces and parentheses. **Fix (§2.4,
+     §3 item 10):** the label has its own pattern, `^DEFAULT_MODEL_LABEL="([A-Za-z0-9][A-Za-z0-9 ._()-]*)"$`, and
+     `test_doc_gates` requires the harness line to match it.
 
 ## 0. The goal, the owner's decisions, and what "done" means
 
@@ -203,7 +235,10 @@ arm and not a Codex replacement**; this plan changes the Google arm only.
   `--model gemini-4-neon-xhigh --effort low`) exits rc 1 in about 1.5 s with `invalid model selection`, and its log has
   ALREADY recorded `Language server version`, `applyUserSettings: stored shared config permissions: allow=2 …`,
   `CLI settings initialized: permissions=…, toolPermission=…`, `enabling terminal sandbox`, `applying agent mode plan`
-  and `authMethod=consumer` — everything the posture assertions read — before any model call.
+  and `authMethod=consumer` — everything the posture assertions read — before any model call. **An out-of-enum
+  effort fails the same way regardless of the model** (round 2): `--model gemini-4-neon-xhigh --effort not-an-effort`,
+  and an unknown id with it, each exited rc 1 with `invalid --effort "not-an-effort" (valid: low, medium, high,
+  xhigh, max)`, five posture lines logged and no turn started.
 
 ## 2. Design
 
@@ -255,8 +290,9 @@ NOTHING — and its structure (`_redirect_stderr`, `_resolve_cli`, bounded reads
    effort it passes always restates the id (F10). Which model may run is the harness's rule (§2.1), applied before
    the adapter is invoked; the preflight passes the same two literals.
 3. **The binary.** The one name `agy` is resolved on PATH exactly as `_resolve_cli` resolves `gemini`: absolute
-   entries only, each candidate's realpath outside the working directory and every `--reviewed-root`, and the realpath
-   is what runs (argv[0] keeps the PATH name). This is the single shipped line naming the CLI (§3 item 9).
+   entries only, each candidate's realpath outside the working directory and every `--reviewed-root` AND outside every
+   temporary root (round 2, codex Q1: a symlink there could be replaced between rounds), and the realpath is what runs
+   (argv[0] keeps the PATH name). This is the single shipped line naming the CLI (§3 item 9).
 4. **An allowlisted environment, built from nothing.** `HOME`, `USER`, `LOGNAME`, `PATH`, `TMPDIR`, `LANG`, `LC_ALL`,
    `LC_CTYPE` when set, plus `PYTHONDONTWRITEBYTECODE=1` (a reviewer-run Python must not write bytecode into the
    copy). Nothing else — no token variable, API key, proxy or `GEMINI_*`/`AGY_*`/`GOOGLE_*` setting reaches agy or
@@ -274,15 +310,16 @@ NOTHING — and its structure (`_redirect_stderr`, `_resolve_cli`, bounded reads
    once and refuses the run:** a delegate's model is not asserted anywhere (F3; the replay's conversation records map
    sub-agent tiers to Hydrogen), so its contribution cannot be attributed to Neon. Observing the event does not prove
    the delegate had not started; the group kill is what stops its descendants, and the run is refused either way.
-7. **Before the review: a settings probe (round 1, codex Q1).** A grant that widens the reviewer (F13, F16) acts the
-   moment the review starts, so finding it afterwards cannot undo what it allowed. The adapter therefore first runs
-   agy with the review's exact environment, working directory and argv except `--model unleashed-mail-settings-probe`
-   (an id agy cannot resolve; no `--effort`) and `--log-file <leaf>.agylog.probe`, with a fixed one-line prompt. agy
-   exits rc 1 before any model turn and has already logged the posture (F25). Measured in stream-json: no `init` event
-   and exactly one `result` event, `status: "ERROR"`, `finished_reason: "error"`, `error` beginning `invalid model
-   selection`. The probe must show exactly that, plus `Resolving model unleashed-mail-settings-probe` in its log and
-   every posture assertion of item 9 (grants, permission settings, sandbox, plan mode, version) passing. A probe that
-   ran a model turn (an `init` event, a `SUCCESS` result, any `step_update`) refuses — an agy that stopped
+7. **Before the review: a settings probe (round 1, codex Q1; round 2, codex Q1).** A grant that widens the reviewer
+   (F13, F16) acts the moment the review starts, so finding it afterwards cannot undo what it allowed. The adapter
+   therefore first runs agy with the review's exact environment, working directory and argv except `--effort
+   unleashed-mail-settings-probe` — an effort outside the CLI's enum, which no model (a custom one included) can
+   satisfy, so selection fails deterministically — `--log-file <leaf>.agylog.probe` and a fixed one-line prompt. agy
+   exits rc 1 before any model turn, having already logged the posture (F25). Measured in stream-json: no `init` event
+   and exactly one `result` event, `status: "ERROR"`, `finished_reason: "error"`, `error` containing `invalid --effort
+   "unleashed-mail-settings-probe"`. The probe must show exactly that, rc ≠ 0, and every posture assertion of item 9
+   (grants, permission settings, sandbox, plan mode, version) passing. A probe that ran a model turn (an `init`
+   event, a `SUCCESS` result, any `step_update`) refuses as well — an agy that stopped
    hard-failing an unknown model must not be driven by this adapter until it is re-measured. Only a passing probe is
    followed by the review; the review's own log is asserted again afterwards (item 9). The probe reads no reviewed
    content (its prompt is fixed) and spends no model call.
@@ -316,6 +353,14 @@ NOTHING — and its structure (`_redirect_stderr`, `_resolve_cli`, bounded reads
 10. **On success** it appends one line to `.diag` — `GEMINI ARM BACKEND antigravity version=<v> model=<id>
    label="<label>" auth=<authMethod> hooks=<n> tools=<name:count,…> conversation=<id>` (no email) — normalizes the
    response's CRLF and lone CR to LF, prints it with a trailing newline, and exits 0.
+11. **No CLI process outlives the adapter (round 2, codex Q2).** Each run (the probe, the review) starts in its own
+    process group, so the adapter can kill a delegate without killing itself — which also puts it beyond the PTY
+    wrapper's cleanup, which signals only the adapter and the adapter's group. So: when a run's leader exits, its group
+    is swept (a language server or delegate it left behind is killed); and on EVERY exit of the adapter — success,
+    refusal, exception — and on SIGTERM, SIGHUP or SIGINT (how the wrapper's timeout ladder stops it), every group the
+    adapter started and has not swept is killed and reaped, bounded at 5 s per run. A SIGKILL to the adapter itself
+    cannot be caught; the wrapper sends SIGTERM first and waits its grace period, and agy's own `--print-timeout`
+    ends a run that outlives both.
 
 ### 2.3 Harness changes (`isolated-gemini-review.sh`)
 
@@ -333,10 +378,8 @@ the refusal echo and the anchored verdict. Backend-specific:
      `realpath($TMPDIR)`) — F15. Under `~` the sandbox denies writes, so a reviewer command cannot rewrite its own
      transcript, a sidecar, the live checkout, or the plugin's scripts for a later round. (The disposable copy stays
      under `$TMPDIR`; the sandbox denied writes to it as the workspace, and the fingerprint is the guarantee.)
-     **The verifier's executables too (round 1, codex Q1):** the post-run fingerprints run `python3` and `git`
-     through PATH, so the realpaths of the `python3` and `git` the harness resolves must also lie outside every
-     temporary root; and `reviewer-env.sh` (below) drops temporary PATH entries for every entrypoint, so a planted
-     executable there is never reached. The sandbox denies writes to the other PATH directories measured (F15).
+     **The verifier's executables too (rounds 1 and 2, codex Q1):** every command the harness runs after the review
+     must resolve into a directory the user cannot write — see the PATH and command-list bullets below.
   2. **Instruction files are neutralized in the copy, not refused (F17).** Every entry at any depth whose name,
      case-insensitively, is `AGENTS.md`, `GEMINI.md` or `CLAUDE.md`, or is a directory named `.agents`, `.agent`,
      `_agents` or `_agent`, is renamed to `<name>.unleashed-review`; an existing entry at a destination name refuses
@@ -353,11 +396,23 @@ the refusal echo and the anchored verdict. Backend-specific:
   --print-timeout "$((TIMEOUT-60))" --diagnostics "$OUT.diag" --agy-log "$OUT.agylog" --reviewed-root "$REPO" --
   "Read and follow $TREE/$PROMPT_REL"`, with `TIMEOUT` already validated (§2.1). (The option order differs from the
   gemini-cli launch so each mutation anchor still matches exactly once.)
-- **`reviewer-env.sh`, for both backends:** besides relative and in-checkout entries, PATH also drops every entry whose
-  physical path lies under a temporary root (`/tmp`, `/private/tmp`, `/var/tmp`, `/private/var/tmp`, `/var/folders`,
-  `/private/var/folders`, the physical `$TMPDIR`). A reviewer command can write there (F15); nothing the arm runs may
-  be found there. This changes nothing for the gemini-cli backend's reviewer, which has no shell, and closes the same
-  path for any future one.
+- **`reviewer-env.sh`, on the antigravity backend** (it reads `UNLEASHED_GEMINI_BACKEND` when sourced; rounds 1 and 2,
+  codex): PATH starts with the system directories that exist among `/usr/bin`, `/bin`, `/usr/sbin`, `/sbin` (root-owned
+  — neither the user nor a reviewer command can write them), followed by the remaining entries, from which, besides
+  relative and in-checkout entries, every entry whose physical path lies under a temporary root (`/tmp`,
+  `/private/tmp`, `/var/tmp`, `/private/var/tmp`, `/var/folders`, `/private/var/folders`, the physical `$TMPDIR`) is
+  dropped. So every standard utility resolves from a system directory, and agy (`~/.local/bin`, which the sandbox
+  denies writing, F15) from the rest. On the gemini-cli backend PATH keeps today's rule: its reviewer has no shell, and
+  its suites keep their stubs under `mkdtemp()` (round 2, codex Q2). Under the new PATH the harness's `exec bash`
+  resolves to macOS's `/bin/bash` 3.2; the arm's scripts use no bash-4 construct (checked; the A-cells run under it).
+- **Every command the harness runs after the review resolves into a directory the user cannot write** (round 2, codex
+  Q1). The location helper (below) resolves each of `python3 git grep sed tail tr wc diff find stat sort ls readlink
+  realpath dirname env rm` with `type -P` — never `command -v`, because `python3` is a shell function in the arm (round
+  2, gemini) — and refuses unless its realpath's directory is not writable by the invoking user and lies outside every
+  temporary root. The list is the external commands of the harness's post-run section and of `tree-fingerprint.sh`; a
+  new one must be added to it (a §4 cell greps for externals not on the list).
+- **One location rule, one file:** `scripts/review/antigravity-location.py` implements item 1 and the two bullets
+  above; the harness and the preflight both call it before anything is launched.
 - **The summary line** gains `BACKEND=<backend>`; `MODEL=` stays.
 - **The default timeout stays 1800 s.** Measured Neon reviews took 699–984 s.
 
@@ -370,8 +425,9 @@ adapter, so the antigravity ping runs the full §2.2 assertion set, settings pro
 non-Neon model fail the preflight before any review is spent. **On the antigravity backend the ping's evidence is
 protected (round 1, codex Q2):** the ping transcript, its `.diag` and both logs are created under a per-run directory
 inside the transcript store's parent (`${XDG_STATE_HOME:-$HOME/.local/state}/unleashed-mail/preflight/`), never under
-`$TMPDIR`, and the §2.3 location rule is applied to it first; only the ping's empty working directory stays a scratch
-directory. The gemini-cli branch keeps today's `$TMPDIR` ping, which `test_doc_gates` pins. The antigravity ping prompt is "This is a connectivity check, not a planning task: do not create a plan, an
+`$TMPDIR`, and `antigravity-location.py` is applied to it first; only the ping's empty working directory stays a
+scratch directory. The label is read with its own pattern, `^DEFAULT_MODEL_LABEL="([A-Za-z0-9][A-Za-z0-9 ._()-]*)"$`
+(round 2, gemini: the model pattern admits no space or parenthesis), and an empty read fails the preflight naming it. The gemini-cli branch keeps today's `$TMPDIR` ping, which `test_doc_gates` pins. The antigravity ping prompt is "This is a connectivity check, not a planning task: do not create a plan, an
 artifact or a file, and do not call any tool. Reply with exactly the single word: pong". Healthy stays a whole-answer
 `(?i)pong[.!]?`. If a run is otherwise clean and answers with a plan artifact (F11), the preflight retries ONCE and says
 so; a second miss is unavailable. The `gemini-cli` branch is today's code.
@@ -426,7 +482,10 @@ and MCP list minimal. The arm REFUSES only where configuration widens the review
 2. `scripts/review/isolated-gemini-review.sh` (§2.3): the selector, the three literals, the timeout check, the
    antigravity branch, the `.model` third field, `BACKEND=` on the summary. The gemini-cli branch is today's code moved
    under the selector (shell lines gain one level of indentation; heredoc bodies are byte-identical).
-2b. `scripts/review/reviewer-env.sh` (§2.3): temporary PATH entries are dropped, for every entrypoint that sources it.
+2b. `scripts/review/reviewer-env.sh` (§2.3): on the antigravity backend only, system directories first and temporary
+    PATH entries dropped; the gemini-cli backend's PATH rule is unchanged.
+2c. **New** `scripts/review/antigravity-location.py` (§2.3): the location rule and the command-list check, called by the
+    harness and the preflight. Python 3.9-safe; added to both `py_compile` lists.
 3. `scripts/review/preflight-gemini.sh` (§2.4).
 4. `scripts/review/capture-gemini-review.sh`: before allocating, it refuses an unknown `UNLEASHED_GEMINI_BACKEND` and a
    timeout that is not `^[1-9][0-9]{0,4}$` (§2.1), so neither consumes a leaf. The interface is unchanged; its
@@ -454,8 +513,9 @@ and MCP list minimal. The arm REFUSES only where configuration widens the review
    only through the harness.
 10. `scripts/tests/test_doc_gates.py`: the model-literal gate widens its regex to `gemini-\d+(?:\.\d+)?-[a-z]+…` so a
     Neon id is seen, adds a label pattern (`Gemini \d+ \w+ \(`), scans the new adapter and the preflight for both
-    (none allowed), and requires exactly one `^DEFAULT_MODEL=`, one `^DEFAULT_MODEL_LABEL=` and one `^FALLBACK_MODEL=`
-    in the harness; the skill-description pin follows the new description.
+    (none allowed), and requires exactly one `^DEFAULT_MODEL=`, one `^DEFAULT_MODEL_LABEL=` — matching the preflight's
+    label pattern (§2.4) — and one `^FALLBACK_MODEL=` in the harness; the skill-description pin follows the new
+    description.
 11. **Existing suites, migrated deliberately.** Every suite that runs the harness or preflight on the default path —
     `test_gemini_cli_arm`, `test_gemini_reviews_the_bound_plan`, `test_end_to_end_gate`,
     `test_isolated_harness_preconditions`, `test_m5_path_contract`, `test_capture_prompt_binding`,
@@ -463,8 +523,11 @@ and MCP list minimal. The arm REFUSES only where configuration widens the review
     backend, now the fallback, or backend-agnostic machinery that §4 re-asserts on the antigravity backend), reads
     `FALLBACK_MODEL` where it read `DEFAULT_MODEL` for the gemini CLI, and expects the third `.model` field. Each also
     puts a fail-loud DECOY `agy` (prints `DECOY`, exits 99) ahead of the inherited PATH, so a dropped pin fails
-    instead of reaching the operator's real `~/.local/bin/agy`. `mutate_gemini_cli_arm.py` anchors are re-checked
-    (each must still match exactly once) and the table re-run.
+    instead of reaching the operator's real `~/.local/bin/agy`. Because §2.3's PATH changes apply to the antigravity
+    backend only, these suites' stubs under `mkdtemp()` are still found; each positive control already asserts its
+    stub was called. `mutate_gemini_cli_arm.py` anchors are re-checked (each must still match exactly once), and the
+    runner gains a BASELINE step (round 2, codex Q2): it first runs every cell the table names, unmutated, and aborts
+    unless they pass, so a broken fixture can never be scored as a killed mutant. The new table has the same step.
 12. **New** `scripts/tests/test_antigravity_arm.py` (§4 A-cells) with an inline stub `agy` (`-I` shebang) that writes
     `--log-file` and emits stream-json. **It is steered by a sibling fixture file**, `agy-stub-case.json` beside the
     stub, which each test writes before a run (round 1, codex Q1): the production allowlist strips every steering
@@ -499,11 +562,14 @@ byte reach the transcript shows up as an extracted approval.
   `Propagating … label="Gemini 4 Neon (XHigh)"` inside a monitor `reason="…"` beside a genuine High label; a non-JSON
   line; a line over the cap. **agy exiting 3 yields adapter exit 4 and harness exit 4, never 3.** Mutants: drop each
   check (each named case reds on its own reason); compare labels on substring; return agy's status.
-- **A2b, the settings probe runs first and gates the review.** The stub distinguishes the probe by its model id. A
-  probe log carrying `allow=2`, a project grant, a non-proceed-in-sandbox posture, no sandbox line or an old version →
-  exit 4 with the reason, and the stub records NO review invocation; a probe that ran a turn (an init event, or a
-  `SUCCESS` result) → exit 4, no review; a passing probe → the review runs. Mutants: skip the probe; run the review
-  when the probe fails; assert the probe's posture only after the review.
+- **A2b, the settings probe runs first and gates the review.** The stub recognises the probe by its effort. The
+  probe's argv is the review's with exactly `--effort unleashed-mail-settings-probe` and its own log file (same model,
+  settings, mode, sandbox flag, environment and working directory). A probe log carrying `allow=2`, a project grant, a
+  non-proceed-in-sandbox posture, no sandbox line or an old version → exit 4 with the reason, and the stub records NO
+  review invocation; a probe that ran a turn (an init event, or a `SUCCESS` result) or failed for another reason (an
+  error not naming the invalid effort) → exit 4, no review; a passing probe → the review runs. Mutants: skip the
+  probe; run the review when the probe fails; give the probe an in-enum effort; assert the probe's posture only after
+  the review.
 - **A3, the transcript is the response, normalized.** CRLF, lone CR, no trailing newline, ANSI escape; a response that
   ECHOES the template line `VERDICT: <APPROVE|APPROVE_WITH_NOTES|REQUEST_CHANGES>` yields `VERDICT=<none — FAILED
   REVIEW>`, and stderr's APPROVE never appears. The summary line reports the response's own verdict and
@@ -528,11 +594,16 @@ byte reach the transcript shows up as an extracted approval.
   refuses (exit 1, nothing launched). Mutants: drop the rename; follow symlinks.
 - **A8, the location rule.** Leaf directory, live checkout or `scripts/` under `$TMPDIR` or `/private/tmp` → exit 1,
   no launch; under `$HOME/.cache/...` → runs.
-- **A8b, nothing the arm runs is found in a temporary root (round 1, codex Q1).** A PATH whose first entry is a
-  directory under `$TMPDIR` holding planted `python3`, `git` and `agy` that write a witness: the round completes and
-  the witness is never written (the entry was dropped); a `python3` or `git` that resolves into a temporary root
-  through a symlink in a kept directory → exit 1 naming it. Mutants: keep temporary PATH entries; skip the
-  executables' check.
+- **A8b, nothing the arm runs comes from where a reviewer could write (rounds 1 and 2, codex Q1).** (a) A PATH whose
+  first entry is a directory under `$TMPDIR` holding planted `python3`, `git`, `grep` and `agy` that write a witness:
+  the round completes and no witness is written. (b) A kept directory under `$HOME` placed BEFORE the system
+  directories in the caller's PATH, holding `grep -> $TMPDIR/grep` (a script that would overwrite a protected witness
+  file): the system `grep` is used (system directories come first), and the witness is untouched. (c) With the
+  system directories removed from the caller's PATH, so `grep` resolves only through that symlink → exit 1 naming
+  `grep` and its target, nothing launched. (d) An `agy` reached only through a symlink into `$TMPDIR` → exit 4, "no
+  executable Antigravity CLI". (e) A source check: every external command in the harness's post-run section and in
+  `tree-fingerprint.sh` is on the helper's list. Mutants: keep temporary entries; drop the system-first order; skip
+  the command-list check; skip agy's temporary-root check.
 - **A9, backend selection.** Default → antigravity (the antigravity stub called, the gemini stub not); `gemini-cli`
   → the reverse, with `FALLBACK_MODEL`; an unknown value → exit 1 at the capture wrapper, with NO leaf allocated;
   `MODEL`/the sixth operand ≠ `DEFAULT_MODEL` on antigravity → exit 1; `.model` =
@@ -541,6 +612,11 @@ byte reach the transcript shows up as an extracted approval.
   `-1`, `1e3`, `99999999`, and, on antigravity, `119` → exit 1 at the capture wrapper with no leaf allocated, and the
   witness `W` never exists; the same values through the harness directly → exit 1, no witness. Mutant: drop the
   wrapper's or the harness's check (the witness appears or the arithmetic errors).
+- **A11, no CLI process outlives the adapter (round 2, codex Q2).** The stub forks a child that writes a witness after
+  3 s unless killed: (a) the adapter receives SIGTERM mid-review → it exits 143 and the witness never appears; (b) the
+  stream is malformed after the child starts → the run is refused and the witness never appears; (c) a clean run whose
+  stub leaves a background child → the witness never appears (the group sweep). Mutants: drop the signal handler;
+  drop the post-run sweep; kill only the leader.
 - **A10, end to end.** A clean antigravity round through `capture-gemini-review.sh` → `persist-verdict.sh` and
   `review-verdict.py write` accept it as `gemini=APPROVE`; a refused round's empty leaf is rejected by both as MISSING.
 
