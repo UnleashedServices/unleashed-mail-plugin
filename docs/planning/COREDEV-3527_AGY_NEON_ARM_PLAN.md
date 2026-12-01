@@ -1,10 +1,12 @@
 # COREDEV-3527 — The plan gate's Gemini arm runs Gemini 4 Neon xhigh through the Antigravity CLI; the `gemini` CLI stays as the owner's fallback
 
-**Status:** Planning, revision 5. Round 1: gemini (`gemini-3.1-pro-preview`) `APPROVE` (Q1: 0, Q2: 0); codex
+**Status:** Planning, revision 6. Round 1: gemini (`gemini-3.1-pro-preview`) `APPROVE` (Q1: 0, Q2: 0); codex
 `REQUEST_CHANGES` (Q1: 6, Q2: 3). Round 2: gemini `REQUEST_CHANGES` (Q1: 3 — one declined with a measurement, two
 adopted); codex `REQUEST_CHANGES` (Q1: 2, Q2: 2). Round 3: gemini `REQUEST_CHANGES` (Q1: 1, adopted); codex
-`REQUEST_CHANGES` (Q1: 1, Q2: 2). Round 4: both `REQUEST_CHANGES` on the SAME Q1 (codex also one Q2). Not gated, not
-implemented. The owner removed the two global agy grants
+`REQUEST_CHANGES` (Q1: 1, Q2: 2). Round 4: both `REQUEST_CHANGES` on the SAME Q1 (codex also one Q2). Round 5: gemini
+`APPROVE` (Q1: 0, Q2: 0); codex `REQUEST_CHANGES` (Q1: 1, Q2: 1). An ADVISORY Neon xhigh review of revision 4, run
+through the prototype of this very arm (owner's request; not a gate round): `REQUEST_CHANGES` (Q1: 3, Q2: 3), all
+adopted in revision 6. Not gated, not implemented. The owner removed the two global agy grants
 (2026-12-01, on their instruction, backup kept), so the live cells can run.
 **Created:** 2026-12-01 · **Last updated:** 2026-12-01
 **Ticket:** COREDEV-3527 (Task, High; Epic COREDEV-2485). Relates to COREDEV-2887, COREDEV-2607, COREDEV-2645.
@@ -120,6 +122,50 @@ Implementation follows only after both approve. The new backend runs live only t
      edit. The first-word check is dropped. **Cell:** A8c, with exactly that interpreter-plus-script filter.
   2. **(Q2, codex) A superseded sentence in §2.3 item 1 still required root-owned directories.** Replaced by the
      current criterion.
+- **Round 5 (revision 5), gemini `APPROVE`, Q1: 0, Q2: 0.**
+- **Round 5 (revision 5), codex `REQUEST_CHANGES`, Q1: 1, Q2: 1.** It confirmed the post-review neutralization closes
+  round 4's Q1; both adopted in revision 6:
+  1. **(Q1) The BASELINE `git status` calls still run configured filters unsandboxed** — in this harness, both
+     preflights and the Codex harness. A filter script an earlier Antigravity round rewrote under a temporary root
+     would run at the start of the next round of EITHER arm. **Fix (§2.3):** every baseline `status` goes through the
+     neutralizing `_u_git`, the Codex harness's included (one line; its reviewer, model and invocation are unchanged);
+     on this backend the location helper now runs before any of them. **Cell:** A8d — a first Antigravity round
+     rewrites the script, then the preflight, an antigravity capture, a fallback capture and a Codex capture all run
+     without executing it, and an ordinary `status` (the positive control) does.
+  2. **(Q2) The grant-record families were never shown to be REQUIRED.** **Fix (§2.2 items 7 and 9, F27):** presence is
+     required for every family agy always writes, per log; for the two it does not — the shared-grants line is written
+     only when grants exist, and a project's grants are applied after model selection, so the probe never logs them —
+     the adapter reads both stores directly before the probe. **Cells:** A2c (each family omitted, from each log), A2d.
+- **Advisory Neon xhigh review of revision 4** (2026-12-01, the owner's request; through this arm's prototype, from a
+  scratch clone; 14.5 min, 96 tool calls; `TREE=clean`, `.model` = `gemini-4-neon-xhigh default antigravity`;
+  `REQUEST_CHANGES`, Q1: 3, Q2: 3). Not a gate round; every finding was verified against the files and adopted:
+  1. **(Q1)** The git-configuration check had bypasses (an env-assignment prefix, an interpreter with a temporary
+     script, a dangling PATH symlink — moot since revision 5 judges no command), an absent or empty include file is
+     invisible to `--show-origin`, a relative origin was resolved against the wrong directory, `core.attributesFile`
+     was unchecked, and — the round-5 codex Q1 above, found one round earlier — the baseline `status` ran before the
+     check. **Fix (§2.3):** include values present or absent, relative to their file; `core.attributesFile`;
+     origins relative to the checkout; gitlinks and `submodule.*` keys refuse; the check runs first.
+  2. **(Q1)** The grant-log checks passed on zero lines, and project grants never reach the probe — codex's round-5 Q2,
+     found one round earlier, plus `CLI settings` written loosely in §2.2 item 9. **Fix:** as codex Q2 above; the
+     accepted `permissions=` forms are written exactly.
+  3. **(Q1)** `test_transcript_path_threading._assert_recipe_timeout_is_the_whole_wall_clock` forbids
+     `--print-timeout` anywhere in this harness, so §3 could not be implemented as written. Neither gate arm saw it.
+     **Fix (§3 item 11):** the assertion keeps forbidding it in `gemini-review-run.py` and the gemini-cli branch, and
+     on the antigravity branch asserts the print timeout is the review's minus 60 s.
+  4. **(Q2)** A descendant that keeps WRITING to the inherited pipe defeated the one-second drain bound (the prototype
+     checked the leader only when idle); the probe did not check `finished_reason`; §2.2 item 7 still said "unknown
+     model". **Fix (§2.2 items 6, 7; A11, A2b).**
+  5. **(Q2)** `mktemp` was missing from the post-review command list (the preflight's retry allocates after agy ran),
+     the preflight resolved its checkout before clearing `GIT_*`, and the source check covered no preflight. **Fix
+     (§2.3, §2.4, A8b).**
+  6. **(Q2)** Frozen contracts §3 had not named: `test_doc_gates`' second model regex (skill and `CLAUDE.md`), its
+     `COREDEV2607_ReviewerIsolation` requirements on the skill, the transcript-path inventory's pins in the
+     `review-synthesis` and `codex-review` skills, and the callers-scan anchors in `implement` and
+     `modern-standards-planner`. **Fix (§3).**
+  Notes adopted: other delegation tools (`run_workflow`, and any name containing `subagent`, `workflow`, `swarm` or
+  `orchestrat`) refuse like a sub-agent step; a sixth operand on this backend is refused before allocation.
+  **What this run showed about the arm:** on one plan revision it raised two findings codex raised only a round later,
+  and four real defects neither gate arm raised. One sample; recorded, not generalized.
 
 ## 0. The goal, the owner's decisions, and what "done" means
 
@@ -291,6 +337,13 @@ arm and not a Codex replacement**; this plan changes the Google arm only.
   ` M f`. `--attr-source=<empty tree>` alone was not enough (`.git/info/attributes` still applied the filter). This
   machine's global configuration defines `git-lfs` filter drivers (`required = true`) for a binary that is not
   installed.
+- **F27. Which grant records agy writes, and where it keeps grants** (after the owner's two global grants were removed,
+  2026-12-01). The shared-grants line `applyUserSettings: stored shared config permissions: …` is no longer written at
+  all — it appears only when grants are stored. `ApplyProjectPermissionGrants: no grants for project "CLI Project"` is
+  written in every review's log but never in the probe's: projects' grants are applied after model selection, where
+  the probe stops. Project grants live in `~/.gemini/config/projects/<id>.json` under `permissionGrants` (this machine:
+  the default `CLI Project`, which a run in the disposable copy maps to, has none; the `Unleashed Mail` project has only
+  `v2Migrated`).
 
 ## 2. Design
 
@@ -360,11 +413,20 @@ NOTHING — and its structure (`_redirect_stderr`, `_resolve_cli`, bounded reads
    past either, agy is killed and the run refused. Reading stops at EOF, or once the LEADER has exited and the output
    already in the pipe is drained (bounded at one second) — a descendant agy left behind may hold the pipe open, so
    EOF alone may never come (round 3, codex Q2). The adapter keeps only the `init` event, the `result` event and
-   per-tool counts. **A `subagent` step, or any `tool_name` containing `subagent`, kills agy's whole process group at
+   per-tool counts. The leader's exit is checked on EVERY pass, readable output or not, so a descendant that keeps
+   writing cannot hold the bound open (advisory Neon review). **A `subagent` step, or any `tool_name` containing
+   `subagent`, `workflow`, `swarm` or `orchestrat` (the init event lists `invoke_subagent`, `define_subagent`,
+   `manage_subagents`, `browser_subagent` and `run_workflow`), kills agy's whole process group at
    once and refuses the run:** a delegate's model is not asserted anywhere (F3; the replay's conversation records map
    sub-agent tiers to Hydrogen), so its contribution cannot be attributed to Neon. Observing the event does not prove
    the delegate had not started; the group kill is what stops its descendants, and the run is refused either way.
-7. **Before the review: a settings probe (round 1, codex Q1; round 2, codex Q1).** A grant that widens the reviewer
+7. **Before the review: the stored grants, then a settings probe (round 1, codex Q1; round 2, codex Q1; round 5, codex
+   Q2).** First the adapter reads the CLI's two grant stores directly, running nothing: `~/.gemini/config/config.json`
+   `userSettings.globalPermissionGrants` (every run) and each `~/.gemini/config/projects/*.json` `permissionGrants` (a
+   project's runs — every project, since one bound to a parent folder would apply). A non-empty `allow` or `ask` list
+   refuses (`deny` only narrows); a file that cannot be read as JSON, or holds grants in an unrecognised shape,
+   refuses — its grants are unknown. This is what covers project grants, which the probe never reaches (F27).
+   **Then the probe.** A grant that widens the reviewer
    (F13, F16) acts the moment the review starts, so finding it afterwards cannot undo what it allowed. The adapter
    therefore first runs agy with the review's exact environment, working directory and argv except `--effort
    unleashed-mail-settings-probe` — an effort outside the CLI's enum, which no model (a custom one included) can
@@ -373,8 +435,9 @@ NOTHING — and its structure (`_redirect_stderr`, `_resolve_cli`, bounded reads
    and exactly one `result` event, `status: "ERROR"`, `finished_reason: "error"`, `error` containing `invalid --effort
    "unleashed-mail-settings-probe"`. The probe must show exactly that, rc ≠ 0, and every posture assertion of item 9
    (grants, permission settings, sandbox, plan mode, version) passing. A probe that ran a model turn (an `init`
-   event, a `SUCCESS` result, any `step_update`) refuses as well — an agy that stopped
-   hard-failing an unknown model must not be driven by this adapter until it is re-measured. Only a passing probe is
+   event, a `SUCCESS` result, any `step_update`) refuses as well — an agy that stopped refusing an out-of-enum effort
+   must not be driven by this adapter until it is re-measured. `finished_reason` must be exactly `error` (advisory Neon
+   review). Only a passing probe is
    followed by the review; the review's own log is asserted again afterwards (item 9). The probe reads no reviewed
    content (its prompt is fixed) and spends no model call.
 8. **Refusals (exit 4, one line `GEMINI ARM FAILED [<model>] — <reason>` in `.diag`, nothing on stdout)** — the
@@ -386,24 +449,26 @@ NOTHING — and its structure (`_redirect_stderr`, `_resolve_cli`, bounded reads
      a non-empty `denied_actions` (F12 — the run was cut short); an empty or whitespace `response`;
    - a sub-agent step (item 6); a stream cap exceeded; malformed JSON;
    - **the log assertions** below.
-9. **The log assertions.** The three MODEL bullets apply to the review's `<leaf>.agylog`; the POSTURE bullets (sandbox,
-   plan mode, permission settings, grants, version) apply to both the probe's `<leaf>.agylog.probe`, before the
-   review, and the review's log, after it. Only lines matching the glog header
-   `^[IWEF]\d{4} \d\d:\d\d:\d\d\.\d+ +\d+ <file>.go:\d+\] ` count, so text quoted inside another line (a monitor's
-   `reason="…"`, which is `%q`-escaped) cannot pose as one:
-   - at least one `model_resolver.go:N] Resolving model <id>`, and EVERY such line names the requested id (F6, F9);
-   - at least one `model_config_manager.go:N] Propagating selected model override to backend: label="<label>"`, and
-     EVERY such line names the table's label (F6, F7);
-   - no `Failed to resolve model flag` and no `invalid model selection` line (F8, F10);
-   - `Print mode: enabling terminal sandbox for this session` and `Print mode: applying agent mode plan` present, and
-     no `is unavailable (terminal sandbox unavailable)` line;
-   - every `CLI settings initialized: permissions=…, toolPermission=…` line reads `toolPermission=proceed-in-sandbox`
-     with `permissions=<nil>` or an empty `Allow:[]` (F14);
-   - every `applyUserSettings: stored shared config permissions: allow=A deny=D ask=K` line has `A=0` and `K=0`, and
-     every `ApplyProjectPermissionGrants:` line says `no grants` — **an operator grant refuses the round** (F16), with
-     a reason telling the owner to remove it from the agy settings;
-   - exactly one distinct `Language server version: X.Y.Z`, at least the shipped minimum (§2.6).
-   `Model resolved via default` is NOT a refusal (F5); this is stated in the adapter beside the table.
+9. **The log assertions.** Only lines matching the glog header `^[IWEF]\d{4} \d\d:\d\d:\d\d\.\d+ +\d+ <file>.go:\d+\] `
+   count, so text quoted inside another line (a monitor's `reason="…"`, which is `%q`-escaped, or a hook's raw stderr)
+   cannot pose as one. **Each family below is REQUIRED PRESENT in the log(s) named, or the run refuses** (round 5,
+   codex Q2; advisory Neon review) — a renamed or removed line fails closed (§2.6):
+   - BOTH logs — the probe's `<leaf>.agylog.probe` and the review's `<leaf>.agylog`:
+     - `Print mode: enabling terminal sandbox for this session` and `Print mode: applying agent mode plan`, and no
+       `is unavailable (terminal sandbox unavailable)` line;
+     - `CLI settings initialized: permissions=P, toolPermission=T`, every such line with `T` exactly
+       `proceed-in-sandbox` and `P` exactly `<nil>` or `&{Allow:[] Deny:[] Ask:[]}` (F14);
+     - exactly one distinct `Language server version: X.Y.Z`, at least the shipped minimum (§2.6).
+   - The REVIEW'S log only (the probe stops at model selection, before these are logged — F27):
+     - `model_resolver.go:N] Resolving model <id>`, EVERY such line naming the requested id (F6, F9);
+     - `model_config_manager.go:N] Propagating selected model override to backend: label="<label>"`, EVERY such line
+       naming the harness's label (F6, F7);
+     - no `Failed to resolve model flag` and no `invalid model selection` line (F8, F10);
+     - `ApplyProjectPermissionGrants: no grants for project …`, every such line saying `no grants`.
+   - NOT required present, and why: `applyUserSettings: stored shared config permissions: allow=A deny=D ask=K` is
+     written only when grants are stored (F27), so its absence means none; when present, `A=0` and `K=0`. The STORES
+     themselves are read before the probe (item 7), so neither grant source depends on a log line for its refusal.
+   `Model resolved via default` is NOT a refusal (F5); this is stated in the adapter beside the assertions.
 10. **On success** it appends one line to `.diag` — `GEMINI ARM BACKEND antigravity version=<v> model=<id>
    label="<label>" auth=<authMethod> hooks=<n> tools=<name:count,…> conversation=<id>` (no email) — normalizes the
    response's CRLF and lone CR to LF, prints it with a trailing newline, and exits 0.
@@ -464,38 +529,53 @@ the refusal echo and the anchored verdict. Backend-specific:
   resolves to macOS's `/bin/bash` 3.2; the arm's scripts use no bash-4 construct (checked; the A-cells run under it).
 - **Every command the harness runs after the review resolves outside the temporary roots** (round 2, codex Q1; round
   3, gemini). The location helper (below) resolves each of `python3 git grep sed tail tr wc diff find stat sort ls
-  readlink realpath dirname env rm` on the harness's own PATH — as `type -P` would, never `command -v`, because
+  readlink realpath dirname env rm mktemp` on the harness's own PATH — as `type -P` would, never `command -v`, because
   `python3` is a shell function in the arm (round 2, gemini) — and refuses if its realpath lies under a temporary root.
   That is the measured set a reviewer command can write (F15); a user-owned tool directory such as Homebrew's is
   accepted, because the sandbox denies writing it, and requiring root-owned directories would refuse common setups
   (round 3, gemini). The list is the external commands of the harness's post-run section and of
-  `tree-fingerprint.sh`; commands those scripts call by absolute path (`/usr/bin/uname`) are classified separately; a
-  §4 cell fails on an external command in either list's sources that is neither.
-- **The post-review git runs no configured filter** (rounds 3 and 4: codex, then both arms). `tree_fingerprint` runs
-  `git status` on the live checkout after the review, and `status` hashes a stat-dirty tracked file through its filter
-  driver (F26) — a driver's command may name a script under a temporary root behind a protected interpreter, so judging
-  commands cannot be made sound. Instead `_u_git` in `tree-fingerprint.sh` — every git call the fingerprints make —
-  reads the filter driver names the effective configuration defines (`git config --name-only --get-regexp`, which runs
-  nothing) and neutralizes each for that call: empty `clean`, `smudge` and `process`, `required=false`, passed through
-  git's environment form of `-c` (`GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n`) because the library is
-  sourced by bash and zsh and has no arrays. Measured: no filter runs — one applied through `.gitattributes`,
-  `.git/info/attributes` or a dotted driver name, `clean` or `process` — and `status` still reports the edit. The
-  before- and after-review fingerprints are computed the same way, so they stay comparable; the change applies to
-  every arm (the other arms' reviewers cannot write a temporary root, so for them it is defence in depth).
-  `core.fsmonitor` was already forced off and `--no-optional-locks` already keeps `status` from writing the index (so
-  no `post-index-change` hook runs). Two further refusals before launch, in the location helper: a configuration file
-  under a temporary root (`git config --list --show-origin`, includes included — a reviewer could otherwise change
-  what the post-review probes read), and a checkout with submodules (`status` recurses into each, under that
-  submodule's own configuration). Neither repository has submodules or an LFS attribute.
+  `tree-fingerprint.sh` and of the antigravity preflight (whose retry allocates with `mktemp` after agy has run);
+  commands those scripts call by absolute path (`/usr/bin/uname`) are classified separately; a §4 cell fails on an
+  external command in those sources that is neither.
+- **No git call the arm makes runs a configured filter** (rounds 3–5, codex; round 4, gemini; advisory Neon review).
+  `status` hashes a stat-dirty tracked file through its filter driver (F26), and a driver's command may name a script
+  under a temporary root behind a protected interpreter, so judging commands cannot be made sound. Instead `_u_git`
+  in `tree-fingerprint.sh` reads the filter driver names the effective configuration defines (`git config --name-only
+  --get-regexp`, which runs nothing) and neutralizes each for that one call: empty `clean`, `smudge` and `process`,
+  `required=false`, passed through git's environment form of `-c` (`GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n`/
+  `GIT_CONFIG_VALUE_n`) because the library is sourced by bash and zsh and has no arrays. Measured: no filter runs —
+  applied through `.gitattributes`, `.git/info/attributes` or a dotted driver name, as `clean` or `process` — and
+  `status` still reports the edit. **Every** `status` the gate runs goes through it: the before- and after-review
+  fingerprints, and the BASELINE `status` that this harness, the Codex harness and both preflights take before their
+  fingerprint (round 5, codex Q1) — a filter script one Antigravity round rewrote would otherwise run at the start of
+  the NEXT round of either arm. The Codex harness's change is that one line; its reviewer, model and invocation are
+  untouched. `core.fsmonitor` was already forced off, and `--no-optional-locks` keeps `status` from writing the index,
+  so no `post-index-change` hook runs. Before- and after-review fingerprints are computed the same way, so they stay
+  comparable; for the other arms, whose reviewers cannot write a temporary root, the change is defence in depth.
+- **No configuration git reads for the live checkout may come from a temporary root** (location helper; advisory Neon
+  review). With no filter running this is what remains a reviewer could steer: what the post-review `status` reads.
+  Refused: a file `git config --list --show-origin` names under a temporary root (a RELATIVE origin resolved against
+  the checkout, git's base for `-C`; this also catches `XDG_CONFIG_HOME` pointing into one); an `include.path` or
+  `includeIf.*.path` VALUE under one, present or absent — an absent or empty include contributes no origin, yet a
+  reviewer could create it — resolved against the directory of the file that names it, `~` expanded; a
+  `core.attributesFile` under one; and any submodule — `.gitmodules`, a gitlink (mode `160000`) in the index, or a
+  `submodule.*` key — because `status` recurses into a submodule under that submodule's own configuration. Neither
+  repository has a submodule or an LFS attribute.
+- **On this backend the location helper runs FIRST** — before the baseline `status`, the live fingerprint and the
+  disposable checkout (advisory Neon review) — so a refusal never follows a git call.
 - **One location rule, one file:** `scripts/review/antigravity-location.py` implements item 1, the command-list
-  check and the two git refusals above; the harness and the preflight both call it before anything is launched.
+  check and the git-configuration refusals above; the harness and the preflight both call it before anything is launched.
 - **The summary line** gains `BACKEND=<backend>`; `MODEL=` stays.
 - **The default timeout stays 1800 s.** Measured Neon reviews took 699–984 s.
 
 ### 2.4 Preflight (`preflight-gemini.sh`)
 
 Same entrypoint, same grant, same safety (scratch directory, live fingerprint before and after, per-run ping path,
-`<ping>.diag`, every failure line names the model). It reads `UNLEASHED_GEMINI_BACKEND` and the matching literals
+`<ping>.diag`, every failure line names the model). `preflight-gemini.sh` stays the one granted command; on the
+antigravity backend it `exec`s a new `preflight-antigravity.sh` beside it, so the gemini-cli preflight's code — which
+its own suite and mutation table pin — is unchanged but for reading `FALLBACK_MODEL` and taking its baseline `status`
+through `_u_git`. The antigravity preflight sources `tree-fingerprint.sh` BEFORE its first `git` call, so inherited
+`GIT_*` variables are cleared before it resolves the checkout (advisory Neon review). It reads `UNLEASHED_GEMINI_BACKEND` and the matching literals
 (`DEFAULT_MODEL` and `DEFAULT_MODEL_LABEL`, or `FALLBACK_MODEL`) from the harness and pings through that backend's
 adapter, so the antigravity ping runs the full §2.2 assertion set, settings probe included — operator grants and a
 non-Neon model fail the preflight before any review is spent. **On the antigravity backend the ping's evidence is
@@ -565,9 +645,14 @@ and MCP list minimal. The arm REFUSES only where configuration widens the review
 2d. `scripts/review/tree-fingerprint.sh` (§2.3): `_u_git` neutralizes every configured filter driver. Shared by every
     arm; `test_tree_fingerprint` stays green unchanged (run on the prototype), and the new cells run it under
     `/bin/bash` 3.2, bash 5 and zsh.
-3. `scripts/review/preflight-gemini.sh` (§2.4).
-4. `scripts/review/capture-gemini-review.sh`: before allocating, it refuses an unknown `UNLEASHED_GEMINI_BACKEND` and a
-   timeout that is not `^[1-9][0-9]{0,4}$` (§2.1), so neither consumes a leaf. The interface is unchanged; its
+3. `scripts/review/preflight-gemini.sh` (§2.4): the backend dispatch, `FALLBACK_MODEL`, the `_u_git` baseline. **New**
+   `scripts/review/preflight-antigravity.sh` (§2.4), added to the shellcheck globs it already falls under, to
+   `test_doc_gates`' model-literal scan, and to the A8b source check.
+3b. `scripts/review/isolated-codex-review.sh`: ONE line — its baseline `status` through `_u_git` (§2.3; round 5, codex
+   Q1). The Codex reviewer, its model, effort and invocation are unchanged.
+4. `scripts/review/capture-gemini-review.sh`: before allocating, it refuses an unknown `UNLEASHED_GEMINI_BACKEND`, a
+   timeout that is not `^[1-9][0-9]{0,4}$` (§2.1), and, on the antigravity backend, any sixth operand (that backend
+   runs only `DEFAULT_MODEL`), so none of them consumes a leaf. The interface is unchanged; its
    allocate line and final `exec` line stay byte-identical (`test_callers_scan`, `test_m5_path_contract`).
 5. `scripts/review/stage-prompt.py`: `--guard-note` (§2.3 item 3).
 6. `skills/gemini-review/SKILL.md`: description (default antigravity + Neon xhigh, fallback `gemini` CLI), setup
@@ -576,21 +661,27 @@ and MCP list minimal. The arm REFUSES only where configuration widens the review
    instruction files, diagnostics (`.agylog`, the `.diag` summary line), and the one-shot preamble demanding the
    VERDICT line FIRST and LAST (agy summarizes short approving answers unless told; plugin history). The two grants
    stay exactly `capture-gemini-review.sh *` and `preflight-gemini.sh`. No fenced line and no launch-shaped inline
-   span names `agy` (`test_doc_gates` raw-launch gate). The `COREDEV-2619_TRANSCRIPT_PATH_INVENTORY.json`
-   destination-line hints are re-anchored for the moved skill lines, driven by
-   `test_transcript_path_inventory._tree_problems` (precedent: `00718e2`).
+   span names `agy` (`test_doc_gates` raw-launch gate), and the gemini-cli warnings `test_doc_gates`'
+   `COREDEV2607_ReviewerIsolation` requires — `--approval-mode plan`, `--approval-mode yolo`, `YOLO`, at least one warned
+   raw `gemini` launch — stay, as the fallback's section. The `COREDEV-2619_TRANSCRIPT_PATH_INVENTORY.json`
+   destination-line hints are re-anchored for every moved pinned line — in this skill and in the `review-synthesis`
+   and `codex-review` skills item 8 edits — driven by `test_transcript_path_inventory._tree_problems` (precedent:
+   `00718e2`).
 7. `AGENT_CONTRACTS.md` §2 "Preflight & unavailable-reviewer recovery": the CLI names, and the fallback as an owner
    recovery choice. Lines 104–107 (the callers-scan `MIGRATION_DESTINATIONS` anchor) are not touched.
 8. `CLAUDE.md` (the Gemini arm's description on the plan-gate line, keeping the `DEFAULT_MODEL` rule text
    `test_doc_gates` asserts), `skills/review-synthesis/SKILL.md` (quote each Gemini transcript's `.model` line),
-   `skills/implement/SKILL.md`, `skills/codex-review/SKILL.md`, `agents/modern-standards-planner.md`: wording only.
+   `skills/implement/SKILL.md`, `skills/codex-review/SKILL.md`, `agents/modern-standards-planner.md`: wording only,
+   leaving the callers-scan `MIGRATION_DESTINATIONS` anchor lines in `implement` and `modern-standards-planner`
+   byte-identical and adjacent, as for `AGENT_CONTRACTS.md`.
 9. `scripts/tests/test_agy_recipe_gate.py`, a deliberate update: the docstring and comments stop saying agy is
    retired; a new reason "the isolated Antigravity adapter's single CLI name" joins `REASONS`; exactly one new
    exemption names the adapter's binary-name line; a new control asserts exactly one exemption carries that reason
    and that it names `scripts/review/antigravity-review-run.py`. Every launch shape in `DeclarationControls` stays
    undeclared. `scripts/validate-plugin-assembly.py`'s refusal of wildcard `agy` grants stays as is — agy still runs
    only through the harness.
-10. `scripts/tests/test_doc_gates.py`: the model-literal gate widens its regex to `gemini-\d+(?:\.\d+)?-[a-z]+…` so a
+10. `scripts/tests/test_doc_gates.py`: BOTH model-literal regexes widen — the one scanning the preflight and adapters
+    and the one scanning the skill and `CLAUDE.md` (advisory Neon review). The first widens its regex to `gemini-\d+(?:\.\d+)?-[a-z]+…` so a
     Neon id is seen, adds a label pattern (`Gemini \d+ \w+ \(`), scans the new adapter and the preflight for both
     (none allowed), and requires exactly one `^DEFAULT_MODEL=`, one `^DEFAULT_MODEL_LABEL=` — matching the preflight's
     label pattern (§2.4) — and one `^FALLBACK_MODEL=` in the harness; the skill-description pin follows the new
@@ -600,7 +691,11 @@ and MCP list minimal. The arm REFUSES only where configuration widens the review
     `test_isolated_harness_preconditions`, `test_m5_path_contract`, `test_capture_prompt_binding`,
     `test_transcript_path_threading` — pins `UNLEASHED_GEMINI_BACKEND=gemini-cli` (reason: they test the gemini-cli
     backend, now the fallback, or backend-agnostic machinery that §4 re-asserts on the antigravity backend), reads
-    `FALLBACK_MODEL` where it read `DEFAULT_MODEL` for the gemini CLI, and expects the third `.model` field. Each also
+    `FALLBACK_MODEL` where it read `DEFAULT_MODEL` for the gemini CLI, and expects the third `.model` field.
+    **`test_transcript_path_threading._assert_recipe_timeout_is_the_whole_wall_clock`** (advisory Neon review, Q1) reads
+    the harness and the gemini-cli adapter as text and forbids `--print-timeout` in both; it keeps forbidding it in
+    `gemini-review-run.py` and in the harness's gemini-cli branch, and asserts the antigravity branch passes exactly
+    `--print-timeout "$((TIMEOUT - 60))"`, below the recipe's timeout. Each also
     puts a fail-loud DECOY `agy` (prints `DECOY`, exits 99) ahead of the inherited PATH, so a dropped pin fails
     instead of reaching the operator's real `~/.local/bin/agy`. Because §2.3's PATH changes apply to the antigravity
     backend only, these suites' stubs under `mkdtemp()` are still found; each positive control already asserts its
@@ -640,17 +735,25 @@ byte reach the transcript shows up as an extracted approval.
   line; the sandbox-unavailable line; a version below 1.5.21; two versions; no version line; a forged
   `Propagating … label="Gemini 4 Neon (XHigh)"` inside a monitor `reason="…"` beside a genuine High label; a label that
   merely CONTAINS the expected one (`Gemini 4 Neon (XHigh) Fallback`); a header-less line carrying the expected label
-  where the genuine label line is missing (it must not stand in); a non-JSON line; a line over the cap. **agy exiting 3 yields adapter exit 4 and harness exit 4, never 3.** Mutants: drop each
+  where the genuine label line is missing (it must not stand in); no project-grants line; a `run_workflow` tool step (a
+  delegation); a non-JSON line; a line over the cap. **agy exiting 3 yields adapter exit 4 and harness exit 4, never 3.** Mutants: drop each
   check (each named case reds on its own reason); compare labels on substring; return agy's status.
-- **A2b, the settings probe runs first and gates the review.** The stub recognises the probe by its effort. The
-  probe's argv is the review's except exactly three values — the fixed probe prompt, `--effort
+- **A2b, the stored grants and the settings probe run first and gate the review.** The stub recognises the probe by
+  its effort. The probe's argv is the review's except exactly three values — the fixed probe prompt, `--effort
   unleashed-mail-settings-probe` and its own log file (same model, settings, mode, sandbox flag, output format,
-  environment and working directory). A probe log carrying `allow=2`, a project grant, a
-  non-proceed-in-sandbox posture, no sandbox line or an old version → exit 4 with the reason, and the stub records NO
-  review invocation; a probe that ran a turn (an init event, or a `SUCCESS` result) or failed for another reason (an
-  error not naming the invalid effort) → exit 4, no review; a passing probe → the review runs. Mutants: skip the
-  probe; run the review when the probe fails; give the probe an in-enum effort; assert the probe's posture only after
-  the review.
+  environment and working directory). A probe log carrying `allow=2`, a non-proceed-in-sandbox posture, no sandbox line
+  or an old version → exit 4 with the reason, and the stub records NO review invocation; a probe that ran a turn (an
+  init event, or a `SUCCESS` result), finished for a reason other than `error`, or failed with an error not naming the
+  invalid effort → exit 4, no review; a passing probe → the review runs. Mutants: skip the probe; run the review when
+  the probe fails; give the probe an in-enum effort; ignore its `finished_reason`; assert its posture only after the
+  review.
+- **A2c, every required record family must be present (round 5, codex Q2).** Each of the settings, sandbox, plan-mode
+  and version families omitted ALONE from the probe's log → exit 4 naming it, and NO review launched; each omitted
+  alone from the review's log → exit 4 naming it, an empty leaf; the project-grants line omitted from the review's
+  log → exit 4. Mutants: drop each presence check alone (each reds its own case).
+- **A2d, stored grants refuse before anything runs (round 5).** With `HOME` at the fixture: a global `allow` grant, a
+  project `ask` grant, an unreadable `config.json` → exit 4 naming the file, and the stub records NO call at all (not
+  even the probe); a `deny`-only list and empty lists → the round runs. Mutant: skip the stored-grant read.
 - **A3, the transcript is the response, normalized.** CRLF, lone CR, no trailing newline, ANSI escape; a response that
   ECHOES the template line `VERDICT: <APPROVE|APPROVE_WITH_NOTES|REQUEST_CHANGES>` yields `VERDICT=<none — FAILED
   REVIEW>`, and stderr's APPROVE never appears. The summary line reports the response's own verdict and
@@ -689,16 +792,25 @@ byte reach the transcript shows up as an extracted approval.
   post-run section and in `tree-fingerprint.sh` is on the helper's list or called by an absolute root-owned path.
   Mutants: keep temporary entries (killed by d); drop the system-first order; skip the command-list check; skip agy's
   temporary-root check.
-- **A8c, the post-review git runs nothing configurable (rounds 3 and 4).** (a) `tree_fingerprint`, sourced under
-  `/bin/bash` 3.2, bash 5 and zsh, on a repository whose `.gitattributes` and `.git/info/attributes` apply drivers
-  configured as `/bin/sh <tmp>/filter.sh` (as `clean`, as `process`, and under a dotted driver name), with a tracked
-  file edited to the same size: the witness the script would write never appears, and the fingerprint still records
-  ` M`; positive control, the same `status` without the neutralization → the witness appears. (b) End to end: a fixture
-  live checkout carrying that configuration and a dirty same-size tracked file → the antigravity round completes
-  `TREE=clean` and the witness never appears. (c) The location helper refuses an `include.path` under `$TMPDIR` and a
-  checkout with submodules, and accepts this machine's shape (an uninstalled `git-lfs` driver). Mutants: drop the
-  neutralization (a and b red); neutralize only `clean` (the `process` case reds); skip the origin check; skip the
+- **A8c, git runs nothing configurable and reads no configuration from a temporary root (rounds 3–5; advisory Neon
+  review).** (a) `tree_fingerprint`, sourced under `/bin/bash` 3.2, bash 5 and zsh, on a repository whose
+  `.gitattributes` and `.git/info/attributes` apply drivers configured as `/bin/sh <tmp>/filter.sh` (as `clean`, as
+  `process`, and under a dotted driver name), with a tracked file edited to the same size: the witness the script would
+  write never appears, and the fingerprint still records ` M`; positive control, the same `status` without the
+  neutralization → the witness appears. (b) End to end: a fixture live checkout with that configuration, whose
+  script is benign before the round and which the reviewer stub REWRITES during it to write the witness → the round
+  completes `TREE=clean` and the witness never appears; an ordinary `status` afterwards writes it (positive control).
+  (c) The location helper refuses: a configuration file under a temporary root reached through `XDG_CONFIG_HOME`; an
+  `include.path` under `$TMPDIR`, present and ABSENT; a RELATIVE include resolving into one (through a symlink beside the
+  file that names it); a `core.attributesFile` under one; `.gitmodules`, a gitlink in the index, a `submodule.*` key.
+  It accepts this machine's shape (an uninstalled `git-lfs` driver). Mutants: drop the neutralization (a and b red);
+  neutralize only `clean` (the `process` case reds); skip the origin check; skip the include-value check; skip each
   submodule check.
+- **A8d, a planted filter never runs in a LATER round (round 5, codex Q1).** A first antigravity round whose reviewer
+  stub rewrites a temporary-root filter script (benign before the round) completes; then the antigravity preflight, a
+  second antigravity capture, a gemini-cli fallback capture and a Codex capture each run on that checkout, and the
+  witness the rewritten script would write never appears; an ordinary `git status` afterwards — the positive control —
+  writes it. Mutant: a plain baseline `status` in any of the four entrypoints.
 - **A9, backend selection.** Default → antigravity (the antigravity stub called, the gemini stub not); `gemini-cli`
   → the reverse, with `FALLBACK_MODEL`; an unknown value → exit 1 at the capture wrapper, with NO leaf allocated;
   `MODEL`/the sixth operand ≠ `DEFAULT_MODEL` on antigravity → exit 1; `.model` =
@@ -712,8 +824,10 @@ byte reach the transcript shows up as an extracted approval.
   appears; (b) the stream is malformed after the child starts → the run is refused and the witness never appears;
   (c) the PROBE leaves such a child while the review then runs for 6 s → the witness never appears, which only the
   leader-exit sweep explains (the final sweep comes after the deadline); (d) a descendant holds stdout and stderr open
-  for 60 s → the adapter still finishes the round within 30 s, with exit 0. Mutants: drop the signal handler; drop
-  the leader-exit sweep (c reds); read until EOF only (d reds); kill only the leader.
+  for 60 s → the adapter still finishes the round within 30 s, with exit 0; (e) a descendant WRITES a line to the
+  inherited stdout every 0.2 s for 60 s → the same (advisory Neon review). Mutants: drop the signal handler; drop the
+  leader-exit sweep (c reds); read until EOF only (d reds); check the leader's exit only when idle (e reds); kill only
+  the leader.
 - **A10, end to end.** A clean antigravity round through `capture-gemini-review.sh` → `persist-verdict.sh` and
   `review-verdict.py write` accept it as `gemini=APPROVE`; a refused round's empty leaf is rejected by both as MISSING.
 
@@ -768,6 +882,15 @@ once, each turning its cell red; recorded in the PR.
   agy generates its sandbox profile at run time and documents it only in outline; an agy whose profile opened another
   location would need the rules re-measured. L7 re-observes the transcript store each release cycle; the minimum
   version (§2.6) bounds how old a binary may be, not how new.
+- **The operator's own tools under a temporary root.** A sandboxed command can rewrite any executable or script kept
+  under a temporary root, and nothing stops the operator's OWN later use of it — an ordinary `git status` running a
+  filter script kept there, for instance (A8d's positive control). The gate's own git calls run no filter (§2.3), and
+  the location rule refuses configuration read from such a root; tools the operator configures to execute code from
+  temporary directories are outside what the gate can protect. Do not keep them there.
+- **A background process can outlive the group kill.** A sandboxed command can start a new session that escapes the
+  process-group sweep (§2.2 item 11). It stays inside agy's sandbox — that profile is inherited — so it can still write
+  only the temporary roots, which is exactly what the location rules assume, and nothing the round reads after the
+  review comes from there.
 - **Reads.** The reviewer reads what agy's sandbox allows — the copy, and system paths; dotfile credentials and
   `~/Library` were denied (F15) — like the Codex arm's read-only sandbox. Its file tools read only the workspace
   unless an operator grant widens them, which refuses (F16).
