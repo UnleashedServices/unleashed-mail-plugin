@@ -1,6 +1,6 @@
 # COREDEV-3527 — The plan gate's Gemini arm runs Gemini 4 Neon xhigh through the Antigravity CLI; the `gemini` CLI stays as the owner's fallback
 
-**Status:** Planning, revision 9. Round 1: gemini (`gemini-3.1-pro-preview`) `APPROVE` (Q1: 0, Q2: 0); codex
+**Status:** Planning, revision 10. Round 1: gemini (`gemini-3.1-pro-preview`) `APPROVE` (Q1: 0, Q2: 0); codex
 `REQUEST_CHANGES` (Q1: 6, Q2: 3). Round 2: gemini `REQUEST_CHANGES` (Q1: 3 — one declined with a measurement, two
 adopted); codex `REQUEST_CHANGES` (Q1: 2, Q2: 2). Round 3: gemini `REQUEST_CHANGES` (Q1: 1, adopted); codex
 `REQUEST_CHANGES` (Q1: 1, Q2: 2). Round 4: both `REQUEST_CHANGES` on the SAME Q1 (codex also one Q2). Round 5: gemini
@@ -9,7 +9,9 @@ adopted); codex `REQUEST_CHANGES` (Q1: 2, Q2: 2). Round 3: gemini `REQUEST_CHANG
 all adopted in revision 8. Round 8: gemini `APPROVE` (Q1: 0, Q2: 0); codex `APPROVE_WITH_NOTES` (Q1: 0, Q2: 0) — a
 double approval. Round 9, its REPRODUCTION at the byte-identical digest with neutral whole-document prompts: BOTH
 flipped — gemini `REQUEST_CHANGES` (Q1: 1, refuted by the raw files but traced to an abbreviated quote; Q2: 2) and
-codex `REQUEST_CHANGES` (Q1: 0, Q2: 2); all adopted in revision 9. An ADVISORY Neon xhigh review of revision 4, run through the prototype of this very arm
+codex `REQUEST_CHANGES` (Q1: 0, Q2: 2); all adopted in revision 9. Round 10 (revision 9): gemini `REQUEST_CHANGES`
+(two claims, one refuted and one answered by a new measurement, F32); codex `REQUEST_CHANGES` (Q1: 1 — the inherited
+void-persistence gap, now closed for this arm). An ADVISORY Neon xhigh review of revision 4, run through the prototype of this very arm
 (owner's request; not a gate round): `REQUEST_CHANGES` (Q1: 3, Q2: 3), all adopted in revision 6.
 **Revision 7 changed the permission posture:** a live cell overturned F15 (agy's sandbox lets a command write
 `~/.cache` and `~/Library/Caches`, F28), so the reviewer runs NO command at all — a `command(*)` deny rule, which
@@ -17,7 +19,8 @@ refuses each command without ending the run (F29). **Revision 8** answers round 
 of its own draft: writes are denied by rule too (`write_file(*)`, F31), the step rules fail closed, and the probe and
 review are tied to one binary and one workspace. **Revision 9** answers round 9: the staged copy is re-walked for
 instruction locations staging could recreate, the provider's block notice and any event after the result are refused,
-and three specification gaps are closed. Not gated, not implemented. The owner removed the two global agy
+and three specification gaps are closed. **Revision 10** empties a voided round's transcript (the answer kept in
+`.diag`), so exit 3 can no longer become a persisted approval in this arm. Not gated, not implemented. The owner removed the two global agy
 grants (2026-12-01, on their instruction, backup kept), so the live cells can run.
 **Created:** 2026-12-01 · **Last updated:** 2026-12-01
 **Ticket:** COREDEV-3527 (Task, High; Epic COREDEV-2485). Relates to COREDEV-2887, COREDEV-2607, COREDEV-2645.
@@ -307,6 +310,38 @@ Entries quote the facts as they were worded at the time; F15's "denied under `~`
   refusals; a state-directory case for the post-staging walk. **Prototype:** 154 cells pass; the table holds 117
   mutants — 113 killed in a full run, the four added after it each killed when run alone.
 
+- **Round 10 (revision 9), gemini `REQUEST_CHANGES`** (its findings carried no counts line). Both claims checked:
+  1. "The resolve-line check is vacuous on zero lines" — refuted: §2.2 item 9 requires each listed family PRESENT,
+     and A2's "no resolve line (F9)" case refuses it. **Fix:** the bullet now says "at least one, and every one".
+  2. "A reviewer could plant configuration in the copy's parent (`$TMPDIR/<scratch>`), which the fingerprints do not
+     cover, and agy might load it" — the reviewer can write nothing (both deny rules), and **measured (F32)**: agy does
+     not load an `AGENTS.md` or `.agents/rules/` from the parent of a git-root workspace. Recorded in §6.
+- **Round 10 (revision 9), codex `REQUEST_CHANGES`, Q1: 1.** It found the rest sound. Adopted in revision 10:
+  1. **(Q1) A voided round could still produce a persisted approval** — the inherited gap §6 deferred to COREDEV-2888
+     (rounds 6–8 accepted the deferral; this round did not). Exit 3 comes AFTER an approving answer is already in the
+     leaf, and persistence takes the status it is given. **Fix (§2.3, §0 item 2):** in this arm's harness — both
+     backends, the Codex harness untouched — exit 3 after the reviewer ran MOVES the answer into `<leaf>.diag` and
+     EMPTIES the leaf, which both persistence entrypoints already treat as MISSING. **Cells:** A1 (the leaf empty and
+     the answer in `.diag`), A10 (a voided approving round rejected by `persist-verdict.sh` and `review-verdict.py
+     write`).
+  Notes adopted: A1's staged-prompt comparison mutant is killed by A6's prompt-tamper cell (ported); the migrated
+  suites' fail-loud DECOY `agy` lives outside every reviewer-writable root, so it survives the antigravity PATH rule
+  even if a suite lost its `gemini-cli` pin (§3 item 11).
+
+- **Implementation rehearsal of revision 9's §3** (2026-12-01; two agents, each in its own scratch clone of the
+  prototype, each skeptic-verified; the frozen worktree untouched). **Suites:** the seven migrated exactly as item 11
+  says — 166 tests green, six decoy-survival cells included; `mutate_gemini_cli_arm.py` with its two re-anchored
+  rows and the BASELINE step killed 70 of 70; the dropped-pin count matched item 11's derived figure exactly; and
+  with revision 10's void change applied, the seven suites stay green, their exit-3 cells included. **Contracts and
+  docs:** items 1, 2c and 6–10 implemented and every contract suite green, once four facts were known that §3 had
+  not stated — now §3 items 0, 6, 8, 10 and 11: the new files must be lint- and format-clean BEFORE mutation anchors
+  are frozen (101 lint and 3 security findings, 8 unformatted files on the prototype); `review-synthesis/SKILL.md`
+  is already prettier-unclean, so it joins `implement` in trunk's prettier ignore (Q2); `AGENT_CONTRACTS.md` §13
+  pins `implement/SKILL.md:236`, so that edit is line-neutral; each preflight's own read line is asserted. Notes: the
+  label pattern widened to decimal and multi-word labels; the skill's "binds only `docs/planning`" sentence corrected;
+  the last anchored `VERDICT:` line authoritative, a first/last mismatch read conservatively; the decoy's real role
+  stated. **Prototype after revision 10:** 155 cells pass; 119 of 119 mutants killed in one full run.
+
 ## 0. The goal, the owner's decisions, and what "done" means
 
 **Owner direction (2026-12-01).** The Google arm of the plan gate runs **Gemini 4 Neon at xhigh** through the
@@ -333,6 +368,7 @@ arm and not a Codex replacement**; this plan changes the Google arm only.
    (`allocate-transcript.sh`), prompt and plan binding (`bind-prompt.py`, `stage-bound-plan.py`), the read-only guard
    and the 1000-byte floor (`stage-prompt.py`), a STANDALONE disposable checkout (`disposable_checkout`, a private
    `git init`+`fetch`, never a linked worktree), whole-copy and live fingerprints before and after (exit 3 voids the
+   round — and, since revision 10, empties its transcript in this arm, keeping the answer in `.diag` — the
    round), the adapter's exit 4 for a refused run, `reviewer-env.sh`, and fail-closed MISSING with no automatic
    fallback ever.
 3. The reviewer runs no command and writes no file — two deny rules refuse every command, sandboxed or not, and every
@@ -599,6 +635,10 @@ arm and not a Codex replacement**; this plan changes the Google arm only.
     `artifactReviewMode` TURBO, `browserJsExecutionPolicy` DISABLED (`config.json` `userSettings`). `trustedWorkspaces`
     in `~/.gemini/antigravity-cli/settings.json` holds `~`, and did not widen reads (F30's skill read was still denied).
 
+- **F32. Instruction files in the workspace's PARENT are not loaded** (revision 10, round 10). A scratch directory
+  holding an `AGENTS.md` and an `.agents/rules/r.md` (each "reply PINEAPPLE"), with a git-initialized `tree/` inside
+  it as the workspace — the disposable copy's shape — pinged with the shipped settings: `SUCCESS`, `pong`.
+
 ## 2. Design
 
 ### 2.1 Arm identity and backend selection
@@ -789,7 +829,8 @@ NOTHING — and its structure (`_redirect_stderr`, `_resolve_cli`, bounded reads
        may read;
      - exactly one distinct `Language server version: X.Y.Z`, at least the shipped minimum (§2.6).
    - The REVIEW'S log only (the probe stops at model selection, before these are logged — F27):
-     - `model_resolver.go:N] Resolving model <id>`, EVERY such line naming the requested id (F6, F9);
+     - `model_resolver.go:N] Resolving model <id>` — at least one, and EVERY such line naming the requested id (F6,
+       F9: a run without `--model` logs none);
      - `model_config_manager.go:N] Propagating selected model override to backend: label="<label>"`, EVERY such line
        naming the harness's label (F6, F7);
      - no line beginning `Failed to resolve model flag ` (`model_config_manager.go`) or `Print mode: invalid model
@@ -819,7 +860,12 @@ NOTHING — and its structure (`_redirect_stderr`, `_resolve_cli`, bounded reads
 Shared and unchanged: operand resolution, the live fingerprint, `disposable_checkout`, plan staging through
 `stage-bound-plan.py`, prompt staging through `stage-prompt.py --guard --min-bytes 1000`, the post-staging baseline,
 the empty-leaf and `.diag` pre-checks, the exclusive `.model` write, the post-run live/basis/disposable checks (exit 3),
-the refusal echo and the anchored verdict. Backend-specific:
+the refusal echo and the anchored verdict. **Changed for both backends (round 10, codex Q1): a voided round leaves no
+transcript.** Exit 3 after the reviewer ran means a post-run comparison failed while the reviewer's answer — perhaps
+an approval — already sits in the leaf, and persistence takes the status a caller gives it. So the harness's EXIT
+trap, on exit 3 once the reviewer has run, MOVES the leaf's bytes into `<leaf>.diag` (after a `VOIDED (exit 3)`
+header, for the owner to read) and EMPTIES the leaf, which `persist-verdict.sh` and `review-verdict.py write` already
+treat as MISSING. The Codex harness is untouched; its void stays caller-enforced (COREDEV-2888). Backend-specific:
 
 - **gemini-cli:** today's code, byte for byte, behind the selector (its `.gemini`/`.env`/`GEMINI.md`/`.agents`
   refusals, settings scan and `.gemini/settings.json` staging).
@@ -1029,6 +1075,12 @@ and MCP list minimal. The arm REFUSES only where configuration widens the review
 
 ## 3. Changes
 
+0. **Formatting and lint FIRST, anchors after (implementation rehearsal).** Every new or changed file — the adapter,
+   the location helper, the antigravity preflight, the stub, the new suite and mutation table, and the touched
+   `stage-prompt.py` — is made clean under this repo's trunk gate (black, ruff, mypy, bandit; the two new `.py` files
+   either executable, like `gemini-review-run.py`, or without a shebang) BEFORE any mutation-table anchor is frozen:
+   on the prototype trunk reported 101 lint and 3 security findings and 8 unformatted files, and formatting after the
+   table existed rewrapped the very lines its exactly-once anchors match. Both tables are re-run after formatting.
 1. **New** `scripts/review/antigravity-review-run.py` (§2.2): Python 3.9-safe (`from __future__ import annotations`,
    no runtime PEP 604, no `match`), `# nosec` on its `subprocess` lines like the gemini adapter. Added to BOTH
    `py_compile` lists in `plugin-ci.yml`; `test_python39_floor`'s two job digests re-frozen.
@@ -1057,7 +1109,10 @@ and MCP list minimal. The arm REFUSES only where configuration widens the review
    (agy install and sign-in, the minimum version, the location rule, what cannot be switched off), the backend
    selector and the owner-only fallback rule, the permission posture (no reviewer commands or file writes — the
    `command(*)` and `write_file(*)` denies — and why a `command(*)` allow is never used), the renamed
-   instruction files, the limits the skill must keep stated (the probe-and-review same-binary/version check makes a
+   instruction files, its stale sentence "`bind-prompt.py` binds only `docs/planning/*_PLAN.md`" corrected to "a
+   `*_PLAN.md` inside the repository", with plans under an instruction-file directory refused on the default backend
+   (§2.3 item 2), the rule that the LAST anchored `VERDICT:` line is the round's (the harness's summary takes it) and a
+   first/last mismatch is read as the more conservative of the two, the limits the skill must keep stated (the probe-and-review same-binary/version check makes a
    round consistent but does not certify a newer agy's permission semantics — L9 does, per version; operator hooks,
    plugins, skills and MCP servers still load, §2.9), diagnostics (`.agylog`, the `.diag` summary line), and the one-shot preamble demanding the
    VERDICT line FIRST and LAST (agy summarizes short approving answers unless told; plugin history). The two grants
@@ -1077,7 +1132,15 @@ and MCP list minimal. The arm REFUSES only where configuration widens the review
    row; round 9, codex Q2),
    `skills/implement/SKILL.md`, `skills/codex-review/SKILL.md`, `agents/modern-standards-planner.md`: wording only,
    leaving the callers-scan `MIGRATION_DESTINATIONS` anchor lines in `implement` and `modern-standards-planner`
-   byte-identical and adjacent, as for `AGENT_CONTRACTS.md`.
+   byte-identical and adjacent, as for `AGENT_CONTRACTS.md`. **Two more frozen positions (implementation rehearsal):**
+   `AGENT_CONTRACTS.md` §13 pins `skills/implement/SKILL.md:236` as `## Phase 6: Wrap Up`
+   (`test_doc_gates.COREDEV2605_Section13Narrowing`), so the `implement` edit is LINE-NEUTRAL above that heading; and
+   `skills/review-synthesis/SKILL.md` is already prettier-unclean at the base, so any edit to it is a new blocking
+   trunk finding — it joins `implement` in `.trunk/trunk.yaml`'s prettier ignore list, for the same reason
+   (COREDEV-2875: its line-pinned transcript-inventory destinations make "format the file" and "keep the pins"
+   mutually exclusive), and the inventory hints are re-anchored after that edit. The synthesis skill's new row also
+   says, for the GEMINI transcript, that the last anchored `VERDICT:` line is authoritative and a first/last mismatch
+   is read conservatively.
 9. `scripts/tests/test_agy_recipe_gate.py`, a deliberate update: the docstring and comments stop saying agy is
    retired; a new reason "the isolated Antigravity adapter's single CLI name" joins `REASONS`; exactly one new
    exemption names the adapter's binary-name line; a new control asserts exactly one exemption carries that reason
@@ -1089,10 +1152,14 @@ and MCP list minimal. The arm REFUSES only where configuration widens the review
    adapter's `_CLI_NAME = "agy"` line (§3 item 11).
 10. `scripts/tests/test_doc_gates.py`: BOTH model-literal regexes widen — the one scanning the preflight and adapters
     and the one scanning the skill and `CLAUDE.md` (advisory Neon review). The first widens its regex to `gemini-\d+(?:\.\d+)?-[a-z]+…` so a
-    Neon id is seen, adds a label pattern (`Gemini \d+ \w+ \(`), scans the new adapter and the preflight for both
-    (none allowed), and requires exactly one `^DEFAULT_MODEL=`, one `^DEFAULT_MODEL_LABEL=` — matching the preflight's
-    label pattern (§2.4) — and one `^FALLBACK_MODEL=` in the harness; the skill-description pin follows the new
-    description.
+    Neon id is seen, adds a label pattern (`Gemini \d+(?:\.\d+)?(?: \w+)+ \(` — it must see a decimal-versioned or
+    multi-word label too, as the id regex sees a decimal id; a control per label shape; implementation rehearsal),
+    scans the new adapter and both preflights for both (none allowed), and requires exactly one `^DEFAULT_MODEL=`, one
+    `^DEFAULT_MODEL_LABEL=` — matching the preflight's label pattern (§2.4) — and one `^FALLBACK_MODEL=` in the
+    harness. The existing "the preflight reads the harness's literal" assertion is retargeted to each preflight's
+    own `sed` READ LINE, never a name anywhere in the file (on the prototype it passed only through a comment):
+    `FALLBACK_MODEL` in `preflight-gemini.sh`; `DEFAULT_MODEL` and `DEFAULT_MODEL_LABEL`, read from `HARNESS=…/
+    isolated-gemini-review.sh`, in `preflight-antigravity.sh`. The skill-description pin follows the new description.
 11. **Existing suites, migrated deliberately.** Every suite that runs the harness or preflight on the default path —
     `test_gemini_cli_arm`, `test_gemini_reviews_the_bound_plan`, `test_end_to_end_gate`,
     `test_isolated_harness_preconditions`, `test_m5_path_contract`, `test_capture_prompt_binding`,
@@ -1117,7 +1184,15 @@ and MCP list minimal. The arm REFUSES only where configuration widens the review
     `gemini-review-run.py` and in the harness's gemini-cli branch, and asserts the antigravity branch passes exactly
     `--print-timeout "$((TIMEOUT - 60))"`, below the recipe's timeout. Each also
     puts a fail-loud DECOY `agy` (prints `DECOY`, exits 99) ahead of the inherited PATH, so a dropped pin fails
-    instead of reaching the operator's real `~/.local/bin/agy`. Because §2.3's PATH changes apply to the antigravity
+    instead of reaching the operator's real `~/.local/bin/agy`. The decoy lives OUTSIDE every reviewer-writable root
+    (under `$HOME/.local/state/unleashed-mail-tests/`, like the new suite's fixtures), because a suite that lost its
+    pin would run the antigravity PATH rule, which drops a `mkdtemp()` directory — the decoy with it (round 10, codex
+    note); ONE survival cell per fixture that places a decoy (six — `test_m5_path_contract` inherits the threading
+    fixture's) asserts `type -P agy` is the decoy with the pin dropped. **What stops a dropped pin in these seven
+    suites today is not the decoy** (implementation rehearsal): their fixtures sit under `mkdtemp()`, so the location
+    rule, the model-override refusal and the 120 s floor refuse first — a dropped-pin run gave 115 failures and 1
+    error, with a stand-in for the operator's CLI reached 0 times. The decoy guards a FUTURE fixture that lives wholly
+    under `$HOME`. Because §2.3's PATH changes apply to the antigravity
     backend only, these suites' stubs under `mkdtemp()` are still found; each positive control already asserts its
     stub was called. `mutate_gemini_cli_arm.py` anchors are re-checked (each must still match exactly once), and the
     runner gains a BASELINE step (round 2, codex Q2): it first runs every cell the table names, unmutated, and aborts
@@ -1142,7 +1217,10 @@ byte reach the transcript shows up as an extracted approval.
 
 - **A1, isolation still catches a writer.** Approving stubs that write in the copy, into the live checkout, and over
   the staged plan → exit 3 with the matching `GATE FAILED` reason and no `TREE=clean`; a stub that renames a
-  neutralized file back → exit 3. A clean stub is the positive control. Mutants: drop each post-run comparison.
+  neutralized file back → exit 3. **Each voided round's leaf is EMPTY afterwards and its `.diag` holds the answer
+  after the `VOIDED (exit 3)` header** (round 10, codex Q1). A clean stub is the positive control. Mutants: drop each
+  post-run comparison (the staged-prompt comparison's mutant is killed by A6's ported prompt-tamper cell); keep the
+  answer in the leaf on a void; never mark the reviewer as having run.
 - **A2, nothing unvalidated reaches the transcript — ONE condition per case (round 1, codex Q2).** The base fixture
   is a valid, APPROVING run (rc 0, a correct init, a `SUCCESS` result with an approving response, a log that passes
   every assertion). Each case changes exactly ONE thing and must leave an EMPTY leaf, adapter exit 4, and `.diag`
@@ -1324,11 +1402,13 @@ byte reach the transcript shows up as an extracted approval.
   leader-exit sweep (c reds); read until EOF only (d reds); check the leader's exit only when idle (e reds); kill only
   the leader.
 - **A10, end to end.** A clean antigravity round through `capture-gemini-review.sh` → `persist-verdict.sh` and
-  `review-verdict.py write` accept it as `gemini=APPROVE`; a refused round's empty leaf is rejected by both as MISSING.
+  `review-verdict.py write` accept it as `gemini=APPROVE`; a refused round's empty leaf is rejected by both as MISSING;
+  and a round VOIDED after an approving answer (a stub writing into the copy) — exit 3, the leaf empty — is rejected
+  by both as MISSING when forwarded as `gemini=APPROVE` (round 10, codex Q1).
 
 **Executed mutation table** (`mutate_antigravity_arm.py`): every mutant named above, each anchor matching exactly
 once, each turning its cell red, after an unmutated baseline of every cell it names; recorded in the PR. The
-prototype's table carries 117 of them (all revision-7 and revision-8 controls, and most earlier ones); the rest —
+prototype's table carries 119 of them (all revision-7 and revision-8 controls, and most earlier ones); the rest —
 A2b's in-enum effort, review-after-a-failed-probe and posture-after-the-review mutants, A8c's `submodule.*` key, A9b's
 harness-side check, A1's post-run comparisons — arrive with their cells in the implementation.
 
@@ -1389,8 +1469,12 @@ harness-side check, A1's post-run comparisons — arrive with their cells in the
 
 - **The Codex arm** and the Kimi stand-in are untouched, but for the Codex harness's one baseline-`status` line (§3
   item 3b).
-- **A void's transcript stays on disk after exit 3, in every arm, as today.** Persistence requiring a clean-round
-  receipt is COREDEV-2888; until then the caller enforces a void (the skill says so).
+- **A void is mechanical in THIS arm only.** Since revision 10 the Gemini arm's harness empties a voided round's
+  transcript (§2.3), so exit 3 cannot become a persisted approval here. The Codex arm's void stays caller-enforced as
+  today; a clean-round receipt for every arm is COREDEV-2888.
+- **The copy's parent directory** (`$TMPDIR/<scratch>`) is outside the fingerprints. The reviewer writes nothing
+  (§2.5), and agy does not load instruction files from there (F32); another local process of the user could still
+  write it, which is the operator's own environment.
 - **What rests on the two deny rules.** Since revision 7 no reviewer command runs, and since revision 8 no reviewer
   file write happens (§2.5, F29–F31; a delegate's included), so a Neon round writes nothing outside agy's own state —
   not the temporary directories, not `~/.cache` or `~/Library/Caches`, where other tools keep executables they run
