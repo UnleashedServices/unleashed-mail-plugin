@@ -1,9 +1,10 @@
 # COREDEV-3527 — The plan gate's Gemini arm runs Gemini 4 Neon xhigh through the Antigravity CLI; the `gemini` CLI stays as the owner's fallback
 
-**Status:** Planning, revision 4. Round 1: gemini (`gemini-3.1-pro-preview`) `APPROVE` (Q1: 0, Q2: 0); codex
+**Status:** Planning, revision 5. Round 1: gemini (`gemini-3.1-pro-preview`) `APPROVE` (Q1: 0, Q2: 0); codex
 `REQUEST_CHANGES` (Q1: 6, Q2: 3). Round 2: gemini `REQUEST_CHANGES` (Q1: 3 — one declined with a measurement, two
 adopted); codex `REQUEST_CHANGES` (Q1: 2, Q2: 2). Round 3: gemini `REQUEST_CHANGES` (Q1: 1, adopted); codex
-`REQUEST_CHANGES` (Q1: 1, Q2: 2). Not gated, not implemented. The owner removed the two global agy grants
+`REQUEST_CHANGES` (Q1: 1, Q2: 2). Round 4: both `REQUEST_CHANGES` on the SAME Q1 (codex also one Q2). Not gated, not
+implemented. The owner removed the two global agy grants
 (2026-12-01, on their instruction, backup kept), so the live cells can run.
 **Created:** 2026-12-01 · **Last updated:** 2026-12-01
 **Ticket:** COREDEV-3527 (Task, High; Epic COREDEV-2485). Relates to COREDEV-2887, COREDEV-2607, COREDEV-2645.
@@ -108,6 +109,17 @@ Implementation follows only after both approve. The new backend runs live only t
   cell: labels compared on substring (a label that merely contains the expected one, A2), the glog-header requirement
   (a header-less forged line standing in for a missing one, A2), and temporary PATH entries kept (masked by the
   system-first order and the adapter's own check; now asserted on the normalized PATH directly, A8b).
+- **Round 4 (revision 4), gemini `REQUEST_CHANGES`, Q1: 1; codex `REQUEST_CHANGES`, Q1: 1, Q2: 1.** Both arms found the
+  same Q1 independently; both adopted in revision 5:
+  1. **(Q1, both arms) Checking a git command's FIRST WORD admits a protected interpreter running a reviewer-writable
+     script** — `filter.evil.clean = /bin/sh /private/tmp/filter.sh`, or `python3 /tmp/evil.py`. **Measured (F26):** the
+     fingerprint's own `git --no-optional-locks -c core.fsmonitor=false status` ran such a filter twice on a same-size
+     edit of a tracked file. **Fix (§2.3):** rather than judge commands, the post-review probes run NO configured
+     filter — `_u_git` in `tree-fingerprint.sh` neutralizes every filter driver the effective configuration defines
+     (empty `clean`/`smudge`/`process`, `required=false`), measured to stop the filter while `status` still reports the
+     edit. The first-word check is dropped. **Cell:** A8c, with exactly that interpreter-plus-script filter.
+  2. **(Q2, codex) A superseded sentence in §2.3 item 1 still required root-owned directories.** Replaced by the
+     current criterion.
 
 ## 0. The goal, the owner's decisions, and what "done" means
 
@@ -271,6 +283,14 @@ arm and not a Codex replacement**; this plan changes the Google arm only.
   effort fails the same way regardless of the model** (round 2): `--model gemini-4-neon-xhigh --effort not-an-effort`,
   and an unknown id with it, each exited rc 1 with `invalid --effort "not-an-effort" (valid: low, medium, high,
   xhigh, max)`, five posture lines logged and no turn started.
+- **F26. `git status` runs configured filters; per-driver overrides stop it** (git 2.54, Apple Git-157). A repository
+  whose `.gitattributes` applies `filter=x`, with `filter.x.clean = /bin/sh <scratch>/filter.sh` (the script appends to a
+  witness, then `cat`s), and a tracked file edited to the SAME size with an old mtime: `git --no-optional-locks -c
+  core.fsmonitor=false status --porcelain` — the fingerprint's exact form — ran the filter twice. With
+  `-c filter.x.clean= -c filter.x.smudge= -c filter.x.process= -c filter.x.required=false` it ran none and still printed
+  ` M f`. `--attr-source=<empty tree>` alone was not enough (`.git/info/attributes` still applied the filter). This
+  machine's global configuration defines `git-lfs` filter drivers (`required = true`) for a binary that is not
+  installed.
 
 ## 2. Design
 
@@ -414,8 +434,9 @@ the refusal echo and the anchored verdict. Backend-specific:
      `realpath($TMPDIR)`) — F15. Under `~` the sandbox denies writes, so a reviewer command cannot rewrite its own
      transcript, a sidecar, the live checkout, or the plugin's scripts for a later round. (The disposable copy stays
      under `$TMPDIR`; the sandbox denied writes to it as the workspace, and the fingerprint is the guarantee.)
-     **The verifier's executables too (rounds 1 and 2, codex Q1):** every command the harness runs after the review
-     must resolve into a directory the user cannot write — see the PATH and command-list bullets below.
+     **The verifier's executables too (rounds 1 to 3):** every command the harness runs after the review must resolve
+     outside every temporary root, and git may run no configured filter — see the PATH, command-list and git bullets
+     below.
   2. **Instruction files are neutralized in the copy, not refused (F17).** Every entry at any depth whose name,
      case-insensitively, is `AGENTS.md`, `GEMINI.md` or `CLAUDE.md`, or is a directory named `.agents`, `.agent`,
      `_agents` or `_agent`, is renamed to `<name>.unleashed-review`; an existing entry at a destination name refuses
@@ -450,19 +471,24 @@ the refusal echo and the anchored verdict. Backend-specific:
   (round 3, gemini). The list is the external commands of the harness's post-run section and of
   `tree-fingerprint.sh`; commands those scripts call by absolute path (`/usr/bin/uname`) are classified separately; a
   §4 cell fails on an external command in either list's sources that is neither.
-- **Nothing git runs for the post-review `status` comes from a temporary root** (round 3, codex Q1). `tree_fingerprint`
-  runs `git status` on the live checkout after the review, and `status` executes configured filter drivers. Before
-  launch the location helper reads the live checkout's effective configuration with `git config --list --show-origin
-  -z` (reading runs nothing; `GIT_*` variables removed, as `tree-fingerprint.sh` removes them) and refuses if: any file
-  the configuration came from, includes included, resolves under a temporary root (a reviewer could rewrite it before
-  `status` reads it); any command-valued key `status` could run — `filter.<d>.clean`/`smudge`/`process`,
-  `core.fsmonitor`, `diff.<d>.textconv`, `diff.external` — is not a plain command (a shell construct cannot be
-  verified); or its executable resolves under a temporary root (an absolute one judged by its path, present or not; a
-  bare name by what it resolves to on the harness's PATH — one that resolves nowhere runs nothing, as with this
-  machine's configured but uninstalled `git-lfs`). A checkout with submodules refuses: each carries configuration of
-  its own that this check does not read. Neither repository has submodules or an LFS attribute.
-- **One location rule, one file:** `scripts/review/antigravity-location.py` implements item 1 and the two bullets
-  above; the harness and the preflight both call it before anything is launched.
+- **The post-review git runs no configured filter** (rounds 3 and 4: codex, then both arms). `tree_fingerprint` runs
+  `git status` on the live checkout after the review, and `status` hashes a stat-dirty tracked file through its filter
+  driver (F26) — a driver's command may name a script under a temporary root behind a protected interpreter, so judging
+  commands cannot be made sound. Instead `_u_git` in `tree-fingerprint.sh` — every git call the fingerprints make —
+  reads the filter driver names the effective configuration defines (`git config --name-only --get-regexp`, which runs
+  nothing) and neutralizes each for that call: empty `clean`, `smudge` and `process`, `required=false`, passed through
+  git's environment form of `-c` (`GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n`) because the library is
+  sourced by bash and zsh and has no arrays. Measured: no filter runs — one applied through `.gitattributes`,
+  `.git/info/attributes` or a dotted driver name, `clean` or `process` — and `status` still reports the edit. The
+  before- and after-review fingerprints are computed the same way, so they stay comparable; the change applies to
+  every arm (the other arms' reviewers cannot write a temporary root, so for them it is defence in depth).
+  `core.fsmonitor` was already forced off and `--no-optional-locks` already keeps `status` from writing the index (so
+  no `post-index-change` hook runs). Two further refusals before launch, in the location helper: a configuration file
+  under a temporary root (`git config --list --show-origin`, includes included — a reviewer could otherwise change
+  what the post-review probes read), and a checkout with submodules (`status` recurses into each, under that
+  submodule's own configuration). Neither repository has submodules or an LFS attribute.
+- **One location rule, one file:** `scripts/review/antigravity-location.py` implements item 1, the command-list
+  check and the two git refusals above; the harness and the preflight both call it before anything is launched.
 - **The summary line** gains `BACKEND=<backend>`; `MODEL=` stays.
 - **The default timeout stays 1800 s.** Measured Neon reviews took 699–984 s.
 
@@ -534,8 +560,11 @@ and MCP list minimal. The arm REFUSES only where configuration widens the review
    under the selector (shell lines gain one level of indentation; heredoc bodies are byte-identical).
 2b. `scripts/review/reviewer-env.sh` (§2.3): on the antigravity backend only, system directories first and temporary
     PATH entries dropped; the gemini-cli backend's PATH rule is unchanged.
-2c. **New** `scripts/review/antigravity-location.py` (§2.3): the location rule and the command-list check, called by the
-    harness and the preflight. Python 3.9-safe; added to both `py_compile` lists.
+2c. **New** `scripts/review/antigravity-location.py` (§2.3): the location rule, the command-list check and the two git
+    refusals, called by the harness and the preflight. Python 3.9-safe; added to both `py_compile` lists.
+2d. `scripts/review/tree-fingerprint.sh` (§2.3): `_u_git` neutralizes every configured filter driver. Shared by every
+    arm; `test_tree_fingerprint` stays green unchanged (run on the prototype), and the new cells run it under
+    `/bin/bash` 3.2, bash 5 and zsh.
 3. `scripts/review/preflight-gemini.sh` (§2.4).
 4. `scripts/review/capture-gemini-review.sh`: before allocating, it refuses an unknown `UNLEASHED_GEMINI_BACKEND` and a
    timeout that is not `^[1-9][0-9]{0,4}$` (§2.1), so neither consumes a leaf. The interface is unchanged; its
@@ -660,12 +689,16 @@ byte reach the transcript shows up as an extracted approval.
   post-run section and in `tree-fingerprint.sh` is on the helper's list or called by an absolute root-owned path.
   Mutants: keep temporary entries (killed by d); drop the system-first order; skip the command-list check; skip agy's
   temporary-root check.
-- **A8c, git configuration cannot run reviewer-writable code (round 3, codex Q1).** The location helper refuses a live
-  checkout whose configuration sets `filter.evil.clean` to an executable under `$TMPDIR`, or `include.path` to a file
-  under `$TMPDIR`, or a filter value that is a shell construct, or that has submodules; it accepts `/usr/bin/true` as a
-  filter and a configured bare name that resolves nowhere. End to end: a fixture checkout with that filter, a
-  `.gitattributes` applying it and a dirty tracked file → exit 1 before launch, the filter's protected-file witness
-  untouched. Mutants: skip the origin check; skip the command check; accept shell constructs.
+- **A8c, the post-review git runs nothing configurable (rounds 3 and 4).** (a) `tree_fingerprint`, sourced under
+  `/bin/bash` 3.2, bash 5 and zsh, on a repository whose `.gitattributes` and `.git/info/attributes` apply drivers
+  configured as `/bin/sh <tmp>/filter.sh` (as `clean`, as `process`, and under a dotted driver name), with a tracked
+  file edited to the same size: the witness the script would write never appears, and the fingerprint still records
+  ` M`; positive control, the same `status` without the neutralization → the witness appears. (b) End to end: a fixture
+  live checkout carrying that configuration and a dirty same-size tracked file → the antigravity round completes
+  `TREE=clean` and the witness never appears. (c) The location helper refuses an `include.path` under `$TMPDIR` and a
+  checkout with submodules, and accepts this machine's shape (an uninstalled `git-lfs` driver). Mutants: drop the
+  neutralization (a and b red); neutralize only `clean` (the `process` case reds); skip the origin check; skip the
+  submodule check.
 - **A9, backend selection.** Default → antigravity (the antigravity stub called, the gemini stub not); `gemini-cli`
   → the reverse, with `FALLBACK_MODEL`; an unknown value → exit 1 at the capture wrapper, with NO leaf allocated;
   `MODEL`/the sixth operand ≠ `DEFAULT_MODEL` on antigravity → exit 1; `.model` =
