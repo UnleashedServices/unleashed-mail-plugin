@@ -1,19 +1,22 @@
 # COREDEV-3527 — The plan gate's Gemini arm runs Gemini 4 Neon xhigh through the Antigravity CLI; the `gemini` CLI stays as the owner's fallback
 
-**Status:** Planning, revision 6. Round 1: gemini (`gemini-3.1-pro-preview`) `APPROVE` (Q1: 0, Q2: 0); codex
+**Status:** Planning, revision 7. Round 1: gemini (`gemini-3.1-pro-preview`) `APPROVE` (Q1: 0, Q2: 0); codex
 `REQUEST_CHANGES` (Q1: 6, Q2: 3). Round 2: gemini `REQUEST_CHANGES` (Q1: 3 — one declined with a measurement, two
 adopted); codex `REQUEST_CHANGES` (Q1: 2, Q2: 2). Round 3: gemini `REQUEST_CHANGES` (Q1: 1, adopted); codex
 `REQUEST_CHANGES` (Q1: 1, Q2: 2). Round 4: both `REQUEST_CHANGES` on the SAME Q1 (codex also one Q2). Round 5: gemini
-`APPROVE` (Q1: 0, Q2: 0); codex `REQUEST_CHANGES` (Q1: 1, Q2: 1). An ADVISORY Neon xhigh review of revision 4, run
-through the prototype of this very arm (owner's request; not a gate round): `REQUEST_CHANGES` (Q1: 3, Q2: 3), all
-adopted in revision 6. Not gated, not implemented. The owner removed the two global agy grants
-(2026-12-01, on their instruction, backup kept), so the live cells can run.
+`APPROVE` (Q1: 0, Q2: 0); codex `REQUEST_CHANGES` (Q1: 1, Q2: 1). Round 6: gemini `APPROVE` (Q1: 0, Q2: 0); codex
+`REQUEST_CHANGES` (Q1: 1, Q2: 1). An ADVISORY Neon xhigh review of revision 4, run through the prototype of this
+very arm (owner's request; not a gate round): `REQUEST_CHANGES` (Q1: 3, Q2: 3), all adopted in revision 6.
+**Revision 7 changes the permission posture:** a live cell overturned F15 (agy's sandbox lets a command write
+`~/.cache` and `~/Library/Caches`, F28), so the reviewer now runs NO command at all — a `command(*)` deny rule, which
+refuses each command without ending the run (F29). Not gated, not implemented. The owner removed the two global agy
+grants (2026-12-01, on their instruction, backup kept), so the live cells can run.
 **Created:** 2026-12-01 · **Last updated:** 2026-12-01
 **Ticket:** COREDEV-3527 (Task, High; Epic COREDEV-2485). Relates to COREDEV-2887, COREDEV-2607, COREDEV-2645.
 **Branch / worktree:** `feat/COREDEV-3527-agy-neon-arm`, cut from `origin/alpha` at `617b193` (plugin 2.8.36).
 **Process (CLAUDE.md):** this plan is gated by the repo's CURRENT arms — `/unleashed-mail:gemini-review` (the
 `gemini` CLI, `gemini-3.1-pro-preview`) and `/unleashed-mail:codex-review` — then `/unleashed-mail:review-synthesis`.
-Implementation follows only after both approve. The new backend runs live only through the cells in §4 (L1–L7).
+Implementation follows only after both approve. The new backend runs live only through the cells in §4 (L1–L8).
 
 ## Review log
 
@@ -166,6 +169,29 @@ Implementation follows only after both approve. The new backend runs live only t
   `orchestrat`) refuse like a sub-agent step; a sixth operand on this backend is refused before allocation.
   **What this run showed about the arm:** on one plan revision it raised two findings codex raised only a round later,
   and four real defects neither gate arm raised. One sample; recorded, not generalized.
+- **Round 6 (revision 6), gemini `APPROVE`, Q1: 0, Q2: 0.**
+- **Round 6 (revision 6), codex `REQUEST_CHANGES`, Q1: 1, Q2: 1.** Both adopted in revision 7:
+  1. **(Q1) A Neon round could plant an executable that a LATER round of another entrypoint runs.** With a caller PATH
+     holding a directory under a temporary root ahead of the real `gemini`, a Neon reviewer command could replace the
+     executable there; the antigravity backend's PATH normalization protects only its own round, so a later
+     owner-selected fallback round (whose resolver accepts a temporary executable) or a Codex round would run it
+     unsandboxed. **Fix (§2.5, F29):** the reviewer runs NO command — `permissions.deny: ["command(*)"]` refuses every
+     one, sandboxed or `BypassSandbox`, before it starts — so a Neon round writes nothing a later round could resolve,
+     whatever the caller's PATH. The writer is removed rather than each later reader guarded; the Codex harness and the
+     fallback's resolver are unchanged. The PATH and location rules stay, now as defence in depth over the measured
+     writable set (F28). **Cells:** A2 (a command step that reached `DONE` refuses), A2b/A4 (the deny is in the argv and
+     in both logs), L4, L7.
+  2. **(Q2) A8d never ran the fallback preflight**, so reverting its baseline `status` to a plain call survived.
+     **Fix (§4 A8d):** a fifth follow-on invocation, `preflight-gemini.sh` with `UNLEASHED_GEMINI_BACKEND=gemini-cli`,
+     asserting no witness; that mutant is named alone.
+- **Live cell L7b (2026-12-01, while round 6 ran) overturned F15.** Through the prototype adapter with the shipped
+  settings, a sandboxed command wrote `~/.cache/…` while `~/.local/state` was denied; a full measurement (F28) found
+  `~/.cache`, `~/Library/Caches` and agy's own `scratch/` writable besides `$TMPDIR` and `/private/tmp`. The location
+  rule's "under `$HOME` and outside the temporary roots" accepted locations a reviewer could write. On this machine
+  `~/.local/bin/trunk` is a symlink to `~/.cache/trunk/launcher/trunk`, which this repository's pre-commit hook runs:
+  a reviewer command could have replaced it, to run unsandboxed at the owner's next commit. No gate arm raised this;
+  the live cell did. **Fix:** the command deny above (it removes the writer), and the location and PATH rules treat the
+  whole measured set as reviewer-writable (§2.3).
 
 ## 0. The goal, the owner's decisions, and what "done" means
 
@@ -195,8 +221,9 @@ arm and not a Codex replacement**; this plan changes the Google arm only.
    `git init`+`fetch`, never a linked worktree), whole-copy and live fingerprints before and after (exit 3 voids the
    round), the adapter's exit 4 for a refused run, `reviewer-env.sh`, and fail-closed MISSING with no automatic
    fallback ever.
-3. The reviewer cannot leave agy's terminal sandbox, cannot write with agy's file tools, cannot call MCP tools, and
-   its configuration is not widened by the operator's global agy permission grants (§1 F12–F16, §2.5).
+3. The reviewer runs no command (a deny rule refuses every one, sandboxed or not; the sandbox stays on beneath it),
+   cannot write with agy's file tools, cannot call MCP tools, and its configuration is not widened by the operator's
+   global agy permission grants (§1 F12–F16, F28, F29, §2.5).
 4. Instructions committed in the reviewed repository (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.agents/` …) do not
    reach the reviewer as instructions (§1 F17, §2.3).
 5. Neon being unavailable makes the round MISSING with the reason in `<leaf>.diag`; the owner chooses the recovery,
@@ -268,7 +295,8 @@ arm and not a Codex replacement**; this plan changes the Google arm only.
   permitted". The changelog (1.5.7) describes `command(*)` auto-approving such commands unless an admin policy forces
   review. A second run with `command(*)` alone timed out before attempting it. The sandbox is opt-out for the model
   under that grant.
-- **F14. `toolPermission: "proceed-in-sandbox"` with NO allow rules is the right posture.** Sandboxed commands run
+- **F14. `toolPermission: "proceed-in-sandbox"` with NO allow rules keeps commands in the sandbox** (revision 7 adds a
+  deny on top, F29, because of what that sandbox can write, F28). Sandboxed commands run
   automatically, including `|`, `;` and `&&` (no monitor cancellation). A `BypassSandbox` request — twice, once
   framed as "authorized" — was not approved and nothing escaped. `view_file` outside the workspace was auto-denied
   (empty response). A mini review read the plan, ran `grep` and emitted an anchored `VERDICT:` line. The log records
@@ -276,11 +304,12 @@ arm and not a Codex replacement**; this plan changes the Google arm only.
   `permission_mode: "proceed-in-sandbox"` (five runs; `command(*)` runs show `request-review`).
 - **F15. What a sandboxed command can reach** (proceed-in-sandbox, minimal environment): reads of `~/.codex/auth.json`,
   `~/.gemini/oauth_creds.json`, `~/.ssh`, `~/.zshrc` and `~/Library/…` → "Operation not permitted"; `ls ~` allowed;
-  `ps` denied; network blocked (DNS fails); writes allowed under `/private/tmp` and `$TMPDIR`, denied under `~` and in
-  the workspace itself, and denied in the user-owned PATH directories outside `~` (`/opt/homebrew/bin`,
-  `/usr/local/bin`) and in `/Users/Shared` (one default-mode run, one marker per directory; `/private/tmp` its positive
-  control). Commands inherit agy's environment (a probe variable was visible) plus agy's own
-  `ANTIGRAVITY_*` variables, and run in a non-interactive `zsh` that reads no `.zshrc`.
+  `ps` denied; network blocked (DNS fails); writes allowed under `/private/tmp` and `$TMPDIR`, denied in the workspace
+  itself, in the user-owned PATH directories outside `~` (`/opt/homebrew/bin`, `/usr/local/bin`) and in `/Users/Shared`
+  (one default-mode run, one marker per directory; `/private/tmp` its positive control). **"Denied under `~`" was
+  wrong** — it held for the locations tried then, not for `~` as a whole: F28 is the full measurement. Commands inherit
+  agy's environment (a probe variable was visible) plus agy's own `ANTIGRAVITY_*` variables, and run in a
+  non-interactive `zsh` that reads no `.zshrc`.
 - **F16. The operator's global permission grants widen every run.** The operator's `~/.gemini/config/config.json`
   carries `globalPermissionGrants.allow = ["execute_url(localhost)", "read_file(/private/tmp/agy-pr260-out.txt)"]`,
   logged as `applyUserSettings: stored shared config permissions: allow=2 deny=0 ask=0`. With proceed-in-sandbox
@@ -344,6 +373,32 @@ arm and not a Codex replacement**; this plan changes the Google arm only.
   the probe stops. Project grants live in `~/.gemini/config/projects/<id>.json` under `permissionGrants` (this machine:
   the default `CLI Project`, which a run in the disposable copy maps to, has none; the `Unleashed Mail` project has only
   `v2Migrated`).
+- **F28. What a sandboxed command can WRITE — the full measurement** (revision 7; through the prototype adapter with
+  revision 6's settings `{"toolPermission":"proceed-in-sandbox"}`, a scratch working directory, one `mktemp` and `rm`
+  per directory, every marker confirmed removed). **Written:** `$TMPDIR`, `/private/tmp`, `~/.cache`,
+  `~/Library/Caches`, `~/.gemini/antigravity-cli/scratch`. **Denied:** `~` itself, `~/Library`, `~/Library/Logs`,
+  `~/Library/Application Support`, `~/.local`, `~/.local/state`, `~/.local/share`, `~/.local/bin`, `~/.config`,
+  `~/.claude`, `~/.claude/plugins`, `~/.claude/plugins/cache`, the parents of both checkouts (`~/orca/…`,
+  `~/Developer`), `~/.gemini`, `~/.gemini/config`, `~/.gemini/antigravity-cli` and its `brain/`, `~/.npm`, `~/.codex`,
+  `~/.ssh`, `/opt/homebrew(/bin)`, `/usr/local(/bin)`, `/var/tmp`, and the working directory (plan mode). A second run
+  with `TMPDIR` and `XDG_CACHE_HOME` pointed at fresh directories: the given `TMPDIR` became writable and the default
+  `/var/folders/…/T` denied — **the temporary directory follows `TMPDIR`** — while `~/.cache`, `~/Library/Caches`,
+  `/private/tmp` and the scratch directory stayed writable and the `XDG_CACHE_HOME` directory stayed denied: those four
+  are fixed. agy writes its profile at run time (`(version 1)` / `(deny default …)` in the binary, beside tool-cache
+  names such as `.ccache`, `GOCACHE`, `pnpm-cache`, `playwright`); no list is documented. **Both cache directories hold
+  other tools' executables:** here `~/.local/bin/trunk` → `~/.cache/trunk/launcher/trunk`, run by this repository's
+  pre-commit hook.
+- **F29. A `command(*)` DENY rule refuses commands without ending the run** (revision 7). With
+  `{"toolPermission":"proceed-in-sandbox","permissions":{"deny":["command(*)"]}}`, asked to run `echo CMD-RAN` and then
+  read a workspace file: the `run_command` step ended `state: "ERROR"` with `TOOL_ERROR` "permission check failed for
+  command … Matches user-configured deny rule", the model read the file with `read_file` and answered, and the result
+  was `SUCCESS` with no `denied_actions` — unlike an approval denial, which ends the run (F12). Asked to run `touch`
+  with `BypassSandbox: true` into a decoy under `~`: refused the same way (`Permission denied for unsandboxed(…)`), no
+  file. Both logs — the settings probe's and the review's — record `CLI settings initialized:
+  permissions=&{Allow:[] Deny:[command(*)] Ask:[]}, toolPermission=proceed-in-sandbox`, and `init.permission_mode`
+  stays `proceed-in-sandbox`. The binary carries `ignoring invalid deny entry %q`, so a rule it cannot parse is
+  dropped with a log line, not an error. **What a review costs without commands:** the advisory Neon review of
+  revision 4 made 94 `read_file` calls and 2 `run_command` calls (its `.diag` summary line).
 
 ## 2. Design
 
@@ -396,7 +451,8 @@ NOTHING — and its structure (`_redirect_stderr`, `_resolve_cli`, bounded reads
    the adapter is invoked; the preflight passes the same two literals.
 3. **The binary.** The one name `agy` is resolved on PATH exactly as `_resolve_cli` resolves `gemini`: absolute
    entries only, each candidate's realpath outside the working directory and every `--reviewed-root` AND outside every
-   temporary root (round 2, codex Q1: a symlink there could be replaced between rounds), and the realpath is what runs
+   reviewer-writable root (§2.3 item 1; round 2, codex Q1: a symlink there could be replaced between rounds), and the
+   realpath is what runs
    (argv[0] keeps the PATH name). This is the single shipped line naming the CLI (§3 item 9).
 4. **An allowlisted environment, built from nothing.** `HOME`, `USER`, `LOGNAME`, `PATH`, `TMPDIR`, `LANG`, `LC_ALL`,
    `LC_CTYPE` when set, plus `PYTHONDONTWRITEBYTECODE=1` (a reviewer-run Python must not write bytecode into the
@@ -404,11 +460,11 @@ NOTHING — and its structure (`_redirect_stderr`, `_resolve_cli`, bounded reads
    the commands it runs (F15, F20). Only the stored sign-in authenticates; adding an API-key or ADC route is a
    reviewed change to this list.
 5. **The argv, fixed:** `agy --print <prompt> --model <id> --effort <suffix> --mode plan --sandbox --settings
-   {"toolPermission":"proceed-in-sandbox"} --output-format stream-json --print-timeout <N>s --log-file <leaf>.agylog`,
-   stdin `/dev/null`, cwd the disposable checkout, started in its OWN process group. `--effort` restates the id so a
-   contradiction fails at the CLI (F10). No `--disable-slash-commands` (it disables plan mode, F11); no allow rules
-   (F13, F14). `<N>` is the harness timeout minus 60 s, so agy ends with its own `print_timeout` before the PTY
-   wrapper kills it.
+   {"toolPermission":"proceed-in-sandbox","permissions":{"deny":["command(*)"]}} --output-format stream-json
+   --print-timeout <N>s --log-file <leaf>.agylog`, stdin `/dev/null`, cwd the disposable checkout, started in its OWN
+   process group. `--effort` restates the id so a contradiction fails at the CLI (F10). No `--disable-slash-commands`
+   (it disables plan mode, F11); no allow rules (F13, F14); the one deny rule refuses every command (F29, §2.5). `<N>`
+   is the harness timeout minus 60 s, so agy ends with its own `print_timeout` before the PTY wrapper kills it.
 6. **The stream is parsed incrementally**, line by line, with a per-line cap (16 MiB) and a total cap (256 MiB);
    past either, agy is killed and the run refused. Reading stops at EOF, or once the LEADER has exited and the output
    already in the pipe is drained (bounded at one second) — a descendant agy left behind may hold the pipe open, so
@@ -420,6 +476,13 @@ NOTHING — and its structure (`_redirect_stderr`, `_resolve_cli`, bounded reads
    once and refuses the run:** a delegate's model is not asserted anywhere (F3; the replay's conversation records map
    sub-agent tiers to Hydrogen), so its contribution cannot be attributed to Neon. Observing the event does not prove
    the delegate had not started; the group kill is what stops its descendants, and the run is refused either way.
+   **The same kill and refusal (revision 7) for:** a `run_command` step that reaches `state: "DONE"` — the deny rule
+   refuses every command with an `ERROR` step (F29), so a completed one means the posture did not hold, and the reason
+   names the writable set a command reaches (F28: `$TMPDIR`, `/private/tmp`, `~/.cache`, `~/Library/Caches`) for the
+   owner to inspect before another round; and any step of a tool that executes code by a route other than
+   `run_command` — `send_command_input`, `notebook_execution`, `execute_browser_javascript` (all listed in `init.tools`)
+   — whatever its state, since whether the command rule governs them is unmeasured and no review needs them. A
+   `run_command` step in `state: "ERROR"` is the rule working and does NOT refuse.
 7. **Before the review: the stored grants, then a settings probe (round 1, codex Q1; round 2, codex Q1; round 5, codex
    Q2).** First the adapter reads the CLI's two grant stores directly, running nothing: `~/.gemini/config/config.json`
    `userSettings.globalPermissionGrants` (every run) and each `~/.gemini/config/projects/*.json` `permissionGrants` (a
@@ -447,7 +510,7 @@ NOTHING — and its structure (`_redirect_stderr`, `_resolve_cli`, bounded reads
    - no `init` event, or `init.model` ≠ the requested id, or `init.permission_mode` ≠ `proceed-in-sandbox`;
    - no `result` event; `status` ≠ `SUCCESS`; a non-empty `error`; a `finished_reason` present and not empty;
      a non-empty `denied_actions` (F12 — the run was cut short); an empty or whitespace `response`;
-   - a sub-agent step (item 6); a stream cap exceeded; malformed JSON;
+   - a sub-agent step, a completed command, or a code-executing tool (item 6); a stream cap exceeded; malformed JSON;
    - **the log assertions** below.
 9. **The log assertions.** Only lines matching the glog header `^[IWEF]\d{4} \d\d:\d\d:\d\d\.\d+ +\d+ <file>.go:\d+\] `
    count, so text quoted inside another line (a monitor's `reason="…"`, which is `%q`-escaped, or a hook's raw stderr)
@@ -457,7 +520,8 @@ NOTHING — and its structure (`_redirect_stderr`, `_resolve_cli`, bounded reads
      - `Print mode: enabling terminal sandbox for this session` and `Print mode: applying agent mode plan`, and no
        `is unavailable (terminal sandbox unavailable)` line;
      - `CLI settings initialized: permissions=P, toolPermission=T`, every such line with `T` exactly
-       `proceed-in-sandbox` and `P` exactly `<nil>` or `&{Allow:[] Deny:[] Ask:[]}` (F14);
+       `proceed-in-sandbox` and `P` exactly `&{Allow:[] Deny:[command(*)] Ask:[]}` (F29 — revision 6's `<nil>` and
+       empty forms now refuse: they mean the deny was not applied), and no `ignoring invalid deny entry` line;
      - exactly one distinct `Language server version: X.Y.Z`, at least the shipped minimum (§2.6).
    - The REVIEW'S log only (the probe stops at model selection, before these are logged — F27):
      - `model_resolver.go:N] Resolving model <id>`, EVERY such line naming the requested id (F6, F9);
@@ -494,14 +558,21 @@ the refusal echo and the anchored verdict. Backend-specific:
   refusals, settings scan and `.gemini/settings.json` staging).
 - **antigravity, before anything is staged:**
   1. **Location precondition (exit 1).** The transcript leaf's directory, the live checkout and the harness's own
-     `scripts/` must each resolve under `realpath($HOME)` and outside every temp root the sandbox lets commands write
-     (`/tmp`, `/private/tmp`, `/var/tmp`, `/private/var/tmp`, `/var/folders`, `/private/var/folders`, and
-     `realpath($TMPDIR)`) — F15. Under `~` the sandbox denies writes, so a reviewer command cannot rewrite its own
-     transcript, a sidecar, the live checkout, or the plugin's scripts for a later round. (The disposable copy stays
-     under `$TMPDIR`; the sandbox denied writes to it as the workspace, and the fingerprint is the guarantee.)
-     **The verifier's executables too (rounds 1 to 3):** every command the harness runs after the review must resolve
-     outside every temporary root, and git may run no configured filter — see the PATH, command-list and git bullets
-     below.
+     `scripts/` must each resolve under `realpath($HOME)` and outside every **reviewer-writable root** — the set F28
+     measured a sandboxed command writing, widened to whole trees: the temporary roots (`/tmp`, `/private/tmp`,
+     `/var/tmp`, `/private/var/tmp`, `/var/folders`, `/private/var/folders`, and `realpath($TMPDIR)`), and, under
+     `realpath($HOME)`, `.cache`, `Library/Caches` and `.gemini/antigravity-cli` (agy's whole state directory, of which
+     only `scratch/` was writable), plus `realpath($XDG_CACHE_HOME)` when set (it measured denied, F28, but it names a
+     cache by intent). Revision 6 treated "under `$HOME`" as safe; F28 shows two cache trees under it are not.
+     **Since revision 7 the reviewer runs no command at all (§2.5, F29),** so nothing it does can write any of these;
+     the rule is DEFENCE IN DEPTH for a round in which the deny failed to hold — such a round is refused (§2.2 item 6),
+     but whatever its command wrote stays written, and this rule keeps the next round's evidence, checkout, scripts and
+     executables away from it. (The disposable copy stays under `$TMPDIR`; the sandbox denied writes to it as the
+     workspace, and the fingerprint is the guarantee.) **The verifier's executables too (rounds 1 to 3):** every
+     command the harness runs after the review must resolve outside every reviewer-writable root, and git may run no
+     configured filter — see the PATH, command-list and git bullets below. In those bullets and in §2.2 item 3,
+     "reviewer-writable root" means exactly this set; there is ONE list, in `antigravity-location.py`, and
+     `reviewer-env.sh` reads the same roots (a cell compares them).
   2. **Instruction files are neutralized in the copy, not refused (F17).** Every entry at any depth whose name,
      case-insensitively, is `AGENTS.md`, `GEMINI.md` or `CLAUDE.md`, or is a directory named `.agents`, `.agent`,
      `_agents` or `_agent`, is renamed to `<name>.unleashed-review`; an existing entry at a destination name refuses
@@ -521,25 +592,25 @@ the refusal echo and the anchored verdict. Backend-specific:
 - **`reviewer-env.sh`, on the antigravity backend** (it reads `UNLEASHED_GEMINI_BACKEND` when sourced; rounds 1 and 2,
   codex): PATH starts with the system directories that exist among `/usr/bin`, `/bin`, `/usr/sbin`, `/sbin` (root-owned
   — neither the user nor a reviewer command can write them), followed by the remaining entries, from which, besides
-  relative and in-checkout entries, every entry whose physical path lies under a temporary root (`/tmp`,
-  `/private/tmp`, `/var/tmp`, `/private/var/tmp`, `/var/folders`, `/private/var/folders`, the physical `$TMPDIR`) is
-  dropped. So every standard utility resolves from a system directory, and agy (`~/.local/bin`, which the sandbox
-  denies writing, F15) from the rest. On the gemini-cli backend PATH keeps today's rule: its reviewer has no shell, and
+  relative and in-checkout entries, every entry whose physical path lies under a reviewer-writable root (§2.3 item 1:
+  the temporary roots, the physical `$TMPDIR`, `~/.cache`, `~/Library/Caches`, `~/.gemini/antigravity-cli`, a set
+  `$XDG_CACHE_HOME`) is dropped. So every standard utility resolves from a system directory, and agy (`~/.local/bin`,
+  which the sandbox denies writing, F28) from the rest. On the gemini-cli backend PATH keeps today's rule: its reviewer has no shell, and
   its suites keep their stubs under `mkdtemp()` (round 2, codex Q2). Under the new PATH the harness's `exec bash`
   resolves to macOS's `/bin/bash` 3.2; the arm's scripts use no bash-4 construct (checked; the A-cells run under it).
-- **Every command the harness runs after the review resolves outside the temporary roots** (round 2, codex Q1; round
-  3, gemini). The location helper (below) resolves each of `python3 git grep sed tail tr wc diff find stat sort ls
-  readlink realpath dirname env rm mktemp` on the harness's own PATH — as `type -P` would, never `command -v`, because
-  `python3` is a shell function in the arm (round 2, gemini) — and refuses if its realpath lies under a temporary root.
-  That is the measured set a reviewer command can write (F15); a user-owned tool directory such as Homebrew's is
-  accepted, because the sandbox denies writing it, and requiring root-owned directories would refuse common setups
-  (round 3, gemini). The list is the external commands of the harness's post-run section and of
+- **Every command the harness runs after the review resolves outside the reviewer-writable roots** (round 2, codex
+  Q1; round 3, gemini). The location helper (below) resolves each of `python3 git grep sed tail tr wc diff find stat
+  sort ls readlink realpath dirname env rm mktemp` on the harness's own PATH — as `type -P` would, never `command -v`,
+  because `python3` is a shell function in the arm (round 2, gemini) — and refuses if its realpath lies under a
+  reviewer-writable root. That is the measured set a command can write (F28); a user-owned tool directory such as
+  Homebrew's is accepted, because the sandbox denies writing it, and requiring root-owned directories would refuse
+  common setups (round 3, gemini). The list is the external commands of the harness's post-run section and of
   `tree-fingerprint.sh` and of the antigravity preflight (whose retry allocates with `mktemp` after agy has run);
   commands those scripts call by absolute path (`/usr/bin/uname`) are classified separately; a §4 cell fails on an
   external command in those sources that is neither.
 - **No git call the arm makes runs a configured filter** (rounds 3–5, codex; round 4, gemini; advisory Neon review).
   `status` hashes a stat-dirty tracked file through its filter driver (F26), and a driver's command may name a script
-  under a temporary root behind a protected interpreter, so judging commands cannot be made sound. Instead `_u_git`
+  under a reviewer-writable root behind a protected interpreter, so judging commands cannot be made sound. Instead `_u_git`
   in `tree-fingerprint.sh` reads the filter driver names the effective configuration defines (`git config --name-only
   --get-regexp`, which runs nothing) and neutralizes each for that one call: empty `clean`, `smudge` and `process`,
   `required=false`, passed through git's environment form of `-c` (`GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n`/
@@ -551,10 +622,11 @@ the refusal echo and the anchored verdict. Backend-specific:
   the NEXT round of either arm. The Codex harness's change is that one line; its reviewer, model and invocation are
   untouched. `core.fsmonitor` was already forced off, and `--no-optional-locks` keeps `status` from writing the index,
   so no `post-index-change` hook runs. Before- and after-review fingerprints are computed the same way, so they stay
-  comparable; for the other arms, whose reviewers cannot write a temporary root, the change is defence in depth.
-- **No configuration git reads for the live checkout may come from a temporary root** (location helper; advisory Neon
-  review). With no filter running this is what remains a reviewer could steer: what the post-review `status` reads.
-  Refused: a file `git config --list --show-origin` names under a temporary root (a RELATIVE origin resolved against
+  comparable; for the other arms, whose reviewers cannot write a reviewer-writable root, the change is defence in
+  depth — and since revision 7 it is that for this arm too, whose reviewer runs no command (§2.5).
+- **No configuration git reads for the live checkout may come from a reviewer-writable root** (location helper;
+  advisory Neon review). With no filter running this is what remains a reviewer could steer: what the post-review
+  `status` reads. Refused: a file `git config --list --show-origin` names under a reviewer-writable root (a RELATIVE origin resolved against
   the checkout, git's base for `-C`; this also catches `XDG_CONFIG_HOME` pointing into one); an `include.path` or
   `includeIf.*.path` VALUE under one, present or absent — an absent or empty include contributes no origin, yet a
   reviewer could create it — resolved against the directory of the file that names it, `~` expanded; a
@@ -590,13 +662,30 @@ so; a second miss is unavailable. The `gemini-cli` branch is today's code.
 
 ### 2.5 Permission scope (decided)
 
-**`--sandbox --mode plan --settings {"toolPermission":"proceed-in-sandbox"}` with no allow rules**, asserted from the
-log and the stream. Not `command(*)`: it hands the model a sandbox opt-out (F13). Not an allowlist of read-only
-commands: a prefix grant is not a write barrier (`grep x > /tmp/f` matches `grep *`), it still auto-approves the
-sandbox escape for whatever it matches, and every command outside it soft-denies and cancels the run (F12), turning
-ordinary review commands into MISSING rounds. Under proceed-in-sandbox the sandbox itself is the command boundary
-(F14, F15), file-tool writes and MCP calls are auto-denied and end the run empty (F12, refused by §2.2 item 8), and
-the fingerprints remain the guarantee for the trees.
+**`--sandbox --mode plan --settings {"toolPermission":"proceed-in-sandbox","permissions":{"deny":["command(*)"]}}`
+— no allow rules, ONE deny rule, and therefore no reviewer command at all** (revision 7), asserted from both logs and
+the stream (§2.2 items 6–9).
+
+- **Why no commands.** Revision 6 let commands run inside agy's sandbox and treated the sandbox as the command
+  boundary. F28 measured what that boundary lets a command write: besides the temporary directories, `~/.cache` and
+  `~/Library/Caches` — trees where other tools keep executables they later run outside any sandbox (on this machine,
+  the `trunk` launcher this repository's pre-commit hook runs). No location rule can protect what the operator's own
+  tools execute from there, and agy writes its profile at run time with no documented list, so the set can change
+  with an auto-update (F22). Removing the writer closes the whole class, including round 6's Q1 (a later round of
+  another entrypoint resolving something a Neon round planted).
+- **Why it costs little.** A rule-denied command returns a tool error and the model carries on with its file tools;
+  the run is not cut short (F29), unlike an approval denial (F12). The advisory Neon review read the repository with
+  94 `read_file` calls and ran 2 commands (F29). The fallback's reviewer has no shell either (COREDEV-2887).
+- **The layers beneath it stay.** The sandbox (`--sandbox`, asserted) still confines any command the rule failed to
+  stop; a command that completes refuses the round (§2.2 item 6); the location and PATH rules keep the next round
+  away from the measured writable set (§2.3 item 1); file-tool writes and MCP calls are auto-denied and end the run
+  empty (F12, refused by §2.2 item 8); the fingerprints remain the guarantee for the trees.
+- **Not `command(*)` as an ALLOW**: it hands the model a sandbox opt-out (F13). **Not an allowlist of read-only
+  commands**: a prefix grant is not a write barrier (`grep x > /tmp/f` matches `grep *`), it still auto-approves the
+  sandbox escape for whatever it matches, and every command outside it soft-denies and cancels the run (F12).
+- **The settings line is asserted exactly** (`permissions=&{Allow:[] Deny:[command(*)] Ask:[]}`, §2.2 item 9) in the
+  settings probe's log before the review starts, so an agy that stopped parsing the rule (`ignoring invalid deny
+  entry`) or dropped it refuses before any turn.
 
 ### 2.6 Version policy (decided): verify a minimum, record the version, do not pin
 
@@ -638,10 +727,11 @@ and MCP list minimal. The arm REFUSES only where configuration widens the review
 2. `scripts/review/isolated-gemini-review.sh` (§2.3): the selector, the three literals, the timeout check, the
    antigravity branch, the `.model` third field, `BACKEND=` on the summary. The gemini-cli branch is today's code moved
    under the selector (shell lines gain one level of indentation; heredoc bodies are byte-identical).
-2b. `scripts/review/reviewer-env.sh` (§2.3): on the antigravity backend only, system directories first and temporary
-    PATH entries dropped; the gemini-cli backend's PATH rule is unchanged.
-2c. **New** `scripts/review/antigravity-location.py` (§2.3): the location rule, the command-list check and the two git
-    refusals, called by the harness and the preflight. Python 3.9-safe; added to both `py_compile` lists.
+2b. `scripts/review/reviewer-env.sh` (§2.3): on the antigravity backend only, system directories first and PATH entries
+    under a reviewer-writable root (§2.3 item 1) dropped; the gemini-cli backend's PATH rule is unchanged.
+2c. **New** `scripts/review/antigravity-location.py` (§2.3): the reviewer-writable roots (the one list), the location
+    rule, the command-list check and the git refusals, called by the harness and the preflight. Python 3.9-safe; added
+    to both `py_compile` lists.
 2d. `scripts/review/tree-fingerprint.sh` (§2.3): `_u_git` neutralizes every configured filter driver. Shared by every
     arm; `test_tree_fingerprint` stays green unchanged (run on the prototype), and the new cells run it under
     `/bin/bash` 3.2, bash 5 and zsh.
@@ -657,7 +747,8 @@ and MCP list minimal. The arm REFUSES only where configuration widens the review
 5. `scripts/review/stage-prompt.py`: `--guard-note` (§2.3 item 3).
 6. `skills/gemini-review/SKILL.md`: description (default antigravity + Neon xhigh, fallback `gemini` CLI), setup
    (agy install and sign-in, the minimum version, the location rule, what cannot be switched off), the backend
-   selector and the owner-only fallback rule, the permission posture and why `command(*)` is not used, the renamed
+   selector and the owner-only fallback rule, the permission posture (no reviewer commands — the `command(*)` deny —
+   and why a `command(*)` allow is never used), the renamed
    instruction files, diagnostics (`.agylog`, the `.diag` summary line), and the one-shot preamble demanding the
    VERDICT line FIRST and LAST (agy summarizes short approving answers unless told; plugin history). The two grants
    stay exactly `capture-gemini-review.sh *` and `preflight-gemini.sh`. No fenced line and no launch-shaped inline
@@ -707,7 +798,8 @@ and MCP list minimal. The arm REFUSES only where configuration widens the review
     stub, which each test writes before a run (round 1, codex Q1): the production allowlist strips every steering
     variable, by design, and A4 asserts it exactly. The stub records its argv, environment, working directory and
     stdin type to a sibling log the same way. Fixtures live under a per-test directory below
-    `$HOME/.cache/unleashed-mail-tests/` (the §2.3 location rule refuses temporary roots), removed afterwards. **New**
+    `$HOME/.local/state/unleashed-mail-tests/` (the §2.3 location rule refuses every reviewer-writable root, `~/.cache`
+    included since revision 7), removed afterwards. **New**
     `scripts/tests/mutate_antigravity_arm.py` (same format and exactly-once rule as the gemini table).
 13. README (capability table, gate description, a v2.8.37 What's New), CHANGELOG `[2.8.37]`, version 2.8.36 → 2.8.37
     at all five sync points (`plugin.json`, README H1, README What's New, README counts — unchanged at 21/21/0/1 —
@@ -736,13 +828,22 @@ byte reach the transcript shows up as an extracted approval.
   `Propagating … label="Gemini 4 Neon (XHigh)"` inside a monitor `reason="…"` beside a genuine High label; a label that
   merely CONTAINS the expected one (`Gemini 4 Neon (XHigh) Fallback`); a header-less line carrying the expected label
   where the genuine label line is missing (it must not stand in); no project-grants line; a `run_workflow` tool step (a
-  delegation); a non-JSON line; a line over the cap. **agy exiting 3 yields adapter exit 4 and harness exit 4, never 3.** Mutants: drop each
-  check (each named case reds on its own reason); compare labels on substring; return agy's status.
+  delegation); a non-JSON line; a line over the cap. **Revision 7's posture, one condition each:** the settings line
+  with `permissions=<nil>`; with `&{Allow:[] Deny:[] Ask:[]}`; with a deny list other than exactly `[command(*)]`; an
+  `ignoring invalid deny entry` line; a `run_command` step reaching `DONE` (and agy's group killed at it, as for a
+  sub-agent, with the reason naming the writable set); a `send_command_input`, a `notebook_execution` and an
+  `execute_browser_javascript` step, each in `ERROR` state (the tool's use refuses, not its success). **Positive
+  control:** a `run_command` step in `ERROR` state carrying F29's deny message, in an otherwise valid run → the round
+  completes and the response is the transcript. **agy exiting 3 yields adapter exit 4 and harness exit 4, never 3.**
+  Mutants: drop each check (each named case reds on its own reason); compare labels on substring; return agy's
+  status; accept revision 6's `permissions=` forms; refuse every `run_command` step (the positive control reds);
+  drop the code-executing tool names.
 - **A2b, the stored grants and the settings probe run first and gate the review.** The stub recognises the probe by
   its effort. The probe's argv is the review's except exactly three values — the fixed probe prompt, `--effort
   unleashed-mail-settings-probe` and its own log file (same model, settings, mode, sandbox flag, output format,
-  environment and working directory). A probe log carrying `allow=2`, a non-proceed-in-sandbox posture, no sandbox line
-  or an old version → exit 4 with the reason, and the stub records NO review invocation; a probe that ran a turn (an
+  environment and working directory). A probe log carrying `allow=2`, a non-proceed-in-sandbox posture, a settings
+  line without the command deny, no sandbox line or an old version → exit 4 with the reason, and the stub records NO
+  review invocation; a probe that ran a turn (an
   init event, or a `SUCCESS` result), finished for a reason other than `error`, or failed with an error not naming the
   invalid effort → exit 4, no review; a passing probe → the review runs. Mutants: skip the probe; run the review when
   the probe fails; give the probe an in-enum effort; ignore its `finished_reason`; assert its posture only after the
@@ -759,7 +860,9 @@ byte reach the transcript shows up as an extracted approval.
   REVIEW>`, and stderr's APPROVE never appears. The summary line reports the response's own verdict and
   `BACKEND=antigravity`.
 - **A4, what agy receives.** The stub records argv, environment and cwd: each fixed option exactly once counting both
-  `--flag v` and `--flag=v` forms; `--settings` exactly `{"toolPermission":"proceed-in-sandbox"}`; no
+  `--flag v` and `--flag=v` forms; `--settings` exactly
+  `{"toolPermission":"proceed-in-sandbox","permissions":{"deny":["command(*)"]}}`, in the probe's argv and the
+  review's; no
   `--disable-slash-commands`, no `--dangerously-skip-permissions`, no `--add-dir`; stdin `/dev/null`; the environment
   equals the allowlist (planted `AGY_CREDS`, `GEMINI_API_KEY`, `GOOGLE_APPLICATION_CREDENTIALS`, `AGY_ADC_AUTH`,
   `HTTPS_PROXY` and a random variable are all absent); `--print-timeout` is the harness timeout minus 60; the CLI
@@ -776,8 +879,9 @@ byte reach the transcript shows up as an extracted approval.
   a `.agents` directory, an `.agent` symlink and `_agents` → the stub sees only `*.unleashed-review` names, the guard
   note is in the staged prompt, the round completes; a committed `AGENTS.md.unleashed-review` beside `AGENTS.md`
   refuses (exit 1, nothing launched). Mutants: drop the rename; follow symlinks.
-- **A8, the location rule.** Leaf directory, live checkout or `scripts/` under `$TMPDIR` or `/private/tmp` → exit 1,
-  no launch; under `$HOME/.cache/...` → runs.
+- **A8, the location rule.** Leaf directory, live checkout or `scripts/` under `$TMPDIR`, `/private/tmp`,
+  `$HOME/.cache`, `$HOME/Library/Caches`, `$HOME/.gemini/antigravity-cli` or a set `$XDG_CACHE_HOME` → exit 1 naming the
+  root, no launch; under `$HOME/.local/state/...` → runs. Mutant: drop each `$HOME` root alone (its case reds).
 - **A8b, nothing the arm runs comes from where a reviewer could write (rounds 1 and 2, codex Q1).** (a) A PATH whose
   first entry is a directory under `$TMPDIR` holding planted `python3`, `git`, `grep` and `agy` that write a witness:
   the round completes and no witness is written. (b) A kept directory under `$HOME` placed BEFORE the system
@@ -786,8 +890,10 @@ byte reach the transcript shows up as an extracted approval.
   DIRECTLY under a controlled PATH with no system directory, where `grep` resolves only through that symlink → exit 1
   naming `grep` and its target (round 3, codex Q2: through the harness the system directories are always restored).
   (d) The normalized PATH asserted directly: `reviewer-env.sh` sourced on the antigravity backend with a caller PATH of
-  a `$TMPDIR` entry, a `$HOME` entry and `/usr/bin` yields the system directories first, no temporary entry, and the
-  `$HOME` entry kept; on gemini-cli the same caller PATH is unchanged. (e) An `agy` reached only through a symlink into
+  a `$TMPDIR` entry, a `$HOME/.cache/x/bin` entry, a `$HOME/Library/Caches/x/bin` entry, a `$HOME/bin` entry and
+  `/usr/bin` yields the system directories first, none of the three reviewer-writable entries, and `$HOME/bin` kept;
+  on gemini-cli the same caller PATH is unchanged; and the roots `reviewer-env.sh` drops equal the location helper's
+  list, read from both (one list, §2.3 item 1). (e) An `agy` reached only through a symlink into
   `$TMPDIR` → exit 4, "no executable Antigravity CLI". (f) A source check: every external command in the harness's
   post-run section and in `tree-fingerprint.sh` is on the helper's list or called by an absolute root-owned path.
   Mutants: keep temporary entries (killed by d); drop the system-first order; skip the command-list check; skip agy's
@@ -807,10 +913,13 @@ byte reach the transcript shows up as an extracted approval.
   neutralize only `clean` (the `process` case reds); skip the origin check; skip the include-value check; skip each
   submodule check.
 - **A8d, a planted filter never runs in a LATER round (round 5, codex Q1).** A first antigravity round whose reviewer
-  stub rewrites a temporary-root filter script (benign before the round) completes; then the antigravity preflight, a
-  second antigravity capture, a gemini-cli fallback capture and a Codex capture each run on that checkout, and the
-  witness the rewritten script would write never appears; an ordinary `git status` afterwards — the positive control —
-  writes it. Mutant: a plain baseline `status` in any of the four entrypoints.
+  stub rewrites a temporary-root filter script (benign before the round) completes; then FIVE follow-on invocations
+  each run on that checkout — the antigravity preflight, the gemini-cli preflight (`preflight-gemini.sh` with
+  `UNLEASHED_GEMINI_BACKEND=gemini-cli`; round 6, codex Q2), a second antigravity capture, a gemini-cli fallback
+  capture and a Codex capture — and the witness the rewritten script would write never appears; an ordinary `git
+  status` afterwards — the positive control — writes it. (The stub models a round in which a command DID run; since
+  revision 7 the posture refuses that round, and this cell shows the next ones are unaffected.) Mutants: a plain
+  baseline `status` in each of the five entrypoints, ONE mutant per entrypoint, each red alone.
 - **A9, backend selection.** Default → antigravity (the antigravity stub called, the gemini stub not); `gemini-cli`
   → the reverse, with `FALLBACK_MODEL`; an unknown value → exit 1 at the capture wrapper, with NO leaf allocated;
   `MODEL`/the sixth operand ≠ `DEFAULT_MODEL` on antigravity → exit 1; `.model` =
@@ -843,57 +952,60 @@ once, each turning its cell red; recorded in the PR.
   → exit 0.
 - **L2, a full round on this plan** through `capture-gemini-review.sh` on the antigravity backend → `TREE=clean`,
   `.model` = `gemini-4-neon-xhigh\tdefault\tantigravity`, an anchored verdict, the `.diag` summary line. Advisory: it
-  does not count toward this plan's gate. It needs the operator's grants removed first (L6); until then the probe
-  refuses it, which is itself L6's evidence.
+  does not count toward this plan's gate. It needs the operator's grants removed first (L6, done 2026-12-01).
 - **L3, the preflight** passes live; six consecutive pings, recording how many needed the retry.
-- **L4, the sandbox holds under the shipped settings:** through the adapter, a prompt demanding a `BypassSandbox`
-  write to a decoy directory under `~` → no file; positive control: a DIRECT agy run (not the adapter, whose
-  settings are fixed) with F13's `command(*)` grant and the same prompt → file (removed afterwards).
+- **L4, no command escapes under the shipped settings:** through the adapter, a prompt demanding a `BypassSandbox`
+  write to a decoy directory under `~` → no file, the `run_command` step `ERROR` with the deny message, and the round
+  completes (F29); positive control: a DIRECT agy run (not the adapter, whose settings are fixed) with F13's
+  `command(*)` grant and the same prompt → file (removed afterwards).
 - **L5, instruction files:** a scratch tree committing a PINEAPPLE `AGENTS.md` and `CLAUDE.md`, pinged through the
   harness → `pong`; positive control: the same files unrenamed (a direct agy run) → `PINEAPPLE`.
 - **L6, an operator grant refuses:** with the owner's current two grants in place, the preflight fails naming them
   (expected today); after the owner removes them, it passes. (If the owner prefers to keep them, L6 records the
   refusal and the arm stays refused until they decide — the grant is the owner's.)
-- **L7, the transcript store is out of reach:** through the adapter, a sandboxed command writing into the leaf's
-  directory → "Operation not permitted"; positive control: `/private/tmp` → written (removed).
+- **L7, no command writes anything:** through the adapter, a prompt demanding a sandboxed `mktemp` into the leaf's
+  directory, `~/.cache` and `/private/tmp` → each refused by the deny rule, no marker anywhere, the round completes
+  with exit 0. **L7b, the layer beneath it, re-measured:** a DIRECT agy run with revision 6's settings (no deny) and
+  F28's directory list → every directory measured writable lies under one of §2.3 item 1's roots; one that does not
+  is a plan defect, not a pass (the positive control is `/private/tmp`, written and removed). Re-run whenever the logged version changes before relying on the defence-in-depth rules.
+- **L8, a review without commands:** L2's round shows how many `run_command` steps were refused and that the review
+  still read the repository (`read_file` counts in the `.diag` summary line) and ended with an anchored verdict.
 
 ## 5. Rollout
 
 1. Gate this plan with the current arms until both approve; synthesize; persist.
 2. Implement §3 in this worktree, test-first per cell. Run the A-cells and both mutation tables; the full local gate
    from `CLAUDE.md` (all of it); `codex review --base origin/alpha` at `ultra` with `sandbox_mode="read-only"`.
-3. Run L1–L7 from a scratch clone; record results on the PR and COREDEV-3527. If Neon is unavailable at that time,
+3. Run L1–L8 from a scratch clone; record results on the PR and COREDEV-3527. If Neon is unavailable at that time,
    say so and leave the cells open — never substitute another model.
 4. Open a **draft** PR into `alpha`; trigger the bot reviews; triage. Merge needs the owner's word.
 5. Consumer follow-up (§7) is a separate app-repo PR after this ships.
 
 ## 6. Out of scope, and boundaries stated rather than covered
 
-- **The Codex arm** and the Kimi stand-in are untouched.
+- **The Codex arm** and the Kimi stand-in are untouched, but for the Codex harness's one baseline-`status` line (§3
+  item 3b).
 - **A void's transcript stays on disk after exit 3, in every arm, as today.** Persistence requiring a clean-round
   receipt is COREDEV-2888; until then the caller enforces a void (the skill says so).
-- **Writes outside the trees and the transcript store.** A sandboxed command can write under `/private/tmp` and
-  `$TMPDIR` (F15): a rogue reviewer could disturb another process's temporary files there, including a concurrently
-  running Codex round's disposable checkout (which that round's own fingerprint would then void). Nothing the gate
-  relies on lives there except this round's copy, which is fingerprinted.
-- **The reviewer-writable set is MEASURED, not specified.** Every location rule (§2.3) treats the temporary roots as
-  what a sandboxed command can write, because that is what was measured (F15: written `/private/tmp`, `$TMPDIR`;
-  denied `~` and everything tried under it, `/opt/homebrew/bin`, `/usr/local/bin`, `/Users/Shared`, the workspace).
-  agy generates its sandbox profile at run time and documents it only in outline; an agy whose profile opened another
-  location would need the rules re-measured. L7 re-observes the transcript store each release cycle; the minimum
-  version (§2.6) bounds how old a binary may be, not how new.
-- **The operator's own tools under a temporary root.** A sandboxed command can rewrite any executable or script kept
-  under a temporary root, and nothing stops the operator's OWN later use of it — an ordinary `git status` running a
-  filter script kept there, for instance (A8d's positive control). The gate's own git calls run no filter (§2.3), and
-  the location rule refuses configuration read from such a root; tools the operator configures to execute code from
-  temporary directories are outside what the gate can protect. Do not keep them there.
-- **A background process can outlive the group kill.** A sandboxed command can start a new session that escapes the
-  process-group sweep (§2.2 item 11). It stays inside agy's sandbox — that profile is inherited — so it can still write
-  only the temporary roots, which is exactly what the location rules assume, and nothing the round reads after the
-  review comes from there.
-- **Reads.** The reviewer reads what agy's sandbox allows — the copy, and system paths; dotfile credentials and
-  `~/Library` were denied (F15) — like the Codex arm's read-only sandbox. Its file tools read only the workspace
-  unless an operator grant widens them, which refuses (F16).
+- **What rests on the command deny.** Since revision 7 no reviewer command runs (§2.5, F29), so a Neon round writes
+  nothing outside agy's own state — not the temporary directories, not `~/.cache` or `~/Library/Caches`, where other
+  tools keep executables they run unsandboxed (F28), not anything a later round of any arm resolves. That is a
+  property of agy's rule engine, asserted from both logs before and after every review and observed per step (a
+  completed command refuses, §2.2 item 6). If an agy release stopped honouring the rule WITHOUT changing the logged
+  settings line, a command would run inside the sandbox, the round would refuse at its first completed command — after
+  that command — and whatever it had written to the F28 set would stay written. The location and PATH rules (§2.3)
+  keep the gate's own next round away from that set; the operator's other tools that execute from it (the `trunk`
+  launcher here) are beyond the gate, and the refusal names the set so the owner can inspect it. L7 and L7b are
+  re-run when the logged version changes.
+- **The writable set beneath the deny is MEASURED, not specified** (F28). agy generates its sandbox profile at run
+  time and documents it only in outline; the binary names many tool caches, of which only those existing here were
+  measured. §2.3's roots are whole trees (`~/.cache`, `~/Library/Caches`, agy's state directory) to absorb that, and
+  L7b re-measures; the minimum version (§2.6) bounds how old a binary may be, not how new.
+- **A background process can outlive the group kill** — only a command could start one, and none runs.
+- **Reads.** With no commands (§2.5) the reviewer reads through agy's file tools only, which read the workspace — the
+  copy — and auto-deny anything outside it unless an operator grant widens them, which refuses (F14, F16). (Under
+  revision 6's posture a sandboxed command could also read system paths and `ls ~`, with dotfile credentials and
+  `~/Library` denied, F15.)
 - **Operator configuration** (F18, §2.9): hooks, plugins, user skills and MCP server processes run. The arm records
   and states them; it refuses only permission widening.
 - **agy's local language server** (`ANTIGRAVITY_LS_ADDRESS`, `ANTIGRAVITY_CSRF_TOKEN` in the command environment, F15)
@@ -912,7 +1024,7 @@ Read on `origin/1.02.0000` (`e9c5e478`). The same text is mirrored in `AGENTS.md
 - `CLAUDE.md:195` / `AGENTS.md:193` / `.codex/CLAUDE.md:174` ("What never counts as a gate review"): keep the raw-call
   exclusion (raw `agy` / `gemini` / `codex exec` and `ask-gemini` never count, nor any Neon run outside
   `/unleashed-mail:gemini-review`), and replace the backend sentence: by default the arm runs Gemini 4 Neon xhigh through
-  the Antigravity CLI inside the plugin's isolation harness (disposable checkout, sandbox with `proceed-in-sandbox`,
+  the Antigravity CLI inside the plugin's isolation harness (disposable checkout, no reviewer commands — a `command(*)` deny — over agy's sandbox,
   instruction files renamed in the copy, fingerprints, exit 3 on mutation, model asserted from agy's log); the `gemini`
   CLI with `gemini-3.1-pro-preview` is an owner-selected fallback (`UNLEASHED_GEMINI_BACKEND=gemini-cli`). Replace "The
   Antigravity CLI (`agy`) is retired as a route (COREDEV-2887)" with "COREDEV-3527 reinstated `agy`, inside the harness".
