@@ -1,6 +1,6 @@
 # COREDEV-3527 — The plan gate's Gemini arm runs Gemini 4 Neon xhigh through the Antigravity CLI; the `gemini` CLI stays as the owner's fallback
 
-**Status:** Planning, revision 10. Round 1: gemini (`gemini-3.1-pro-preview`) `APPROVE` (Q1: 0, Q2: 0); codex
+**Status:** Planning, revision 11. Round 1: gemini (`gemini-3.1-pro-preview`) `APPROVE` (Q1: 0, Q2: 0); codex
 `REQUEST_CHANGES` (Q1: 6, Q2: 3). Round 2: gemini `REQUEST_CHANGES` (Q1: 3 — one declined with a measurement, two
 adopted); codex `REQUEST_CHANGES` (Q1: 2, Q2: 2). Round 3: gemini `REQUEST_CHANGES` (Q1: 1, adopted); codex
 `REQUEST_CHANGES` (Q1: 1, Q2: 2). Round 4: both `REQUEST_CHANGES` on the SAME Q1 (codex also one Q2). Round 5: gemini
@@ -11,7 +11,9 @@ double approval. Round 9, its REPRODUCTION at the byte-identical digest with neu
 flipped — gemini `REQUEST_CHANGES` (Q1: 1, refuted by the raw files but traced to an abbreviated quote; Q2: 2) and
 codex `REQUEST_CHANGES` (Q1: 0, Q2: 2); all adopted in revision 9. Round 10 (revision 9): gemini `REQUEST_CHANGES`
 (two claims, one refuted and one answered by a new measurement, F32); codex `REQUEST_CHANGES` (Q1: 1 — the inherited
-void-persistence gap, now closed for this arm). An ADVISORY Neon xhigh review of revision 4, run through the prototype of this very arm
+void-persistence gap, now closed for this arm). Round 11 (revision 10): codex `REQUEST_CHANGES` (Q1: 1, Q2: 1 — an
+interrupted capture, and the fallback's void untested), both adopted in revision 11; gemini's round VOID (exit 3 —
+the author edited this plan while it ran; its APPROVE does not count). An ADVISORY Neon xhigh review of revision 4, run through the prototype of this very arm
 (owner's request; not a gate round): `REQUEST_CHANGES` (Q1: 3, Q2: 3), all adopted in revision 6.
 **Revision 7 changed the permission posture:** a live cell overturned F15 (agy's sandbox lets a command write
 `~/.cache` and `~/Library/Caches`, F28), so the reviewer runs NO command at all — a `command(*)` deny rule, which
@@ -20,7 +22,8 @@ of its own draft: writes are denied by rule too (`write_file(*)`, F31), the step
 review are tied to one binary and one workspace. **Revision 9** answers round 9: the staged copy is re-walked for
 instruction locations staging could recreate, the provider's block notice and any event after the result are refused,
 and three specification gaps are closed. **Revision 10** empties a voided round's transcript (the answer kept in
-`.diag`), so exit 3 can no longer become a persisted approval in this arm. Not gated, not implemented. The owner removed the two global agy
+`.diag`), so exit 3 can no longer become a persisted approval in this arm. **Revision 11** widens that to EVERY
+unsuccessful capture — a timeout or a signal included — on both backends. Not gated, not implemented. The owner removed the two global agy
 grants (2026-12-01, on their instruction, backup kept), so the live cells can run.
 **Created:** 2026-12-01 · **Last updated:** 2026-12-01
 **Ticket:** COREDEV-3527 (Task, High; Epic COREDEV-2485). Relates to COREDEV-2887, COREDEV-2607, COREDEV-2645.
@@ -341,6 +344,26 @@ Entries quote the facts as they were worded at the time; F15's "denied under `~`
   label pattern widened to decimal and multi-word labels; the skill's "binds only `docs/planning`" sentence corrected;
   the last anchored `VERDICT:` line authoritative, a first/last mismatch read conservatively; the decoy's real role
   stated. **Prototype after revision 10:** 155 cells pass; 119 of 119 mutants killed in one full run.
+
+- **Round 11 (revision 10), gemini VOID.** Its harness reported `GATE FAILED — the reviewer MUTATED the working
+  tree: M docs/planning/COREDEV-3527_AGY_NEON_ARM_PLAN.md` and exited 3. The mutation was the AUTHOR's: revision
+  11's text was written into this file while the gemini arm was still running (codex had finished). The isolation
+  worked as designed; the answer (`APPROVE`, Q1: 0, Q2: 0) is not counted. Both arms run again on revision 11.
+- **Round 11 (revision 10), codex `REQUEST_CHANGES`, Q1: 1, Q2: 1.** Both adopted in revision 11:
+  1. **(Q1) An interrupted capture could still become a persisted approval.** Revision 10 emptied the leaf on exit
+     3 only; a capture cut short while the adapter prints its validated answer — the PTY persists what it captured
+     and exits non-zero (`pty-capture.py`, its SIGTERM path) — could leave an opening `VERDICT: APPROVE` without the
+     findings or the closing verdict, and the harness returned that status without clearing the leaf. **Fix (§2.3):**
+     ANY non-zero exit once the reviewer was launched empties the leaf (its bytes moved into `.diag`); the launch mark
+     is set BEFORE the launch; and TERM, INT and HUP are routed through `exit`, so the EXIT trap runs on a signal.
+     **Cell:** A10 — SIGTERM once the answer is in the leaf (during the post-run checks) → exit 143, the leaf empty,
+     the answer in `.diag`, both persistence entrypoints refuse.
+  2. **(Q2) The void rule was tested on the antigravity backend only.** **Fix (§4 A10, §3 item 11):** an approving
+     FALLBACK round that voids → exit 3, the leaf empty, the answer in `.diag`, both entrypoints refuse; the fallback
+     suite's `assert_void` asserts the emptied leaf too, and its docstring stops saying the transcript stays. Mutants:
+     only exit 3 empties; signals bypass the EXIT trap; clearing restricted to antigravity.
+  Note adopted: §2.9's promised §7 recommendation (keep agy's global hooks, plugins and MCP list minimal) is added.
+  **Prototype:** the new cells pass (the signal cell 3 of 3 runs); 122 mutants, the five void mutants each killed.
 
 ## 0. The goal, the owner's decisions, and what "done" means
 
@@ -865,7 +888,12 @@ transcript.** Exit 3 after the reviewer ran means a post-run comparison failed w
 an approval — already sits in the leaf, and persistence takes the status a caller gives it. So the harness's EXIT
 trap, on exit 3 once the reviewer has run, MOVES the leaf's bytes into `<leaf>.diag` (after a `VOIDED (exit 3)`
 header, for the owner to read) and EMPTIES the leaf, which `persist-verdict.sh` and `review-verdict.py write` already
-treat as MISSING. The Codex harness is untouched; its void stays caller-enforced (COREDEV-2888). Backend-specific:
+treat as MISSING. **Round 11 widens it to EVERY unsuccessful capture:** ANY non-zero exit once the reviewer was
+launched — a void (3), a refusal (4), a capture cut short by the PTY's timeout or by a signal, whose partial output
+the PTY persists — empties the leaf the same way; the launch mark is set just BEFORE the launch; and TERM, INT and
+HUP are trapped as `exit 143`/`130`/`129`, so a signal ends the round through the EXIT trap (bash runs it once the
+foreground PTY wrapper has written what it captured and returned). Only a clean round (exit 0) leaves a transcript.
+The Codex harness is untouched; its void stays caller-enforced (COREDEV-2888). Backend-specific:
 
 - **gemini-cli:** today's code, byte for byte, behind the selector (its `.gemini`/`.env`/`GEMINI.md`/`.agents`
   refusals, settings scan and `.gemini/settings.json` staging).
@@ -1194,7 +1222,8 @@ and MCP list minimal. The arm REFUSES only where configuration widens the review
     error, with a stand-in for the operator's CLI reached 0 times. The decoy guards a FUTURE fixture that lives wholly
     under `$HOME`. Because §2.3's PATH changes apply to the antigravity
     backend only, these suites' stubs under `mkdtemp()` are still found; each positive control already asserts its
-    stub was called. `mutate_gemini_cli_arm.py` anchors are re-checked (each must still match exactly once), and the
+    stub was called. `test_gemini_cli_arm.assert_void` additionally asserts the EMPTIED leaf and the answer in
+    `.diag`, and its docstring stops saying a void's transcript stays (round 11, codex Q2). `mutate_gemini_cli_arm.py` anchors are re-checked (each must still match exactly once), and the
     runner gains a BASELINE step (round 2, codex Q2): it first runs every cell the table names, unmutated, and aborts
     unless they pass, so a broken fixture can never be scored as a killed mutant. The new table has the same step.
 12. **New** `scripts/tests/test_antigravity_arm.py` (§4 A-cells) with an inline stub `agy` (`-I` shebang) that writes
@@ -1404,7 +1433,12 @@ byte reach the transcript shows up as an extracted approval.
 - **A10, end to end.** A clean antigravity round through `capture-gemini-review.sh` → `persist-verdict.sh` and
   `review-verdict.py write` accept it as `gemini=APPROVE`; a refused round's empty leaf is rejected by both as MISSING;
   and a round VOIDED after an approving answer (a stub writing into the copy) — exit 3, the leaf empty — is rejected
-  by both as MISSING when forwarded as `gemini=APPROVE` (round 10, codex Q1).
+  by both as MISSING when forwarded as `gemini=APPROVE` (round 10, codex Q1); the same on the FALLBACK backend (a
+  shim body that approves and writes into the copy; round 11, codex Q2); and a round ended by SIGTERM to the
+  capture's process group once the answer is in the leaf (during the post-run checks, which a 3000-file fixture
+  tree keeps measurable) → exit 143, the leaf empty, the answer in `.diag` after `VOIDED (exit 143)`, both
+  entrypoints refuse (round 11, codex Q1). Mutants: only exit 3 empties; signals bypass the EXIT trap; clearing
+  restricted to antigravity.
 
 **Executed mutation table** (`mutate_antigravity_arm.py`): every mutant named above, each anchor matching exactly
 once, each turning its cell red, after an unmutated baseline of every cell it names; recorded in the PR. The
@@ -1530,6 +1564,11 @@ harness-side check, A1's post-run comparisons — arrive with their cells in the
 - **Retiring the fallback** is its own ticket at the entitlement's end.
 
 ## 7. Consumer-repo follow-up (separate PR in the app repo; not edited here)
+
+**For the owner, beside the app changes (§2.9):** keep agy's global configuration minimal — its hooks (the
+`hooks.json` files it loads, plugin hooks included), plugins and the MCP server list — because every one of them
+loads into every review round and none can be switched off per run (F18). Today that is five hooks (one failing on
+every run), the GitKraken MCP server and the data-agent-kit plugin.
 
 Read on `origin/1.02.0000` (`e9c5e478`). The same text is mirrored in `AGENTS.md` and `.codex/CLAUDE.md`.
 - `CLAUDE.md:195` / `AGENTS.md:193` / `.codex/CLAUDE.md:174` ("What never counts as a gate review"): keep the raw-call
