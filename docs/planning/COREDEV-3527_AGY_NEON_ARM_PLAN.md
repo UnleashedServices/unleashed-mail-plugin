@@ -1,8 +1,10 @@
 # COREDEV-3527 — The plan gate's Gemini arm runs Gemini 4 Neon xhigh through the Antigravity CLI; the `gemini` CLI stays as the owner's fallback
 
-**Status:** Planning, revision 3. Round 1: gemini (`gemini-3.1-pro-preview`) `APPROVE` (Q1: 0, Q2: 0); codex
+**Status:** Planning, revision 4. Round 1: gemini (`gemini-3.1-pro-preview`) `APPROVE` (Q1: 0, Q2: 0); codex
 `REQUEST_CHANGES` (Q1: 6, Q2: 3). Round 2: gemini `REQUEST_CHANGES` (Q1: 3 — one declined with a measurement, two
-adopted); codex `REQUEST_CHANGES` (Q1: 2, Q2: 2). Not gated, not implemented.
+adopted); codex `REQUEST_CHANGES` (Q1: 2, Q2: 2). Round 3: gemini `REQUEST_CHANGES` (Q1: 1, adopted); codex
+`REQUEST_CHANGES` (Q1: 1, Q2: 2). Not gated, not implemented. The owner removed the two global agy grants
+(2026-12-01, on their instruction, backup kept), so the live cells can run.
 **Created:** 2026-12-01 · **Last updated:** 2026-12-01
 **Ticket:** COREDEV-3527 (Task, High; Epic COREDEV-2485). Relates to COREDEV-2887, COREDEV-2607, COREDEV-2645.
 **Branch / worktree:** `feat/COREDEV-3527-agy-neon-arm`, cut from `origin/alpha` at `617b193` (plugin 2.8.36).
@@ -76,6 +78,36 @@ Implementation follows only after both approve. The new backend runs live only t
   3. **(Q1, adopted)** The `DEFAULT_MODEL` `sed` pattern cannot read a label with spaces and parentheses. **Fix (§2.4,
      §3 item 10):** the label has its own pattern, `^DEFAULT_MODEL_LABEL="([A-Za-z0-9][A-Za-z0-9 ._()-]*)"$`, and
      `test_doc_gates` requires the harness line to match it.
+- **Round 3 (revision 3), codex `REQUEST_CHANGES`, Q1: 1, Q2: 2.** It confirmed every round-2 fix closed except
+  verifier containment; all three adopted in revision 4:
+  1. **(Q1) Git can run reviewer-writable code during the post-review fingerprint.** `tree_fingerprint` runs `git
+     status` on the live checkout before it hashes configuration, and `status` runs a configured filter driver's
+     `clean`/`process` command; one whose executable sits in a temporary root could be replaced by the reviewer and then
+     run outside the sandbox. Code-derived, with a configuration precondition (this machine's global config does carry
+     `git-lfs` filter drivers). **Fix (§2.3):** before launch, the location helper reads the live checkout's effective
+     configuration (`git config --list --show-origin`, which runs nothing) and refuses if any file it came from —
+     includes included — lies under a temporary root, or if any command `status` could run (filter `clean`/`smudge`/
+     `process`, `core.fsmonitor`, `textconv`, `diff.external`) is not a plain command or resolves under one; a checkout
+     with submodules refuses. **Cells:** A8c.
+  2. **(Q2) A8b(c) contradicted the PATH normalization, and the "keep temporary entries" mutant could survive behind
+     the other layers.** **Fix (§4 A8b):** the symlinked-`grep` case runs the helper under a controlled PATH, and a new
+     case asserts the normalized PATH itself; commands called by absolute path (`/usr/bin/uname` in
+     `tree-fingerprint.sh`) are classified as such in the inventory cell.
+  3. **(Q2) A11 could not tell the leader-exit sweep from the final one**, and a descendant holding the stdout pipe
+     open would keep the adapter waiting for EOF. **Fix (§2.2 items 6 and 11; §4 A11):** reading stops once the leader
+     has exited and its buffered output is drained (bounded at one second); the leader gets a bounded wait to exit with
+     its own status, then its group is killed BEFORE the stderr drain is joined; a probe that leaves a child is shown to
+     lose it before the review ends, and a descendant holding the pipes cannot hang the adapter.
+  Also: A2b's argv comparison allows the probe's fixed prompt, not only its effort and log.
+- **Round 3 (revision 3), gemini `REQUEST_CHANGES`, Q1: 1 (adopted).** Requiring every post-review command to sit in a
+  directory the user cannot write would refuse common setups (Homebrew-, pyenv- or asdf-provided `python3`/`git`).
+  **Fix (§2.3):** the criterion is the measured one — the command's realpath lies outside every temporary root (F15:
+  the sandbox denies writing `/opt/homebrew/bin`, `/usr/local/bin`, `~` and `/Users/Shared`) — with the system
+  directories still first on PATH.
+- **Mutation-table prototype (revision 3's prototype, 40 mutants): 37 killed, 3 survived**, each now covered by a new
+  cell: labels compared on substring (a label that merely contains the expected one, A2), the glog-header requirement
+  (a header-less forged line standing in for a missing one, A2), and temporary PATH entries kept (masked by the
+  system-first order and the adapter's own check; now asserted on the normalized PATH directly, A8b).
 
 ## 0. The goal, the owner's decisions, and what "done" means
 
@@ -305,7 +337,9 @@ NOTHING — and its structure (`_redirect_stderr`, `_resolve_cli`, bounded reads
    (F13, F14). `<N>` is the harness timeout minus 60 s, so agy ends with its own `print_timeout` before the PTY
    wrapper kills it.
 6. **The stream is parsed incrementally**, line by line, with a per-line cap (16 MiB) and a total cap (256 MiB);
-   past either, agy is killed and the run refused. The adapter keeps only the `init` event, the `result` event and
+   past either, agy is killed and the run refused. Reading stops at EOF, or once the LEADER has exited and the output
+   already in the pipe is drained (bounded at one second) — a descendant agy left behind may hold the pipe open, so
+   EOF alone may never come (round 3, codex Q2). The adapter keeps only the `init` event, the `result` event and
    per-tool counts. **A `subagent` step, or any `tool_name` containing `subagent`, kills agy's whole process group at
    once and refuses the run:** a delegate's model is not asserted anywhere (F3; the replay's conversation records map
    sub-agent tiers to Hydrogen), so its contribution cannot be attributed to Neon. Observing the event does not prove
@@ -355,8 +389,10 @@ NOTHING — and its structure (`_redirect_stderr`, `_resolve_cli`, bounded reads
    response's CRLF and lone CR to LF, prints it with a trailing newline, and exits 0.
 11. **No CLI process outlives the adapter (round 2, codex Q2).** Each run (the probe, the review) starts in its own
     process group, so the adapter can kill a delegate without killing itself — which also puts it beyond the PTY
-    wrapper's cleanup, which signals only the adapter and the adapter's group. So: when a run's leader exits, its group
-    is swept (a language server or delegate it left behind is killed); and on EVERY exit of the adapter — success,
+    wrapper's cleanup, which signals only the adapter and the adapter's group. So: when a run's stream ends, its leader
+    gets a bounded 10 s to exit with its own status, then its group is killed — before the stderr drain is joined,
+    since a descendant may hold that pipe too — and the leader is reaped (a language server or delegate it left behind
+    dies with the group); and on EVERY exit of the adapter — success,
     refusal, exception — and on SIGTERM, SIGHUP or SIGINT (how the wrapper's timeout ladder stops it), every group the
     adapter started and has not swept is killed and reaped, bounded at 5 s per run. A SIGKILL to the adapter itself
     cannot be caught; the wrapper sends SIGTERM first and waits its grace period, and agy's own `--print-timeout`
@@ -405,12 +441,26 @@ the refusal echo and the anchored verdict. Backend-specific:
   denies writing, F15) from the rest. On the gemini-cli backend PATH keeps today's rule: its reviewer has no shell, and
   its suites keep their stubs under `mkdtemp()` (round 2, codex Q2). Under the new PATH the harness's `exec bash`
   resolves to macOS's `/bin/bash` 3.2; the arm's scripts use no bash-4 construct (checked; the A-cells run under it).
-- **Every command the harness runs after the review resolves into a directory the user cannot write** (round 2, codex
-  Q1). The location helper (below) resolves each of `python3 git grep sed tail tr wc diff find stat sort ls readlink
-  realpath dirname env rm` with `type -P` — never `command -v`, because `python3` is a shell function in the arm (round
-  2, gemini) — and refuses unless its realpath's directory is not writable by the invoking user and lies outside every
-  temporary root. The list is the external commands of the harness's post-run section and of `tree-fingerprint.sh`; a
-  new one must be added to it (a §4 cell greps for externals not on the list).
+- **Every command the harness runs after the review resolves outside the temporary roots** (round 2, codex Q1; round
+  3, gemini). The location helper (below) resolves each of `python3 git grep sed tail tr wc diff find stat sort ls
+  readlink realpath dirname env rm` on the harness's own PATH — as `type -P` would, never `command -v`, because
+  `python3` is a shell function in the arm (round 2, gemini) — and refuses if its realpath lies under a temporary root.
+  That is the measured set a reviewer command can write (F15); a user-owned tool directory such as Homebrew's is
+  accepted, because the sandbox denies writing it, and requiring root-owned directories would refuse common setups
+  (round 3, gemini). The list is the external commands of the harness's post-run section and of
+  `tree-fingerprint.sh`; commands those scripts call by absolute path (`/usr/bin/uname`) are classified separately; a
+  §4 cell fails on an external command in either list's sources that is neither.
+- **Nothing git runs for the post-review `status` comes from a temporary root** (round 3, codex Q1). `tree_fingerprint`
+  runs `git status` on the live checkout after the review, and `status` executes configured filter drivers. Before
+  launch the location helper reads the live checkout's effective configuration with `git config --list --show-origin
+  -z` (reading runs nothing; `GIT_*` variables removed, as `tree-fingerprint.sh` removes them) and refuses if: any file
+  the configuration came from, includes included, resolves under a temporary root (a reviewer could rewrite it before
+  `status` reads it); any command-valued key `status` could run — `filter.<d>.clean`/`smudge`/`process`,
+  `core.fsmonitor`, `diff.<d>.textconv`, `diff.external` — is not a plain command (a shell construct cannot be
+  verified); or its executable resolves under a temporary root (an absolute one judged by its path, present or not; a
+  bare name by what it resolves to on the harness's PATH — one that resolves nowhere runs nothing, as with this
+  machine's configured but uninstalled `git-lfs`). A checkout with submodules refuses: each carries configuration of
+  its own that this check does not read. Neither repository has submodules or an LFS attribute.
 - **One location rule, one file:** `scripts/review/antigravity-location.py` implements item 1 and the two bullets
   above; the harness and the preflight both call it before anything is launched.
 - **The summary line** gains `BACKEND=<backend>`; `MODEL=` stays.
@@ -559,12 +609,14 @@ byte reach the transcript shows up as an extracted approval.
   killed at it, observed by a stub child that would otherwise write a witness); the logged `toolPermission` not
   proceed-in-sandbox; a non-empty `Allow:[…]`; `allow=2` (F16); `ask=1`; a project grant; no sandbox line; no plan-mode
   line; the sandbox-unavailable line; a version below 1.5.21; two versions; no version line; a forged
-  `Propagating … label="Gemini 4 Neon (XHigh)"` inside a monitor `reason="…"` beside a genuine High label; a non-JSON
-  line; a line over the cap. **agy exiting 3 yields adapter exit 4 and harness exit 4, never 3.** Mutants: drop each
+  `Propagating … label="Gemini 4 Neon (XHigh)"` inside a monitor `reason="…"` beside a genuine High label; a label that
+  merely CONTAINS the expected one (`Gemini 4 Neon (XHigh) Fallback`); a header-less line carrying the expected label
+  where the genuine label line is missing (it must not stand in); a non-JSON line; a line over the cap. **agy exiting 3 yields adapter exit 4 and harness exit 4, never 3.** Mutants: drop each
   check (each named case reds on its own reason); compare labels on substring; return agy's status.
 - **A2b, the settings probe runs first and gates the review.** The stub recognises the probe by its effort. The
-  probe's argv is the review's with exactly `--effort unleashed-mail-settings-probe` and its own log file (same model,
-  settings, mode, sandbox flag, environment and working directory). A probe log carrying `allow=2`, a project grant, a
+  probe's argv is the review's except exactly three values — the fixed probe prompt, `--effort
+  unleashed-mail-settings-probe` and its own log file (same model, settings, mode, sandbox flag, output format,
+  environment and working directory). A probe log carrying `allow=2`, a project grant, a
   non-proceed-in-sandbox posture, no sandbox line or an old version → exit 4 with the reason, and the stub records NO
   review invocation; a probe that ran a turn (an init event, or a `SUCCESS` result) or failed for another reason (an
   error not naming the invalid effort) → exit 4, no review; a passing probe → the review runs. Mutants: skip the
@@ -598,12 +650,22 @@ byte reach the transcript shows up as an extracted approval.
   first entry is a directory under `$TMPDIR` holding planted `python3`, `git`, `grep` and `agy` that write a witness:
   the round completes and no witness is written. (b) A kept directory under `$HOME` placed BEFORE the system
   directories in the caller's PATH, holding `grep -> $TMPDIR/grep` (a script that would overwrite a protected witness
-  file): the system `grep` is used (system directories come first), and the witness is untouched. (c) With the
-  system directories removed from the caller's PATH, so `grep` resolves only through that symlink → exit 1 naming
-  `grep` and its target, nothing launched. (d) An `agy` reached only through a symlink into `$TMPDIR` → exit 4, "no
-  executable Antigravity CLI". (e) A source check: every external command in the harness's post-run section and in
-  `tree-fingerprint.sh` is on the helper's list. Mutants: keep temporary entries; drop the system-first order; skip
-  the command-list check; skip agy's temporary-root check.
+  file): the round completes, the system `grep` is used, and the witness is untouched. (c) The location helper run
+  DIRECTLY under a controlled PATH with no system directory, where `grep` resolves only through that symlink → exit 1
+  naming `grep` and its target (round 3, codex Q2: through the harness the system directories are always restored).
+  (d) The normalized PATH asserted directly: `reviewer-env.sh` sourced on the antigravity backend with a caller PATH of
+  a `$TMPDIR` entry, a `$HOME` entry and `/usr/bin` yields the system directories first, no temporary entry, and the
+  `$HOME` entry kept; on gemini-cli the same caller PATH is unchanged. (e) An `agy` reached only through a symlink into
+  `$TMPDIR` → exit 4, "no executable Antigravity CLI". (f) A source check: every external command in the harness's
+  post-run section and in `tree-fingerprint.sh` is on the helper's list or called by an absolute root-owned path.
+  Mutants: keep temporary entries (killed by d); drop the system-first order; skip the command-list check; skip agy's
+  temporary-root check.
+- **A8c, git configuration cannot run reviewer-writable code (round 3, codex Q1).** The location helper refuses a live
+  checkout whose configuration sets `filter.evil.clean` to an executable under `$TMPDIR`, or `include.path` to a file
+  under `$TMPDIR`, or a filter value that is a shell construct, or that has submodules; it accepts `/usr/bin/true` as a
+  filter and a configured bare name that resolves nowhere. End to end: a fixture checkout with that filter, a
+  `.gitattributes` applying it and a dirty tracked file → exit 1 before launch, the filter's protected-file witness
+  untouched. Mutants: skip the origin check; skip the command check; accept shell constructs.
 - **A9, backend selection.** Default → antigravity (the antigravity stub called, the gemini stub not); `gemini-cli`
   → the reverse, with `FALLBACK_MODEL`; an unknown value → exit 1 at the capture wrapper, with NO leaf allocated;
   `MODEL`/the sixth operand ≠ `DEFAULT_MODEL` on antigravity → exit 1; `.model` =
@@ -612,11 +674,13 @@ byte reach the transcript shows up as an extracted approval.
   `-1`, `1e3`, `99999999`, and, on antigravity, `119` → exit 1 at the capture wrapper with no leaf allocated, and the
   witness `W` never exists; the same values through the harness directly → exit 1, no witness. Mutant: drop the
   wrapper's or the harness's check (the witness appears or the arithmetic errors).
-- **A11, no CLI process outlives the adapter (round 2, codex Q2).** The stub forks a child that writes a witness after
-  3 s unless killed: (a) the adapter receives SIGTERM mid-review → it exits 143 and the witness never appears; (b) the
-  stream is malformed after the child starts → the run is refused and the witness never appears; (c) a clean run whose
-  stub leaves a background child → the witness never appears (the group sweep). Mutants: drop the signal handler;
-  drop the post-run sweep; kill only the leader.
+- **A11, no CLI process outlives the adapter (rounds 2 and 3, codex Q2).** The stub forks a child that writes a
+  witness after 3 s unless killed: (a) the adapter receives SIGTERM mid-review → it exits 143 and the witness never
+  appears; (b) the stream is malformed after the child starts → the run is refused and the witness never appears;
+  (c) the PROBE leaves such a child while the review then runs for 6 s → the witness never appears, which only the
+  leader-exit sweep explains (the final sweep comes after the deadline); (d) a descendant holds stdout and stderr open
+  for 60 s → the adapter still finishes the round within 30 s, with exit 0. Mutants: drop the signal handler; drop
+  the leader-exit sweep (c reds); read until EOF only (d reds); kill only the leader.
 - **A10, end to end.** A clean antigravity round through `capture-gemini-review.sh` → `persist-verdict.sh` and
   `review-verdict.py write` accept it as `gemini=APPROVE`; a refused round's empty leaf is rejected by both as MISSING.
 
@@ -665,6 +729,12 @@ once, each turning its cell red; recorded in the PR.
   `$TMPDIR` (F15): a rogue reviewer could disturb another process's temporary files there, including a concurrently
   running Codex round's disposable checkout (which that round's own fingerprint would then void). Nothing the gate
   relies on lives there except this round's copy, which is fingerprinted.
+- **The reviewer-writable set is MEASURED, not specified.** Every location rule (§2.3) treats the temporary roots as
+  what a sandboxed command can write, because that is what was measured (F15: written `/private/tmp`, `$TMPDIR`;
+  denied `~` and everything tried under it, `/opt/homebrew/bin`, `/usr/local/bin`, `/Users/Shared`, the workspace).
+  agy generates its sandbox profile at run time and documents it only in outline; an agy whose profile opened another
+  location would need the rules re-measured. L7 re-observes the transcript store each release cycle; the minimum
+  version (§2.6) bounds how old a binary may be, not how new.
 - **Reads.** The reviewer reads what agy's sandbox allows — the copy, and system paths; dotfile credentials and
   `~/Library` were denied (F15) — like the Codex arm's read-only sandbox. Its file tools read only the workspace
   unless an operator grant widens them, which refuses (F16).
