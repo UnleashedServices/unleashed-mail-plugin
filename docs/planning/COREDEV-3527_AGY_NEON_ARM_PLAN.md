@@ -1,6 +1,6 @@
 # COREDEV-3527 — The plan gate's Gemini arm runs Gemini 4 Neon xhigh through the Antigravity CLI; the `gemini` CLI stays as the owner's fallback
 
-**Status:** Planning, revision 13. Round 1: gemini (`gemini-3.1-pro-preview`) `APPROVE` (Q1: 0, Q2: 0); codex
+**Status:** Planning, revision 14. Round 1: gemini (`gemini-3.1-pro-preview`) `APPROVE` (Q1: 0, Q2: 0); codex
 `REQUEST_CHANGES` (Q1: 6, Q2: 3). Round 2: gemini `REQUEST_CHANGES` (Q1: 3 — one declined with a measurement, two
 adopted); codex `REQUEST_CHANGES` (Q1: 2, Q2: 2). Round 3: gemini `REQUEST_CHANGES` (Q1: 1, adopted); codex
 `REQUEST_CHANGES` (Q1: 1, Q2: 2). Round 4: both `REQUEST_CHANGES` on the SAME Q1 (codex also one Q2). Round 5: gemini
@@ -31,7 +31,9 @@ transcript. Round 13 (revision 12): codex `REQUEST_CHANGES` (Q1: 2, Q2: 1 — th
 and a start-up failure could still leave a non-empty leaf); gemini MISSING (the CLI routed part of its answer to a
 Flash model and the arm's model assertion refused it). **Revision 13** writes the leaf by publication ALONE — the
 review's PTY captures to a scratch file, never the transcript — and isolates the fallback CLI as the Neon one is.
-Not gated, not implemented. The owner removed the two global agy
+Round 14 (revision 13): codex `REQUEST_CHANGES` (Q1: 0, Q2: 1 — one cell's claimed guarantee) with two notes; gemini
+MISSING again (Flash routing). **Revision 14** states which cell proves which publication ordering, adds the early-
+rename mutant, and corrects two passages. Not gated, not implemented. The owner removed the two global agy
 grants (2026-12-01, on their instruction, backup kept), so the live cells can run.
 **Created:** 2026-12-01 · **Last updated:** 2026-12-01
 **Ticket:** COREDEV-3527 (Task, High; Epic COREDEV-2485). Relates to COREDEV-2887, COREDEV-2607, COREDEV-2645.
@@ -462,6 +464,27 @@ Entries quote the facts as they were worded at the time; F15's "denied under `~`
   reservation pass before the review. One revision-12 mutant (the fallback adapter also printing its answer)
   SURVIVED the first full run: the void and kill cells that killed it could no longer see a print that cannot reach
   the transcript; it is now named against a clean fallback round, which refuses on the non-empty raw capture.
+
+- **Round 14 (revision 13), gemini MISSING.** `EXIT=4`, `answered by ['gemini-3.1-pro-preview', 'gemini-3.8-flash']`
+  again. Round 13's diagnostics show the CLI's `No capacity available for model gemini-3.1-pro-preview` retries before
+  Flash appeared; round 14's show none, yet Flash answered part of the turn. Round 12, on a nearly identical plan, was
+  clean. The arm's model assertion is doing its job; a reviewer that keeps routing to Flash would leave the gate unable
+  to complete, which is reported to the owner rather than worked around.
+- **Round 14 (revision 13), codex `REQUEST_CHANGES`, Q1: 0, Q2: 1, two notes.** All adopted in revision 14:
+  1. **(Q2) The leaf-watch cell does not prove publication ordering.** It asserts the leaf is never non-empty while
+     `.response` exists — true of an early COPY, but an early RENAME (the real `os.replace` moved before the post-run
+     checks) keeps that condition. **Fix (A10):** the cell's claim is narrowed to what it shows — no early copy — and
+     the ordering of the real rename is proven where it is deterministic: a voided round must leave the leaf EMPTY and
+     the answer HELD in `.response`, which an early rename breaks on both backends. The faithful mutant ("publication
+     renamed before the post-run checks": the `mv` and `PUBLISHED=1` ahead of the checks) is added to both tables and
+     named against the void cells; killed in each. A pause inside the checks was not added: without a test-only hook
+     in the shipped harness it could only be timed, which is the weakness the finding names. **Measured after
+     revision 14:** the prototype's 188 cells pass and 152 of 152 mutants are killed in one full run; the rehearsal's
+     gemini-cli table kills 76 of 76; the temporary root held 0 entries before and after both runs.
+  2. **(note)** §2.2 item 11's "a descendant holding stdout delays the read" holds for the gemini-cli adapter's
+     blocking reader only; the antigravity adapter's read ends at its leader's exit, bounded (A11). Scoped.
+  3. **(note)** `pty-capture.py`'s docstring still called the Antigravity CLI "retired" (line 6, not an inventory
+     pin); reworded, with its exact-text exemption in `test_agy_recipe_gate.py` (§3 items 2e and 9).
 
 ## 0. The goal, the owner's decisions, and what "done" means
 
@@ -1004,8 +1027,9 @@ NOTHING — and its structure (`_redirect_stderr`, `_resolve_cli`, bounded reads
     the CLI's own descendants or nothing; only an EMPTY group whose id a new group leader takes in the microseconds
     between the reap and the kill — a full pid wraparound — escapes that. `os.waitid` with `WNOWAIT`, which would let
     the adapter kill before reaping, is absent from macOS's stock Python 3.9 (measured), so this residue is accepted.
-    A descendant that keeps the CLI's stdout open delays the read until the PTY's timeout or a TERM sweeps the group.
-    All of this item holds for the gemini-cli adapter too since revision 13 (§3 item 1b).
+    All of this item holds for the gemini-cli adapter too since revision 13 (§3 item 1b), but for its read: that adapter
+    reads its CLI's stdout to EOF, so there a descendant that keeps stdout open delays the read until the PTY's timeout
+    or a TERM sweeps the group (round 14, codex note); this adapter's read ends at its leader's exit, bounded (A11).
 
 ### 2.3 Harness changes (`isolated-gemini-review.sh`)
 
@@ -1298,7 +1322,9 @@ and MCP list minimal. The arm REFUSES only where configuration widens the review
    level of indentation; heredoc bodies are byte-identical).
 2e. `scripts/pty-capture.py`: `DERIVED_SIBLING_SUFFIXES` lists the Gemini arm's siblings (§2.3, round 12) — the
    module's own contract for every appended suffix; its longest entry, and so the leaf-name headroom, is unchanged —
-   and its docstring's Gemini usage example gains `--response "$GEMINI_TRANSCRIPT.response"` ON THE SAME LINE. That
+   its docstring's line 6 stops calling the Antigravity CLI "retired" (not an inventory pin; its `test_agy_recipe_gate`
+   exemption follows, item 9), and its docstring's Gemini usage example gains `--response "$GEMINI_TRANSCRIPT.response"`
+   ON THE SAME LINE. That
    line is a frozen COREDEV-2619 inventory destination (site `scripts/pty-capture.py:31`, destination line 32), so
    the edit is line-neutral and only that site's `payloads` and `payloadSha256` are re-pinned (precedent `303f3b3`,
    which re-pinned the same site); the site at destination line 592 does not move, and `test_transcript_path_inventory`
@@ -1370,7 +1396,10 @@ and MCP list minimal. The arm REFUSES only where configuration widens the review
    retired; a new reason "the isolated Antigravity adapter's single CLI name" joins `REASONS`; exactly one new
    exemption names the adapter's binary-name line; a new control asserts exactly one exemption carries that reason
    and that it names `scripts/review/antigravity-review-run.py`. Every launch shape in `DeclarationControls` stays
-   undeclared. `scripts/validate-plugin-assembly.py`'s refusal of wildcard `agy` grants stays as is — agy still runs
+   undeclared. The existing exemption for `scripts/pty-capture.py`'s docstring line follows that line's rewording
+   (round 14: it no longer calls the Antigravity CLI "retired"; the exemption is keyed by exact text). Rehearsed: the
+   gate then fails only on the adapter's `_CLI_NAME` line, which this item exempts.
+   `scripts/validate-plugin-assembly.py`'s refusal of wildcard `agy` grants stays as is — agy still runs
    only through the harness. The gate counts the bare word in the NEW shipped files too (docstrings and messages, not
    `#` comments), so their prose names "the Antigravity CLI" instead: with the files tracked, the gate first flagged
    a docstring in `antigravity-location.py` and six prose lines in the adapter; reworded, it flags exactly the
@@ -1733,8 +1762,11 @@ byte reach the transcript shows up as an extracted approval.
   skipped; the log created without `O_EXCL`. **The leaf stays empty until publication, watched** (pre-gate review:
   the EXIT trap masks an early copy on a voided round): a clean round over a 3000-file tree, on each backend, polled
   throughout — the leaf is never non-empty while `<leaf>.response` still exists, since publication is one atomic
-  rename. The "publish before the post-run checks" mutant, which the void and kill cells no longer see, is named
-  against it. Mutants: skip publication; also
+  rename. It proves there is no early COPY of the answer — the "publish before the post-run checks" mutant, which the
+  void and kill cells no longer see, is named against it — and NOT the order of the real rename, which this condition
+  cannot see (round 14, codex Q2). That order is proven by the void cells, deterministically: a voided round must leave
+  the leaf empty and the answer held, which an early rename breaks; the "publication renamed before the post-run
+  checks" mutant is named against them, in both tables. Mutants: skip publication; also
   print the answer to the PTY (the antigravity adapter — every adapter cell asserts stdout empty — and the gemini-cli
   adapter — since revision 13 such a print can no longer reach the transcript at all, so each is killed by a CLEAN
   round on its backend, whose non-empty raw capture refuses publication — and the antigravity one also by the
@@ -1753,7 +1785,7 @@ byte reach the transcript shows up as an extracted approval.
 
 **Executed mutation table** (`mutate_antigravity_arm.py`): every mutant named above, each anchor matching exactly
 once, each turning its cell red, after an unmutated baseline of every cell it names; recorded in the PR. The
-prototype's table carries 151 of them (all revision-7, -8 and -12 controls, and most earlier ones); the rest —
+prototype's table carries 152 of them (all revision-7, -8 and -12 controls, and most earlier ones); the rest —
 A2b's in-enum effort, review-after-a-failed-probe and posture-after-the-review mutants, A8c's `submodule.*` key, A9b's
 harness-side check, A1's post-run comparisons — arrive with their cells in the implementation.
 
