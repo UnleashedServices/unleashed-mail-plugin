@@ -1,6 +1,6 @@
 # COREDEV-3527 — The plan gate's Gemini arm runs Gemini 4 Neon xhigh through the Antigravity CLI; the `gemini` CLI stays as the owner's fallback
 
-**Status:** Planning, revision 14. Round 1: gemini (`gemini-3.1-pro-preview`) `APPROVE` (Q1: 0, Q2: 0); codex
+**Status:** Planning, revision 15. Round 1: gemini (`gemini-3.1-pro-preview`) `APPROVE` (Q1: 0, Q2: 0); codex
 `REQUEST_CHANGES` (Q1: 6, Q2: 3). Round 2: gemini `REQUEST_CHANGES` (Q1: 3 — one declined with a measurement, two
 adopted); codex `REQUEST_CHANGES` (Q1: 2, Q2: 2). Round 3: gemini `REQUEST_CHANGES` (Q1: 1, adopted); codex
 `REQUEST_CHANGES` (Q1: 1, Q2: 2). Round 4: both `REQUEST_CHANGES` on the SAME Q1 (codex also one Q2). Round 5: gemini
@@ -33,7 +33,12 @@ Flash model and the arm's model assertion refused it). **Revision 13** writes th
 review's PTY captures to a scratch file, never the transcript — and isolates the fallback CLI as the Neon one is.
 Round 14 (revision 13): codex `REQUEST_CHANGES` (Q1: 0, Q2: 1 — one cell's claimed guarantee) with two notes; gemini
 MISSING again (Flash routing). **Revision 14** states which cell proves which publication ordering, adds the early-
-rename mutant, and corrects two passages. Not gated, not implemented. The owner removed the two global agy
+rename mutant, and corrects two passages. Round 15 (revision 14): codex `APPROVE_WITH_NOTES` (Q1: 0, Q2: 0, three
+editorial notes), gemini `APPROVE` (Q1: 0, Q2: 0; after a Pro-quota reset — four earlier runs had been answered partly
+by Flash and refused). Round 16, reproducing it at the same digest and prompts: codex `APPROVE_WITH_NOTES` again,
+gemini `REQUEST_CHANGES` (Q1: 3, Q2: 1 — every finding refuted against the plan and the prototype). **Revision 15**
+states the two mechanics the misreadings traced to and folds in codex's editorial notes. Not gated, not implemented. The
+owner removed the two global agy
 grants (2026-12-01, on their instruction, backup kept), so the live cells can run.
 **Created:** 2026-12-01 · **Last updated:** 2026-12-01
 **Ticket:** COREDEV-3527 (Task, High; Epic COREDEV-2485). Relates to COREDEV-2887, COREDEV-2607, COREDEV-2645.
@@ -486,6 +491,34 @@ Entries quote the facts as they were worded at the time; F15's "denied under `~`
   3. **(note)** `pty-capture.py`'s docstring still called the Antigravity CLI "retired" (line 6, not an inventory
      pin); reworded, with its exact-text exemption in `test_agy_recipe_gate.py` (§3 items 2e and 9).
 
+- **Round 15 (revision 14), codex `APPROVE_WITH_NOTES`, Q1: 0, Q2: 0.** Three editorial notes, folded into revision 15
+  (the digest changed anyway): §2.1's parenthetical said `preflight-gemini.sh` reads `DEFAULT_MODEL` (its fallback
+  branch reads `FALLBACK_MODEL`; `preflight-antigravity.sh` reads the default and its label); §2.3's "neither CLI has a
+  route to the PTY" narrowed to "no inherited route", as F33 states; §3 item 11's fallback-table count 75 → 76.
+- **Round 15 (revision 14), gemini.** The first run was VOID — `the reviewer MUTATED the working tree … (no new status
+  line …)` with nothing changed; the cause, inferred by elimination, is `tree-fingerprint.sh` recording each git
+  directory's `nlink`, which on APFS counts files, so the concurrent codex arm's transient `index.lock` moved it
+  (COREDEV-3577; the arms now run one after the other). The re-run and a spaced retry were MISSING (Flash-routed;
+  then a 1800 s timeout): the account's daily `gemini-3.1-pro-preview` quota was exhausted, and the CLI's model chain
+  ends in Flash as a last resort even with `-m` pinned — the arm's exact-model assertion refused every such run. After
+  the quota reset, run alone: **`APPROVE`, Q1: 0, Q2: 0**, answered by `gemini-3.1-pro-preview` only.
+- **Round 16 (revision 14, the reproduction), codex `APPROVE_WITH_NOTES`, Q1: 0, Q2: 0** (the 75 → 76 note again).
+- **Round 16 (revision 14, the reproduction), gemini `REQUEST_CHANGES`, Q1: 3, Q2: 1 — all four refuted:**
+  1. "`MODEL=gemini-cli` selects the mock, but the backend is a fixed literal in the harness" — the plan never says
+     `MODEL=gemini-cli`; §2.1 makes the selector the ENVIRONMENT variable `UNLEASHED_GEMINI_BACKEND`, which the
+     prototype's capture helper and harness read (`${UNLEASHED_GEMINI_BACKEND:-antigravity}`) and the fallback suites
+     pin (§3 item 11).
+  2. "Bash cannot open no-follow or ftruncate, so the publication and emptying steps are unimplementable" — the
+     harness already runs inline `python3 - <<'PY'` checks (three at `origin/alpha`), and the prototype implements
+     these steps that way; the plan never says ftruncate is done in shell. The language was unstated: now stated (§2.3).
+  3. "`_u_git` cannot inject `config` into `"$@"`" — every caller passes `-C <dir>` as its first two arguments, and the
+     prototype reads the names with `git "$1" "$2" config --name-only --get-regexp`; `test_tree_fingerprint` and the
+     A8 filter cells pass on it. The calling contract was unstated: now stated (§2.3, §3 item 2d).
+  4. "The capture helper cannot read a backend literal defined in the harness" — the same misreading as 1; the
+     prototype's helper reads the environment variable (line 77).
+  A refuted round is still not a reproduced approval, so revision 15 — the clarifications and codex's notes — is
+  gated afresh: a double approval, then its reproduction.
+
 ## 0. The goal, the owner's decisions, and what "done" means
 
 **Owner direction (2026-12-01).** The Google arm of the plan gate runs **Gemini 4 Neon at xhigh** through the
@@ -811,13 +844,16 @@ arm and not a Codex replacement**; this plan changes the Google arm only.
   (Backend tokens avoid the bare word `agy` in shell, which `test_agy_recipe_gate` counts as a launch unit.)
 - **The selector is the environment variable `UNLEASHED_GEMINI_BACKEND`**, unset or `antigravity` for the default,
   `gemini-cli` for the fallback; anything else refuses with exit 1 before a leaf is consumed (the capture wrapper
-  checks it before allocating, and the harness again). An environment
+  checks it before allocating, and the harness again). Every script reads it from the ENVIRONMENT —
+  `${UNLEASHED_GEMINI_BACKEND:-antigravity}` — and none defines it; the suites select the fallback by exporting it. An
+  environment
   variable, not a seventh operand, on purpose: an operand fits the skill's `capture-gemini-review.sh *` grant, so the
   agent could select the fallback silently, while a variable is either inherited from the session the OWNER started
   or is a command prefix that matches no grant and so prompts. That is a speed bump, not enforcement (the
   COREDEV-2493 analysis applies: nothing the agent runs can prove owner presence); the record below is the audit.
 - **Literals — one authority, the harness.** `DEFAULT_MODEL="gemini-4-neon-xhigh"` (the antigravity backend; CLAUDE.md,
-  the skill and `preflight-gemini.sh` keep reading this one literal), `DEFAULT_MODEL_LABEL="Gemini 4 Neon (XHigh)"`
+  the skill and `preflight-antigravity.sh`, with the label, read this one literal; `preflight-gemini.sh`'s fallback
+  branch reads `FALLBACK_MODEL`, §2.4), `DEFAULT_MODEL_LABEL="Gemini 4 Neon (XHigh)"`
   (the label agy logs for it, F6) and `FALLBACK_MODEL="gemini-3.1-pro-preview"` (the gemini-cli backend). No adapter,
   preflight or skill repeats a model id or label: the harness passes both to the adapter, the preflight reads them
   from the harness with `sed` as it reads `DEFAULT_MODEL` today, and `test_doc_gates` enforces exactly one of each
@@ -1043,7 +1079,8 @@ to `${SCR}/pty.txt`. The allocator's reservation is still checked first by `pty-
 itself — one check, not a copy of its grammar — in a pass that runs nothing (`true`), leaves the leaf empty and
 writes its `.captureid`; an unusable reservation refuses before the CLI runs. Both adapters write the validated
 answer to `<leaf>.response` and print nothing (§2.2 item 10; the gemini-cli adapter gains the same `--response`),
-and neither CLI has a route to the PTY (F33). On a clean round the raw capture is therefore EMPTY: whatever it holds
+and neither CLI has an inherited route to the PTY (F33; one opening the slave by path lands only in the raw capture). On
+a clean round the raw capture is therefore EMPTY: whatever it holds
 — a start-up traceback, an argument error, `pty-capture.py`'s exec-failure line, a stray byte — is appended to
 `.diag` (the first 64 KiB, through one no-follow descriptor, under a header saying it is not the transcript), and on
 an otherwise clean round a non-empty raw capture refuses publication (exit 4); the capture is read through one
@@ -1053,6 +1090,9 @@ round; with that gone, the harness marks the leaf as reserved before the reserva
 refuses publication if the leaf is no longer an empty, single-linked regular file (`was written during the round by
 something other than publication`, exit 4), and its EXIT trap empties a non-empty single-linked leaf on every exit
 that did not publish, noting the bytes in `.diag`; the summary line reports a verdict only when this run published.
+Each of these steps — the raw-capture classification, publication, and the trap's emptying — is an inline
+`python3 - <<'PY'` block in the harness, as its existing checks are (round 16: bash itself has no no-follow open or
+truncate).
 A SIGKILL skips the trap (§6 states what then stands). One residue is accepted: a round
 cancelled by a signal can leave its scratch `pty.txt` (and `.captureid`) behind — the harness's EXIT trap removes the
 scratch directory, then the finishing `pty-capture.py` writes its partial capture there again (non-allocated mode
@@ -1154,8 +1194,10 @@ caller-enforced (COREDEV-2888). Backend-specific:
 - **No git call the arm makes runs a configured filter** (rounds 3–5, codex; round 4, gemini; advisory Neon review).
   `status` hashes a stat-dirty tracked file through its filter driver (F26), and a driver's command may name a script
   under a reviewer-writable root behind a protected interpreter, so judging commands cannot be made sound. Instead `_u_git`
-  in `tree-fingerprint.sh` reads the filter driver names the effective configuration defines (`git config --name-only
-  --get-regexp`, which runs nothing) and neutralizes each for that one call: empty `clean`, `smudge` and `process`,
+  in `tree-fingerprint.sh` — whose every caller passes `-C <dir>` as its first two arguments, a contract the function
+  states (round 16) — reads the filter driver names that repository's effective configuration defines (`git -C <dir>
+  config --name-only --get-regexp`, which runs nothing) and neutralizes each for that one call: empty `clean`, `smudge`
+  and `process`,
   `required=false`, passed through git's environment form of `-c` (`GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n`/
   `GIT_CONFIG_VALUE_n`) because the library is sourced by bash and zsh and has no arrays. Measured: no filter runs —
   applied through `.gitattributes`, `.git/info/attributes` or a dotted driver name, as `clean` or `process` — and
@@ -1339,7 +1381,8 @@ and MCP list minimal. The arm REFUSES only where configuration widens the review
 2c. **New** `scripts/review/antigravity-location.py` (§2.3): the reviewer-writable roots (the one list), the location
     rule, the command-list check and the git refusals, called by the harness and the preflight. Python 3.9-safe; added
     to both `py_compile` lists.
-2d. `scripts/review/tree-fingerprint.sh` (§2.3): `_u_git` neutralizes every configured filter driver. Shared by every
+2d. `scripts/review/tree-fingerprint.sh` (§2.3): `_u_git` neutralizes every configured filter driver, reading the names
+    from the `-C <dir>` its callers pass first (its stated contract). Shared by every
     arm; `test_tree_fingerprint` stays green unchanged (run on the prototype), and the new cells run it under
     `/bin/bash` 3.2, bash 5 and zsh.
 3. `scripts/review/preflight-gemini.sh` (§2.4): the backend dispatch, `FALLBACK_MODEL`, the `_u_git` baseline, and
@@ -1480,7 +1523,7 @@ and MCP list minimal. The arm REFUSES only where configuration widens the review
     show it; G1's clean positive control does — the early copy leaves the leaf non-empty and publication refuses,
     exit 4 — measured: killed in the full table run);
     the held answer discarded on exit (killed by G1 only through its held-answer assertion). The table had 70
-    rows; with these it has 75.
+    rows; with these, and revision 14's early-rename row, it has 76.
     `mutate_gemini_cli_arm.py` anchors are re-checked (each must still match exactly once), and the
     runner gains a BASELINE step (round 2, codex Q2): it first runs every cell the table names, unmutated, and aborts
     unless they pass, so a broken fixture can never be scored as a killed mutant. The new table has the same step.
