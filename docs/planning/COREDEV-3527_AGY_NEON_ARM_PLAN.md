@@ -1,6 +1,6 @@
 # COREDEV-3527 — The plan gate's Gemini arm runs Gemini 4 Neon xhigh through the Antigravity CLI; the `gemini` CLI stays as the owner's fallback
 
-**Status:** Planning, revision 15. Round 1: gemini (`gemini-3.1-pro-preview`) `APPROVE` (Q1: 0, Q2: 0); codex
+**Status:** Planning, revision 16. Round 1: gemini (`gemini-3.1-pro-preview`) `APPROVE` (Q1: 0, Q2: 0); codex
 `REQUEST_CHANGES` (Q1: 6, Q2: 3). Round 2: gemini `REQUEST_CHANGES` (Q1: 3 — one declined with a measurement, two
 adopted); codex `REQUEST_CHANGES` (Q1: 2, Q2: 2). Round 3: gemini `REQUEST_CHANGES` (Q1: 1, adopted); codex
 `REQUEST_CHANGES` (Q1: 1, Q2: 2). Round 4: both `REQUEST_CHANGES` on the SAME Q1 (codex also one Q2). Round 5: gemini
@@ -37,7 +37,11 @@ rename mutant, and corrects two passages. Round 15 (revision 14): codex `APPROVE
 editorial notes), gemini `APPROVE` (Q1: 0, Q2: 0; after a Pro-quota reset — four earlier runs had been answered partly
 by Flash and refused). Round 16, reproducing it at the same digest and prompts: codex `APPROVE_WITH_NOTES` again,
 gemini `REQUEST_CHANGES` (Q1: 3, Q2: 1 — every finding refuted against the plan and the prototype). **Revision 15**
-states the two mechanics the misreadings traced to and folds in codex's editorial notes. Not gated, not implemented. The
+states the two mechanics the misreadings traced to and folds in codex's editorial notes. Round 17 (revision 15): gemini
+`APPROVE`, codex `APPROVE_WITH_NOTES`; round 18 (the reproduction): gemini `APPROVE`, codex `REQUEST_CHANGES` (Q1: 0,
+Q2: 1 — the response was validated before it was normalized). **Revision 16** normalizes first, then validates; and it
+answers agy 1.5.22 (F35), which auto-updated meanwhile and broke the suite's non-hermetic cells. Not gated, not
+implemented. The
 owner removed the two global agy
 grants (2026-12-01, on their instruction, backup kept), so the live cells can run.
 **Created:** 2026-12-01 · **Last updated:** 2026-12-01
@@ -519,6 +523,30 @@ Entries quote the facts as they were worded at the time; F15's "denied under `~`
   A refuted round is still not a reproduced approval, so revision 15 — the clarifications and codex's notes — is
   gated afresh: a double approval, then its reproduction.
 
+- **Round 17 (revision 15), gemini `APPROVE`; codex `APPROVE_WITH_NOTES`, Q1: 0, Q2: 0.** Codex's note: "every safety
+  property carries over" is the listed harness guarantees, not identical isolation from operator configuration — agy
+  keeps operator hooks, plugins and MCP servers (§2.9 discloses it). §0 item 2 now says so.
+- **Round 18 (revision 15, the reproduction), gemini `APPROVE`.**
+- **Round 18 (revision 15, the reproduction), codex `REQUEST_CHANGES`, Q1: 0, Q2: 1.** Adopted in revision 16:
+  1. **(Q2) The response was validated before it was normalized.** §2.2 item 8's "empty or whitespace" and block-notice
+     checks read the raw `response`; item 10 stripped ANSI only afterwards. So `\x1b[31m` passed "non-blank" and
+     published as a lone newline (which persistence does not treat as MISSING), and an ANSI-decorated block notice
+     slipped past its prefix check. **Fix (§2.2 items 8 and 10, §3 item 1b):** both adapters normalize FIRST — CRLF and
+     lone CR to LF, then `pty-capture.py`'s `ANSI_RE` — and every content check reads the text that would be
+     published. **Cells:** an ANSI-only answer → refused (`the CLI returned no response text`) on each backend; an
+     ANSI-decorated block notice → refused; a coloured genuine review → published, stripped (A3, kept). Mutants: each
+     adapter's blank check, and the block-notice check, reading the raw response.
+- **Meanwhile: agy updated itself to 1.5.22 (F35).** A project file it wrote holds `permissionGrants: {permissionGrants:
+  {}}`, which the store check refused as an unrecognised shape — correctly fail-closed, but it would have refused every
+  real round. **Fix (§2.2 item 7):** nested `permissionGrants` levels are unwrapped, at most four, each held to the same
+  fields and the same no-`allow`, no-`ask` rule. It also showed the suite's harness-level cells read the OPERATOR's
+  stores: they now run from a copy of the plugin inside a fixture HOME (§3 item 12), proven by a run whose own HOME is
+  empty. F1–F34 were measured on 1.5.21; the live cells re-measure on the version installed when they run (§2.6, L9).
+  **Measured after revision 16:** the prototype's 195 cells pass, and pass again copied into an EMPTY home with no
+  Antigravity configuration at all (a CI runner's case); 157 of 157 mutants are killed in one full run (the six
+  launch-signal rows re-run after the fallback launch probe was made hermetic — it had walked up to the operator's own
+  `~/.env`); the rehearsal's gemini-cli table kills 76 of 76.
+
 ## 0. The goal, the owner's decisions, and what "done" means
 
 **Owner direction (2026-12-01).** The Google arm of the plan gate runs **Gemini 4 Neon at xhigh** through the
@@ -541,7 +569,9 @@ arm and not a Codex replacement**; this plan changes the Google arm only.
 1. A gate round's Gemini arm is answered by `gemini-4-neon-xhigh`, and the round FAILS (MISSING, never a verdict)
    if agy's own records show any other model, an unresolved model, a default-model run, a delegated sub-agent, a
    run that headless mode cut short, or a permission posture other than the one §2.5 specifies.
-2. Every safety property of the current arm carries over unchanged (§2.3): the per-run allocated leaf
+2. Every safety property of the current arm's HARNESS carries over unchanged (§2.3) — not identical isolation from the
+   operator's configuration: agy still loads operator hooks, plugins and MCP servers, which the gemini-cli arm
+   disables (§2.9; round 17, codex note): the per-run allocated leaf
    (`allocate-transcript.sh`), prompt and plan binding (`bind-prompt.py`, `stage-bound-plan.py`), the read-only guard
    and the 1000-byte floor (`stage-prompt.py`), a STANDALONE disposable checkout (`disposable_checkout`, a private
    `git init`+`fetch`, never a linked worktree), whole-copy and live fingerprints before and after (exit 3 voids the
@@ -823,6 +853,12 @@ arm and not a Codex replacement**; this plan changes the Google arm only.
   revision 13 the fallback adapter did neither (round 13, codex Q1), so its CLI had the PTY as fd 0 and as its
   controlling terminal. What remains is no INHERITED route: a CLI could still open the PTY's slave device by its
   path, and since revision 13 whatever it wrote would land only in the raw capture — refusing the round (§2.3).
+- **F35. agy updated itself to 1.5.22, and wrote a new project-file shape** (2026-12-02; revision 16). `agy --version`
+  printed `1.5.22` where F1–F34 were measured on 1.5.21, and a project file it created at 09:30 that day reads
+  `{"id", "name", "projectResources": {}, "permissionGrants": {"permissionGrants": {}}, "sidecar": {"sidecarId"}}` — the
+  grant object NESTED one level, and empty (shape read without values). The adapter's store check refused it as an
+  unrecognised shape, as designed; §2.2 item 7 now reads nested levels. Nothing else about 1.5.22 is measured yet: the
+  live cells run on the version installed at the time (§2.6).
 - **F34. On macOS the harness's disposable tree is under the Darwin user temporary directory, whatever `TMPDIR` says**
   (revision 12, found by the prototype suite's leak check). BSD `mktemp -d` without a template takes its directory
   from `confstr(_CS_DARWIN_USER_TEMP_DIR)` before `TMPDIR`: with `TMPDIR` naming an existing directory, and with it
@@ -960,7 +996,9 @@ NOTHING — and its structure (`_redirect_stderr`, `_resolve_cli`, bounded reads
    `~/.gemini/antigravity-cli/settings.json`. Per store (final check): in the two grant objects
    (`userSettings.globalPermissionGrants`, a project's `permissionGrants`) a non-empty `allow` or `ask` list refuses
    (`deny` only narrows), and any field but `allow`, `ask`, `deny` and `v2Migrated` is an unrecognised shape that
-   refuses; a project's own non-empty `settings` object refuses too (it applies after the probe stops, like its
+   refuses — except a nested `permissionGrants` (agy 1.5.22, F35), which is unwrapped, at most four levels deep, each
+   level held to the same fields and the same rule (an `allow` beside a nested object refuses too); a project's own
+   non-empty `settings` object refuses too (it applies after the probe stops, like its
    grants, and its effect is unmeasured); `settings.json` holds no grants and gets only the two scans below. A file
    that cannot be read as JSON refuses — its grants are unknown. **Also
    refused (revision 8, pre-gate review):** a grant key in a non-canonical spelling anywhere in a store
@@ -994,11 +1032,13 @@ NOTHING — and its structure (`_redirect_stderr`, `_resolve_cli`, bounded reads
      read as the harness's VOID;
    - no `init` event, or `init.model` ≠ the requested id, or `init.permission_mode` ≠ `proceed-in-sandbox`;
    - no `result` event; `status` ≠ `SUCCESS`; a non-empty `error`; a `finished_reason` present and not empty;
-     a non-empty `denied_actions` (F12 — the run was cut short); an empty or whitespace `response`;
+     a non-empty `denied_actions` (F12 — the run was cut short); a `response` that is empty or whitespace ONCE
+     NORMALIZED (item 10's normalization runs before every content check: round 18, codex Q2);
    - a sub-agent step, a denied tool in any state but `ACTIVE` or a rule-refused `ERROR`, a tool or step type the step
      rules do not admit (item 6); a stream cap exceeded; malformed JSON;
    - an event after the `result`, a second `init`, or an `init` after a step (item 6);
-   - a response that OPENS with the provider's block notice `This request was blocked by Gemini's filters.` (F31) — a
+   - a response that, normalized, OPENS with the provider's block notice `This request was blocked by Gemini's
+     filters.` (F31) — a
      prefix test, so a review quoting the notice mid-text is not refused; it comes back as `SUCCESS` and holds no
      review (round 9, codex Q2);
    - the CLI file changed between the probe and the review, or the two logs name different versions (item 7);
@@ -1038,8 +1078,9 @@ NOTHING — and its structure (`_redirect_stderr`, `_resolve_cli`, bounded reads
 10. **On success** it appends one line to `.diag` — `GEMINI ARM BACKEND antigravity version=<v> model=<id>
    label="<label>" auth=<authMethod> hooks=<n> presets=<permission/execution/artifact/browser-js> tools=<name:count,…>
    conversation=<id>` (no email; `presets` are the operator's four `config.json` presets F31 was measured under,
-   recorded, not asserted; a refused tool counts as `<name>(refused)`) — normalizes the
-   response's CRLF and lone CR to LF, removes ANSI escape sequences with `pty-capture.py`'s own `ANSI_RE` (loaded by
+   recorded, not asserted; a refused tool counts as `<name>(refused)`) — and writes the response as normalized BEFORE
+   item 8's content checks (round 18, codex Q2): its CRLF and lone CR to LF, then ANSI escape sequences removed with
+   `pty-capture.py`'s own `ANSI_RE` (loaded by
    path — the one definition; unloadable refuses, exit 4: the answer no longer passes through the PTY, whose capture
    used to strip them), and writes it, with a trailing newline, to `--response <leaf>.response` through
    one exclusive, no-follow 0600 descriptor, fsynced — and prints NOTHING to stdout: the PTY's capture ends before
@@ -1342,7 +1383,8 @@ and MCP list minimal. The arm REFUSES only where configuration widens the review
    no runtime PEP 604, no `match`), `# nosec` on its `subprocess` lines like the gemini adapter. Added to BOTH
    `py_compile` lists in `plugin-ci.yml`; `test_python39_floor`'s two job digests re-frozen.
 1b. `scripts/review/gemini-review-run.py` (§2.3, round 12): a required `--response PATH`, written exactly as the new
-   adapter writes it (§2.2 item 10), ANSI escapes removed with the same loaded `ANSI_RE` (its docstring's stated
+   adapter writes it (§2.2 item 10) — normalized before its blank check, as there (round 18) — ANSI escapes removed with
+   the same loaded `ANSI_RE` (its docstring's stated
    normalization left that step to `pty-capture.py`, which the answer no longer passes through); the answer is no
    longer printed to stdout. Its module docstring's contract —
    today "nothing but the validated response reaches the PTY" — becomes "NOTHING reaches the PTY; the answer goes to
@@ -1538,7 +1580,13 @@ and MCP list minimal. The arm REFUSES only where configuration widens the review
     The killing cells time "during the post-run checks" on the RAW capture's `.captureid` (in the harness's scratch
     directory, found by the staged prompt it mirrors): since revision 13 the leaf's own `.captureid` is written by
     the reservation pass, before the review.
-    **Nothing outlives a cell** (revision 12): a harness killed by SIGKILL cannot run its EXIT trap, so each killing
+    **No cell reads the operator's Antigravity stores** (revision 16): HOME is the fixture, and the harness-level
+    cells run a copy of the plugin's `scripts/` taken into it at set-up (the location rule requires the gate's scripts
+    under HOME; taken after a mutation runner applies its mutant, so mutated bytes are what run), with a minimal,
+    grant-free `.gemini/config/config.json`. A CI runner has no agy config at all, and an operator's own 1.5.22 project
+    file (F35) broke the draft that read the real home; the suite is proven hermetic by a run whose own HOME is an
+    empty directory. **Nothing outlives a cell** (revision 12): a harness killed by SIGKILL cannot run its EXIT trap, so
+    each killing
     cell removes its own disposable copy — in the system temporary root on macOS whatever the cell sets (F34),
     identified by the staged prompt path it mirrors, the fixture's own state directory, and, after a SIGTERM, the
     scratch directory the finishing `pty-capture.py` re-creates once every writer has stopped — and the filter-script
@@ -1595,7 +1643,9 @@ byte reach the transcript shows up as an extracted approval.
   whose `tool_name` and `tool_info.name` disagree → refused; two workspace LINES → refused; a step event AFTER the
   `result`, a second `init` before any step, and an `init` after a step → each refused (round 8, codex note); a
   `SUCCESS` result whose response OPENS with the provider's block notice → refused, and its control — an approving
-  review quoting the notice mid-text → the round completes (round 9, codex Q2); and the quoted-copy
+  review quoting the notice mid-text → the round completes (round 9, codex Q2); the notice behind an ANSI escape, and
+  an answer of escape sequences alone → refused, each read after normalization (round 18, codex Q2; mutants: the
+  block-notice check, and the blank check, reading the raw response); and the quoted-copy
   control — a monitor `reason="…"` quoting each absence phrase (`Failed to resolve model flag`, `invalid model
   selection`, the sandbox-unavailable sentence) → the round completes. **Positive controls:** `read_file` `DONE`; `run_command`, `write_file` and
   `edit_file` each `ACTIVE` and then `ERROR` carrying the rule's deny message — in an otherwise valid run → the round
@@ -1641,7 +1691,12 @@ byte reach the transcript shows up as an extracted approval.
   `presets=TURBO/EAGER/TURBO/DISABLED`; a project grant object with an unknown field (`always`), and a project with a
   non-empty `settings` object → exit 4, no call. Mutants: skip the stored-grant read; accept a missing `config.json`;
   accept non-canonical spellings; accept widening settings; skip `antigravity-cli/settings.json`; accept unknown
-  grant fields; accept project settings.
+  grant fields; accept project settings. **agy 1.5.22's nested shape (F35):** the measured file — `permissionGrants:
+  {permissionGrants: {}}` beside `sidecar` and `projectResources` → the round runs; an `allow` nested one level down,
+  an unknown field nested one level down, and an `allow` beside a nested object → exit 4, no call. Mutants: nested
+  levels not unwrapped; only the innermost level checked. **The fallback's normalization order** (A10): a shim answer
+  of escape sequences alone → exit 4, `the CLI returned no response text`, the transcript empty (mutant: its blank
+  check reading the raw response).
 - **A3, the transcript is the response, normalized.** CRLF, lone CR, no trailing newline, ANSI escape (stripped by
   the ADAPTER since round 12, with `pty-capture.py`'s loaded `ANSI_RE`; a copy of the adapter that cannot load it
   refuses, exit 4; and on the PUBLISHED transcript of both backends — mutants: each adapter keeps the escapes; the
@@ -1828,7 +1883,7 @@ byte reach the transcript shows up as an extracted approval.
 
 **Executed mutation table** (`mutate_antigravity_arm.py`): every mutant named above, each anchor matching exactly
 once, each turning its cell red, after an unmutated baseline of every cell it names; recorded in the PR. The
-prototype's table carries 152 of them (all revision-7, -8 and -12 controls, and most earlier ones); the rest —
+prototype's table carries 157 of them (all revision-7, -8 and -12 controls, and most earlier ones); the rest —
 A2b's in-enum effort, review-after-a-failed-probe and posture-after-the-review mutants, A8c's `submodule.*` key, A9b's
 harness-side check, A1's post-run comparisons — arrive with their cells in the implementation.
 
