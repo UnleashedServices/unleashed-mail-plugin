@@ -258,7 +258,34 @@ PY
 # the live index, and `core.fsmonitor=false` so a reviewer-planted fsmonitor hook is not EXECUTED by our
 # own AFTER take — it would run as us, inside the tree being measured (codex sweep, PR #67 pass 14).
 _u_git() {
-    git --no-optional-locks -c core.fsmonitor=false "$@"
+    # NO CONFIGURED FILTER RUNS (COREDEV-3527, round 4 — both review arms). `status` hashes a stat-dirty tracked file
+    # through its filter driver's `clean` (or `process`) command, and a driver's command can name a script the
+    # Antigravity reviewer could rewrite under a temporary root (`/bin/sh /private/tmp/f.sh` passes any check of the
+    # command's first word). So every driver the effective configuration defines is neutralized for these probes —
+    # empty `clean`, `smudge` and `process`, `required=false` — through git's own environment form of `-c`
+    # (`GIT_CONFIG_COUNT`/`_KEY_n`/`_VALUE_n`, so no array is needed: this library is sourced by bash and zsh). Reading
+    # the names runs nothing. Before- and after-review fingerprints are computed the same way, so they stay comparable.
+    # Every caller passes `-C <dir>` first; the names are read from that repository.
+    (
+        _ug_n=0
+        _ug_names="$(git --no-optional-locks -c core.fsmonitor=false "$1" "$2" config --name-only \
+            --get-regexp '^filter\..*\.(clean|smudge|process|required)$' 2>/dev/null)" || _ug_names=""
+        while IFS= read -r _ug_key; do
+            [[ -n ${_ug_key} ]] || continue
+            _ug_name="${_ug_key#filter.}"
+            _ug_name="${_ug_name%.*}"
+            for _ug_part in clean smudge process; do
+                export "GIT_CONFIG_KEY_${_ug_n}=filter.${_ug_name}.${_ug_part}" "GIT_CONFIG_VALUE_${_ug_n}="
+                _ug_n=$((_ug_n + 1))
+            done
+            export "GIT_CONFIG_KEY_${_ug_n}=filter.${_ug_name}.required" "GIT_CONFIG_VALUE_${_ug_n}=false"
+            _ug_n=$((_ug_n + 1))
+        done <<_UG_NAMES_
+${_ug_names}
+_UG_NAMES_
+        [[ ${_ug_n} -eq 0 ]] || export GIT_CONFIG_COUNT="${_ug_n}"
+        exec git --no-optional-locks -c core.fsmonitor=false "$@"
+    )
 }
 
 # THE GIT METADATA THAT GOVERNS THIS CHECKOUT, resolved THROUGH GIT rather than by assuming `$1/.git` is

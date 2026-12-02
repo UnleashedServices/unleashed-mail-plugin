@@ -35,6 +35,42 @@ BIND_PROMPT = REPO / "scripts" / "review" / "bind-prompt.py"
 CONTAINMENT = REPO / "scripts" / "review" / "containment.py"
 
 
+# A FAIL-LOUD STAND-IN FOR THE ANTIGRAVITY CLI (COREDEV-3527 §3 item 11), AHEAD of the inherited PATH: a dropped
+# backend pin fails here instead of reaching the operator's real one. It lives OUTSIDE every reviewer-writable root,
+# under `$HOME/.local/state/unleashed-mail-tests/`: a suite that lost its pin runs the antigravity PATH rule, which
+# drops a `mkdtemp()` directory — the decoy with it (round 10, codex note).
+_DECOY_BASE = Path.home() / ".local" / "state" / "unleashed-mail-tests"
+
+
+def _decoy_agy_dir(case) -> Path:
+    _DECOY_BASE.mkdir(parents=True, exist_ok=True)
+    decoy = Path(tempfile.mkdtemp(prefix="decoy-agy-", dir=_DECOY_BASE))
+    case.addCleanup(shutil.rmtree, decoy, ignore_errors=True)
+    (decoy / "agy").write_text("#!/bin/sh\necho DECOY\nexit 99\n", encoding="utf-8")
+    (decoy / "agy").chmod(0o755)
+    return decoy
+
+
+def _assert_decoy_survives_the_antigravity_path_rule(
+    case, env: dict, cwd: Path, decoy: Path
+) -> None:
+    """With the pin DROPPED, `reviewer-env.sh`'s antigravity PATH rule still resolves `agy` to the decoy."""
+    env = dict(env)
+    env.pop("UNLEASHED_GEMINI_BACKEND", None)
+    env_script = (
+        Path(__file__).resolve().parents[2] / "scripts" / "review" / "reviewer-env.sh"
+    )
+    result = subprocess.run(
+        ["bash", "-c", '. "$1" && type -P agy', "decoy-check", str(env_script)],
+        cwd=str(cwd),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    case.assertEqual(str(decoy / "agy"), result.stdout.strip(), result.stderr)
+
+
 def verdict_module():
     """The SHIPPED `review-verdict.py`, loaded as a module.
 
@@ -75,6 +111,7 @@ WRITER_SHIM = r"""#!/usr/bin/env python3
 import json
 import os
 import pathlib
+import stat
 import sys
 
 args = sys.argv[1:]
@@ -84,25 +121,105 @@ if args and args[0] == "--allocate":
         [sys.executable, os.environ["THREAD_REAL_ALLOCATOR"]] + args,
     )
 
+log_path = os.environ["THREAD_CAPTURE_LOG"]
+# The calls this stand-in has already served in this round, read BEFORE this one is appended: the Gemini arm's review
+# call finds its reservation here.
+earlier = []
+if os.path.exists(log_path):
+    with open(log_path, encoding="utf-8") as stream:
+        earlier = [json.loads(line)["argv"] for line in stream.read().splitlines()]
 record = {
     "argv": args,
     "cwd": os.getcwd(),
     "script": str(pathlib.Path(__file__).resolve()),
 }
-with open(os.environ["THREAD_CAPTURE_LOG"], "a", encoding="utf-8") as stream:
+with open(log_path, "a", encoding="utf-8") as stream:
     stream.write(json.dumps(record) + "\n")
 
 separator = args.index("--")
 pre = args[:separator]
-allocated_index = pre.index("--allocated")
-out_path = pre[allocated_index + 1]
+command = args[separator + 1:]
 reviewer = os.environ["THREAD_REVIEWER"]
 payload = (reviewer + " review\nVERDICT: APPROVE\n").encode("utf-8")
-pathlib.Path(out_path).parent.mkdir(parents=True, exist_ok=True)
-with open(out_path, "wb") as stream:
-    stream.write(payload)
-with open(out_path + ".captureid", "w", encoding="utf-8") as stream:
-    stream.write("capture-" + reviewer + "\n")
+adapters = [
+    index
+    for index, value in enumerate(command)
+    if pathlib.Path(value).name in ("gemini-review-run.py", "antigravity-review-run.py")
+]
+
+
+def write_captureid(path):
+    with open(path + ".captureid", "w", encoding="utf-8") as stream:
+        stream.write("capture-" + reviewer + "\n")
+
+
+if reviewer != "gemini" and not adapters:
+    # THE CODEX ARM: one `--allocated <leaf> -- <codex ...>` call; what the PTY captures IS the transcript.
+    out_path = pre[pre.index("--allocated") + 1]
+    pathlib.Path(out_path).parent.mkdir(parents=True, exist_ok=True)
+    with open(out_path, "wb") as stream:
+        stream.write(payload)
+    write_captureid(out_path)
+    sys.exit(0)
+
+# THE GEMINI ARM MAKES TWO CALLS (COREDEV-3527 §2.3, round 13: the leaf is written by publication alone). The real
+# `pty-capture.py` is not run here; this stand-in plays it AND the adapter, and holds each call to its shape:
+#   1. the RESERVATION PASS `--allocated <leaf> -- true`: the allocator's reservation is checked, `true` runs, the
+#      capture is empty — so the leaf stays EMPTY — and a `.captureid` is written. Nothing else.
+#   2. the REVIEW `[--timeout T] <raw> -- python3 -I -B <adapter> ... --response <leaf>.response ...`: what crosses the
+#      PTY goes to <raw>, never to the leaf; the adapter writes the answer to its single bare `--response` operand,
+#      which must be exactly `<leaf of the reservation>.response` — byte-for-byte, so the hostile bases these cells
+#      thread must survive into it as one opaque argument — and prints nothing, so <raw> is empty.
+# The harness then publishes `<leaf>.response` onto the leaf after its checks. Any other shape fails, naming it.
+if "--allocated" in pre:
+    out_path = pre[pre.index("--allocated") + 1]
+    if command != ["true"] or adapters:
+        sys.exit("stand-in writer: the gemini arm ran %r under --allocated — the review's PTY would write the leaf" % (command,))
+    try:
+        info = os.lstat(out_path)
+    except OSError as error:
+        sys.exit("stand-in writer: the reservation %r is not usable: %s" % (out_path, error))
+    if not stat.S_ISREG(info.st_mode) or info.st_size != 0:
+        sys.exit("stand-in writer: the reservation %r is not an empty regular file" % (out_path,))
+    write_captureid(out_path)
+    sys.exit(0)
+
+reservations = [
+    argv[argv.index("--allocated") + 1]
+    for argv in earlier
+    if "--allocated" in argv[: argv.index("--")] and argv[argv.index("--") + 1:] == ["true"]
+]
+if len(reservations) != 1:
+    sys.exit("stand-in writer: the review ran after %d reservation passes, not exactly one" % len(reservations))
+leaf = reservations[0]
+if len(adapters) != 1:
+    sys.exit("stand-in writer: the gemini arm did not run exactly one adapter: %r" % (command,))
+operands = [value for value in pre if value != "--timeout"]
+if "--timeout" in pre:
+    operands.remove(pre[pre.index("--timeout") + 1])
+if len(operands) != 1:
+    sys.exit("stand-in writer: the review call did not name exactly one capture path: %r" % (pre,))
+raw = operands[0]
+if raw == leaf or os.path.realpath(raw) == os.path.realpath(leaf):
+    sys.exit("stand-in writer: the review's PTY capture is the leaf %r" % (leaf,))
+options = command[adapters[0] + 1:]
+options = options[: options.index("--")] if "--" in options else options
+spelled = [value for value in options if value == "--response" or value.startswith("--response=")]
+if spelled != ["--response"] or options.index("--response") + 1 >= len(options):
+    sys.exit("stand-in writer: the adapter was not handed exactly one --response PATH: %r" % (options,))
+response = options[options.index("--response") + 1]
+if response != leaf + ".response":
+    sys.exit("stand-in writer: --response %r is not <reserved leaf>.response for %r" % (response, leaf))
+descriptor = os.open(response, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+try:
+    os.write(descriptor, payload)
+finally:
+    os.close(descriptor)
+# What the PTY captured: the adapter writes nothing to its stdout or stderr. Written as the real capture writes a
+# non-allocated out path — the bytes (none), then a `.captureid` beside them.
+with open(raw, "wb") as stream:
+    stream.write(b"")
+write_captureid(raw)
 """
 
 
@@ -176,6 +293,50 @@ def write_prompt_binding(transcript) -> None:
     )
 
 
+def assert_writer_threads_the_leaf(
+    case, reviewer: str, allocated: str, records: list[dict]
+) -> None:
+    """The emitted leaf reaches the capture writer as one opaque argument, byte-for-byte, wherever the arm hands it.
+
+    CODEX: one `pty-capture.py --allocated <leaf> -- codex ...` call, so the leaf is the `--allocated` operand.
+
+    GEMINI — RE-TARGETED (COREDEV-3527 §2.3, round 13): the harness no longer hands the leaf to the review's PTY at
+    all. It makes TWO writer calls: the reservation pass `--allocated <leaf> -- true`, which checks the allocator's
+    reservation and writes nothing to the leaf, and the review `--timeout T <raw> -- python3 -I -B <adapter> ...
+    --response <leaf>.response ...`, whose PTY goes to a scratch file. The leaf is written only by the harness's
+    publication of `<leaf>.response`. So the property "the capture uses the EMITTED path, not a re-derived one" now
+    has two places to hold, and both are asserted: the reservation pass's `--allocated` operand IS the leaf, and the
+    adapter's single `--response` operand IS `<leaf>.response`; the review call names the leaf nowhere else (its PTY
+    capture is not the leaf). A harness that re-derived either would reserve one file and publish another.
+    """
+    if reviewer == "codex":
+        case.assertEqual(1, len(records), records)
+        argv = records[0]["argv"]
+        case.assertEqual(allocated, argv[argv.index("--allocated") + 1])
+        case.assertEqual(1, argv.count(allocated), argv)
+    else:
+        case.assertEqual(2, len(records), records)
+        reservation, review = records[0]["argv"], records[1]["argv"]
+        case.assertEqual(["--allocated", allocated, "--", "true"], reservation)
+        separator = review.index("--")
+        case.assertNotIn("--allocated", review[:separator], review)
+        case.assertEqual(
+            0,
+            review.count(allocated),
+            f"the review call names the leaf itself: {review!r}",
+        )
+        responses = [
+            review[index + 1]
+            for index, value in enumerate(review)
+            if value == "--response"
+        ]
+        case.assertEqual([allocated + ".response"], responses, review)
+        case.assertFalse(
+            any(value.startswith("--response=") for value in review), review
+        )
+    case.assertTrue(Path(allocated).is_file())
+
+
 class TranscriptThreadingFixture(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory(
@@ -203,6 +364,7 @@ class TranscriptThreadingFixture(unittest.TestCase):
         self._make_relocated_plugin()
         self._write_executable(self.bin_dir / "bash", BASH_SHIM)
         self._write_executable(self.bin_dir / "python3", PYTHON_SHIM)
+        self.decoy = _decoy_agy_dir(self)
 
     def tearDown(self) -> None:
         self.temporary.cleanup()
@@ -315,7 +477,14 @@ class TranscriptThreadingFixture(unittest.TestCase):
                 # An explicit gemini-arm model (COREDEV-2875): this fixture tests path threading, not
                 # selection, and its stub does not answer `agy models`.
                 "MODEL": "gemini-fixture-flash-high",
-                "PATH": str(self.bin_dir) + os.pathsep + env.get("PATH", ""),
+                # The gemini-cli backend, pinned (COREDEV-3527 §3 item 11): path threading is backend-agnostic
+                # machinery, and §4 re-asserts it on the antigravity backend.
+                "UNLEASHED_GEMINI_BACKEND": "gemini-cli",
+                "PATH": str(self.bin_dir)
+                + os.pathsep
+                + str(self.decoy)
+                + os.pathsep
+                + env.get("PATH", ""),
             }
         )
         return env
@@ -326,7 +495,12 @@ class TranscriptThreadingFixture(unittest.TestCase):
         base: Path,
         use_xdg: bool = True,
         home: Optional[Path] = None,
-    ) -> Tuple[str, dict, List[List[str]]]:
+    ) -> tuple[str, list[dict], list[list[str]]]:
+        """Run the shipped capture recipe; return the emitted leaf, EVERY writer call it made, and the helper calls.
+
+        The writer calls are a list now (COREDEV-3527 §2.3, round 13): the Gemini arm makes two, a reservation pass
+        and the review. `assert_writer_threads_the_leaf` holds each arm to its exact shape, here for every caller.
+        """
         if reviewer == "gemini":
             recipe = extract_recipe(GEMINI_SKILL, GEMINI_BEGIN, GEMINI_END)
         elif reviewer == "codex":
@@ -356,14 +530,14 @@ class TranscriptThreadingFixture(unittest.TestCase):
             json.loads(line)
             for line in self.capture_log.read_text(encoding="utf-8").splitlines()
         ]
-        self.assertEqual(1, len(records), records)
+        assert_writer_threads_the_leaf(self, reviewer, allocated, records)
         helper_records = []
         if self.helper_log.exists():
             helper_records = [
                 json.loads(line)
                 for line in self.helper_log.read_text(encoding="utf-8").splitlines()
             ]
-        return allocated, records[0], helper_records
+        return allocated, records, helper_records
 
     def allocate_empty(self, reviewer: str, base: Path) -> str:
         env = self.environment(base, reviewer)
@@ -526,10 +700,24 @@ class TranscriptThreadingFixture(unittest.TestCase):
 
 
 class TranscriptPathPropagationTests(TranscriptThreadingFixture):
+    def test_the_decoy_survives_the_antigravity_path_rule(self) -> None:
+        _assert_decoy_survives_the_antigravity_path_rule(
+            self,
+            self.environment(self.root / "decoy-state", "gemini"),
+            self.reviewed,
+            self.decoy,
+        )
+
     def test_M5_1_M5_6_both_arms_and_consumers_preserve_one_opaque_argument(
         self,
     ) -> None:
-        """Rejects unquoted/re-derived handoffs in capture, synthesis, brainstorm, or artifact."""
+        """Rejects unquoted/re-derived handoffs in capture, synthesis, brainstorm, or artifact.
+
+        RE-TARGETED (COREDEV-3527 §2.3, round 13): the gemini arm's leaf is no longer the review's `--allocated`
+        operand — the review's PTY goes to a scratch file and only publication writes the leaf. The hostile base must
+        now survive, byte-for-byte, into the reservation pass's `--allocated` AND the adapter's `--response`
+        (`<leaf>.response`, the file publication moves onto the leaf); both are asserted.
+        """
         hostile_base = (
             self.root / "state space\tglob[*]?\\single' double\" colon: equals="
         )
@@ -593,21 +781,22 @@ class TranscriptPathPropagationTests(TranscriptThreadingFixture):
             gemini_helpers[0][4],
             "the bound plan is not handed to the harness",
         )
-        for expected, record in (
-            (gemini_path, gemini_capture),
-            (codex_path, codex_capture),
+        # RE-TARGETED (COREDEV-3527 §2.3, round 13): the gemini arm no longer hands the leaf to the review's
+        # `--allocated`; it reaches the reservation pass's `--allocated` and the adapter's `--response` operand
+        # (`<leaf>.response`), each byte-for-byte — `assert_writer_threads_the_leaf` says why and checks both.
+        for reviewer, expected, records in (
+            ("gemini", gemini_path, gemini_capture),
+            ("codex", codex_path, codex_capture),
         ):
             with self.subTest(expected=expected):
-                argv = record["argv"]
-                allocated_index = argv.index("--allocated")
-                self.assertEqual(expected, argv[allocated_index + 1])
-                self.assertEqual(1, argv.count(expected), argv)
-                self.assertTrue(Path(expected).is_file())
+                assert_writer_threads_the_leaf(self, reviewer, expected, records)
 
-        self.assertEqual(
-            str((self.plugin / "scripts" / "pty-capture.py").resolve()),
-            gemini_capture["script"],
-        )
+        # EVERY gemini writer call — the reservation pass and the review — runs the RELOCATED plugin's writer.
+        for record in gemini_capture:
+            self.assertEqual(
+                str((self.plugin / "scripts" / "pty-capture.py").resolve()),
+                record["script"],
+            )
         self.assertFalse((self.reviewed / "scripts" / "pty-capture.py").exists())
 
         artifact, argv = self.run_synthesis(
@@ -631,7 +820,12 @@ class TranscriptPathPropagationTests(TranscriptThreadingFixture):
         )
 
     def test_M5_1_terminal_space_and_tab_bases_are_not_trimmed(self) -> None:
-        """Rejects strip/read parsing that silently changes an otherwise valid selected base."""
+        """Rejects strip/read parsing that silently changes an otherwise valid selected base.
+
+        RE-TARGETED (COREDEV-3527 §2.3, round 13): for the gemini arm the untrimmed leaf is checked where it now
+        travels — the reservation pass's `--allocated` and the adapter's `--response` — not the review's `--allocated`,
+        which the harness no longer passes.
+        """
         for suffix in ("terminal-space ", "terminal-tab\t"):
             with self.subTest(suffix=suffix):
                 base = self.root / suffix
@@ -641,15 +835,16 @@ class TranscriptPathPropagationTests(TranscriptThreadingFixture):
                 codex_path, codex_capture, _helpers = self.run_capture_recipe(
                     "codex", base
                 )
-                for allocated, record in (
-                    (gemini_path, gemini_capture),
-                    (codex_path, codex_capture),
+                # RE-TARGETED (COREDEV-3527 §2.3, round 13): for the gemini arm the untrimmed leaf must reach the
+                # reservation pass's `--allocated` and, as `<leaf>.response`, the adapter's `--response`.
+                for reviewer, allocated, records in (
+                    ("gemini", gemini_path, gemini_capture),
+                    ("codex", codex_path, codex_capture),
                 ):
                     self.assertTrue(
                         allocated.startswith(str(base.resolve()) + os.sep), allocated
                     )
-                    index = record["argv"].index("--allocated")
-                    self.assertEqual(allocated, record["argv"][index + 1])
+                    assert_writer_threads_the_leaf(self, reviewer, allocated, records)
 
                 self.bind_transcript_to_plan(gemini_path, codex_path)
                 artifact, _argv = self.run_synthesis(
@@ -763,13 +958,51 @@ class TranscriptPathPropagationTests(TranscriptThreadingFixture):
         handed through is a positive number of seconds (COREDEV-2887 plan §2.1).
         """
         self.assertGreater(int(recipe_timeout), 0)
-        for script in ("isolated-gemini-review.sh", "gemini-review-run.py"):
-            text = (self.plugin / "scripts" / "review" / script).read_text(
-                encoding="utf-8"
-            )
-            self.assertNotIn(
-                "--print-timeout", text, f"{script} passes agy's retired option"
-            )
+        review = self.plugin / "scripts" / "review"
+        adapter = (review / "gemini-review-run.py").read_text(encoding="utf-8")
+        self.assertNotIn(
+            "--print-timeout",
+            adapter,
+            "gemini-review-run.py passes an option the gemini CLI rejects",
+        )
+        # THE HARNESS (COREDEV-3527 §3 item 11): the gemini-cli branch still passes no `--print-timeout`; the
+        # antigravity branch passes exactly `$((TIMEOUT - 60))`, so the CLI stops on its own timeout inside the PTY's.
+        harness = (review / "isolated-gemini-review.sh").read_text(encoding="utf-8")
+        exact = '--print-timeout "$((TIMEOUT - 60))"'
+        self.assertEqual(
+            1,
+            harness.count("--print-timeout"),
+            "the harness passes --print-timeout more than once",
+        )
+        self.assertEqual(
+            1,
+            harness.count(exact),
+            "the antigravity branch's print timeout is not TIMEOUT - 60",
+        )
+        branch = harness.index(
+            "if [[ ${BACKEND} == antigravity ]]; then\n\t# THE CLI'S LOG MUST NOT EXIST YET"
+        )
+        adapter_line = harness.index(
+            '"${SCRIPT_DIR}/antigravity-review-run.py"', branch
+        )
+        otherwise = harness.index("\nelse\n", adapter_line)
+        end = harness.index("\nfi\n", otherwise)
+        self.assertLess(branch, harness.index(exact))
+        self.assertLess(
+            harness.index(exact),
+            otherwise,
+            "--print-timeout is outside the antigravity branch",
+        )
+        gemini_cli_branch = harness[otherwise:end]
+        self.assertIn('"${SCRIPT_DIR}/gemini-review-run.py"', gemini_cli_branch)
+        self.assertNotIn(
+            "--print-timeout",
+            gemini_cli_branch,
+            "the gemini-cli branch passes --print-timeout",
+        )
+        # Below the recipe's timeout, and still positive at the antigravity backend's floor.
+        self.assertLess(int(recipe_timeout) - 60, int(recipe_timeout))
+        self.assertGreater(int(recipe_timeout) - 60, 0)
 
 
 class NestedScratchWorktreeStillStages(unittest.TestCase):

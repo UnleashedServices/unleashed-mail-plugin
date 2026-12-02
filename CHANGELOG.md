@@ -13,6 +13,76 @@ from the host app's `MAJOR.MINORRELEASE.YYMMBB` scheme in `docs/VERSIONING.md`).
 
 ## [Unreleased]
 
+## [2.8.37] — 2026-12-02
+
+### Changed
+
+- **The plan gate's Gemini arm runs Gemini 4 Neon at xhigh through the Antigravity CLI (COREDEV-3527).**
+  The `gemini` CLI with `gemini-3.1-pro-preview` stays as the owner-selected fallback
+  (`UNLEASHED_GEMINI_BACKEND=gemini-cli`, in the environment the owner starts — never an operand, never
+  automatic). The reviewer slot stays `gemini`; each round records its backend as the third field of
+  `<transcript>.model` and as `BACKEND=` on the summary line.
+  - **`scripts/review/antigravity-review-run.py`, the new adapter.** Runs the CLI with
+    `--mode plan --sandbox`, settings holding two deny rules (`command(*)`, `write_file(*)`) and no allow rule,
+    `--output-format stream-json` and its own `--log-file`. A settings probe (the review's argv with an
+    effort no model accepts) asserts the posture before the review; the review's log asserts it again,
+    with the model id, the label, the sandbox, plan mode and the version (minimum 1.5.21; recorded, not
+    pinned). Every stream step is checked: a command or write that ran, an MCP call, a delegated
+    sub-agent, an unadmitted tool or an event after the result refuses the round. Operator grants in the
+    CLI's stored settings — including 1.5.22's nested project grant objects — refuse it before launch.
+    The CLI gets an environment built from nothing, stdin from `/dev/null` and its own session; its
+    process groups are killed on every exit and on SIGTERM/SIGHUP/SIGINT.
+  - **`scripts/review/antigravity-location.py`.** The reviewer-writable roots (the temporary roots,
+    `~/.cache`, `~/Library/Caches`, `~/.gemini/antigravity-cli`, an absolute `XDG_CACHE_HOME`): the
+    transcript store, the live checkout and the plugin's `scripts/` must lie under `$HOME` and outside
+    them; every command the harness runs after the review must resolve outside them; no git
+    configuration may come from them, and a submodule refuses.
+  - **`scripts/review/preflight-antigravity.sh`.** `preflight-gemini.sh` stays the one granted command and
+    `exec`s it on the default backend; the ping runs the full assertion set, its evidence kept under the
+    state directory, never `$TMPDIR`.
+  - **Instruction files are renamed in the disposable copy** (`AGENTS.md`, `GEMINI.md`, `CLAUDE.md`,
+    `.agents`/`.agent`/`_agents`/`_agent`, any depth, to `<name>.unleashed-review`), and a copy that
+    still holds one after staging refuses. `stage-prompt.py` gains `--guard-note`.
+- **Only a clean round publishes, on both backends.** Each adapter writes its validated answer to
+  `<leaf>.response` and prints nothing. The harness reserves the leaf with
+  `pty-capture.py --allocated <leaf> -- true`, captures the review to a scratch file (whose bytes, if any,
+  go to `.diag`, and refuse an otherwise clean round), and moves `<leaf>.response` onto the transcript as
+  its LAST step — only after the capture's status 0 and every post-run check, and only while the leaf is
+  still the empty, single-linked file it reserved. Any other ending leaves the transcript empty, which
+  persistence reads as MISSING; an unpublished leaf someone wrote is emptied by the EXIT trap and noted
+  in `.diag`.
+- **`scripts/review/gemini-review-run.py` (the fallback).** Takes `--response`, normalizes line endings
+  and strips ANSI with `pty-capture.py`'s `ANSI_RE` before validating, and isolates its CLI like the new
+  adapter (stdin `/dev/null`, its own session, group kill and signal sweep).
+- **`tree-fingerprint.sh`'s `_u_git`** neutralizes every configured git filter driver for the call, and
+  every baseline `status` the gate takes goes through it — including ONE line of
+  `isolated-codex-review.sh`; the Codex reviewer, model and invocation are unchanged.
+- **`reviewer-env.sh`**, on the default backend only: system directories first in PATH, and entries under
+  a reviewer-writable root dropped.
+- **`capture-gemini-review.sh`** refuses, before allocating, an unknown backend, a timeout that is not
+  `^[1-9][0-9]{0,4}$` (at least 120 s on the default backend) and any sixth operand on the default
+  backend.
+- **Docs:** `gemini-review` (backends, setup, permission posture, publication, diagnostics), `review-synthesis`
+  (quotes each Gemini transcript's `.model`; a transcript with no review is MISSING; the Gemini
+  transcript's LAST anchored `VERDICT:` line is the round's), `AGENT_CONTRACTS.md` §2, `CLAUDE.md`,
+  `implement`, `modern-standards-planner`. `skills/review-synthesis/SKILL.md` joins prettier's ignore
+  list beside `implement` (its line-pinned inventory destinations).
+- **`.trunk/trunk.yaml`:** shfmt skips `scripts/review/tree-fingerprint.sh`, which was shfmt-unclean at the
+  base — formatting it rewrites 482 lines and turns 12 exact-text mutation anchors in three suites into
+  silent no-ops. shfmt only; shellcheck and every other linter still check it. `test_trunk_check_workflow`
+  cell 4's frozen ignore list and normalised-config digest are re-pinned for both ignore changes.
+
+### Tests
+
+- **New `scripts/tests/test_antigravity_arm.py`** (stub-driven, hermetic: its HOME is the fixture and the
+  harness cells run a copy of the plugin's `scripts/` inside it) and **`mutate_antigravity_arm.py`**
+  (157 rows, each killed). `mutate_gemini_cli_arm.py` grows to 76 rows; both tables start with a
+  BASELINE step.
+- Seven existing suites pin `UNLEASHED_GEMINI_BACKEND=gemini-cli`, read `FALLBACK_MODEL`, follow the
+  adapters' `--response` channel and the two `pty-capture.py` passes, and place a fail-loud decoy `agy`
+  outside every reviewer-writable root. `test_agy_recipe_gate` exempts exactly the adapter's CLI-name
+  line; `test_doc_gates` widens its model-id and label patterns.
+
 ## [2.8.36] — 2026-10-14
 
 ### Changed

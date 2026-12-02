@@ -373,11 +373,13 @@ _JOB_DIGESTS = {
     # Code CLI pin moved to 2.1.289 and the strict validate names the marketplace manifest explicitly.
     # COREDEV-2875: the pin moved to 2.1.294 (Haiku 5.5's alias needs 2.1.293+), in both jobs.
     # COREDEV-2882: Dependabot bumped actions/setup-node 7.0.0 -> 7.1.0; validate and load-check use it and are re-frozen.
+    # COREDEV-3527: both py_compile lists gain the Antigravity adapter and its location helper; validate and
+    # py39-smoke are re-frozen.
     ("plugin-ci.yml", "validate"): (
-        "120b13709f15434c0896f4253c960c6955fa558f05a9f0854071f4b5d5508666"
+        "2d91fbfd65fb5ae3b7167321274b9b7c7d715983f2c25402c8a1df71e2a7f587"
     ),
     ("plugin-ci.yml", "py39-smoke"): (
-        "fad79e05ac711c5a9634006bc85adece76727081362ec2177078d2af90bafa61"
+        "e1410355f03ad6587f0d71aab4036d3c1ac8837a16c7cad0df03f3c2d962853b"
     ),
     ("plugin-ci.yml", "linux-primitive-probe"): (
         "9364cf91c8d53c02b357618450f37ecf61aa320657983615bd9361e96bb3e904"

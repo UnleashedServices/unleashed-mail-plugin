@@ -918,8 +918,9 @@ class COREDEV2607_ReviewerIsolation(unittest.TestCase):
     def test_every_raw_cli_launch_is_warned(self):
         """The skill ships NO runnable raw reviewer launch; a launch-shaped example sits only beside its warning.
 
-        `agy` is retired (COREDEV-2887), so no unit of the skill may name it at all — the recipe gate's units,
-        read here, must be empty. A `gemini` launch (the word followed by a session flag) bypasses the
+        `agy` runs only inside the isolation harness, through its adapter (COREDEV-3527; retired as a recipe by
+        COREDEV-2887), so no unit of the skill may name it at all — the recipe gate's units, read here, must be
+        empty. A `gemini` launch (the word followed by a session flag) bypasses the
         adapter's model assertion, the deny policy and the isolation harness, so each one needs a warning
         marker on its own line or in the twelve lines above it, and at least one must be read, so the test
         can never pass vacuously.
@@ -1064,33 +1065,110 @@ class DeepReviewP2Fixes(unittest.TestCase):
             if os.path.isfile(produced):
                 os.remove(produced)
 
-    def test_gemini_arm_default_is_one_literal_the_preflight_reads(self):
-        """The model the arm runs is ONE literal, and the preflight pings exactly it (COREDEV-2887).
+    # COREDEV-3527: a model id is `gemini-<n>[.<m>]-<word>…`, whatever the family — the old `(?:pro|flash)` form
+    # could not see `gemini-4-neon-xhigh` — and a label is the CLI's `Gemini <n>[.<m>] <Name…> (` form, which must see a
+    # decimal-versioned or multi-word label as the id pattern sees a decimal id (plan §3 item 10).
+    MODEL_LITERAL = re.compile(r"gemini-\d+(?:\.\d+)?-[a-z]+[\w.-]*")
+    LABEL_LITERAL = re.compile(r"Gemini \d+(?:\.\d+)?(?: \w+)+ \(")
+    # The preflight's own label pattern (plan §2.4); the harness's declaration must be readable by it.
+    LABEL_DECLARATION = re.compile(
+        r'^DEFAULT_MODEL_LABEL="([A-Za-z0-9][A-Za-z0-9 ._()-]*)"$', re.MULTILINE
+    )
 
-        The `gemini` CLI has no model listing to resolve from (the retired `agy` arm resolved the newest
-        flash-high from `agy models`), so the harness declares `DEFAULT_MODEL` once. A second literal — in the
-        preflight, which would then ping a model the gate never runs, or in the adapter — is a value that goes
-        stale on its own schedule, so neither may carry one.
+    def test_gemini_arm_default_is_one_literal_the_preflight_reads(self):
+        """The models the arm runs are literals in ONE file, and each preflight pings exactly its own (COREDEV-2887, -3527).
+
+        The harness declares `DEFAULT_MODEL` and its `DEFAULT_MODEL_LABEL` (the antigravity backend) and
+        `FALLBACK_MODEL` (the gemini-cli fallback) once each. A second literal — in a preflight, which would then
+        ping a model the gate never runs, or in an adapter — is a value that goes stale on its own schedule, so
+        none of them may carry a model id or a label.
         """
         harness = _read("scripts/review/isolated-gemini-review.sh")
         preflight = _read("scripts/review/preflight-gemini.sh")
-        adapter = _read("scripts/review/gemini-review-run.py")
-        defaults = re.findall(r'^DEFAULT_MODEL="([^"]+)"$', harness, re.MULTILINE)
+        preflight_antigravity = _read("scripts/review/preflight-antigravity.sh")
+        for name, pattern in (
+            ("DEFAULT_MODEL", r'^DEFAULT_MODEL="([^"]+)"$'),
+            ("DEFAULT_MODEL_LABEL", r'^DEFAULT_MODEL_LABEL="([^"]+)"$'),
+            ("FALLBACK_MODEL", r'^FALLBACK_MODEL="([^"]+)"$'),
+        ):
+            with self.subTest(declaration=name):
+                self.assertEqual(
+                    1,
+                    len(re.findall(pattern, harness, re.MULTILINE)),
+                    f"the harness must declare exactly one {name} literal",
+                )
         self.assertEqual(
             1,
-            len(defaults),
-            "the harness must declare exactly one DEFAULT_MODEL literal",
+            len(self.LABEL_DECLARATION.findall(harness)),
+            "the harness's DEFAULT_MODEL_LABEL must match the pattern the preflight reads it with",
+        )
+        # Each preflight READS its literal from the harness with `sed` — asserted on the reading line itself, not on
+        # the name appearing somewhere (a comment naming `DEFAULT_MODEL=` satisfied the old `assertIn`).
+        self.assertRegex(
+            preflight,
+            r"(?m)^MODEL=\"\$\(sed -nE 's/\^FALLBACK_MODEL=.*\"\$\{SCRIPT_DIR\}/isolated-gemini-review\.sh\"\)\"$",
+            "the gemini-cli preflight must read the harness's FALLBACK_MODEL",
+        )
+        self.assertRegex(
+            preflight_antigravity,
+            r"(?m)^MODEL=\"\$\(sed -nE 's/\^DEFAULT_MODEL=.*\"\$\{HARNESS\}\"\)\"$",
+            "the antigravity preflight must read the harness's DEFAULT_MODEL",
+        )
+        self.assertRegex(
+            preflight_antigravity,
+            r"(?m)^LABEL=\"\$\(sed -nE 's/\^DEFAULT_MODEL_LABEL=.*\"\$\{HARNESS\}\"\)\"$",
+            "the antigravity preflight must read the harness's DEFAULT_MODEL_LABEL",
         )
         self.assertIn(
-            "DEFAULT_MODEL=", preflight, "the preflight must read the harness's literal"
+            'HARNESS="${SCRIPT_DIR}/isolated-gemini-review.sh"', preflight_antigravity
         )
-        self.assertIn('"${SCRIPT_DIR}/isolated-gemini-review.sh")"', preflight)
-        literal = re.compile(r"gemini-\d+(?:\.\d+)?-(?:pro|flash)[\w.-]*")
-        for name, text in (("the preflight", preflight), ("the adapter", adapter)):
+        for name, rel in (
+            ("the gemini-cli preflight", "scripts/review/preflight-gemini.sh"),
+            ("the antigravity preflight", "scripts/review/preflight-antigravity.sh"),
+            ("the gemini-cli adapter", "scripts/review/gemini-review-run.py"),
+            ("the antigravity adapter", "scripts/review/antigravity-review-run.py"),
+        ):
+            text = _read(rel)
             with self.subTest(file=name):
                 self.assertEqual(
-                    [], literal.findall(text), f"{name} carries a second model literal"
+                    [],
+                    self.MODEL_LITERAL.findall(text),
+                    f"{name} carries a second model literal",
                 )
+                self.assertEqual(
+                    [],
+                    self.LABEL_LITERAL.findall(text),
+                    f"{name} carries a second model label",
+                )
+
+    def test_the_widened_literal_patterns_see_every_shape(self):
+        """Controls: the widened patterns see the Neon id and label, and still see the 3.x ids they saw before."""
+        for literal in (
+            "gemini-4-neon-xhigh",
+            "gemini-3.1-pro-preview",
+            "gemini-3.6-flash-high",
+            "gemini-2.5-pro",
+        ):
+            with self.subTest(literal=literal):
+                self.assertEqual(
+                    [literal], self.MODEL_LITERAL.findall(f"x {literal} y")
+                )
+        for label in (
+            "Gemini 4 Neon (XHigh)",
+            "Gemini 3.1 Pro (High)",
+            "Gemini 4 Neon Flash (Low)",
+        ):
+            with self.subTest(label=label):
+                self.assertTrue(self.LABEL_LITERAL.search(f'label="{label}"'))
+        for prose in (
+            "gemini-ping",
+            "gemini-cli",
+            "gemini-review",
+            "Gemini 4 Neon at xhigh",
+        ):
+            with self.subTest(prose=prose):
+                self.assertEqual([], self.MODEL_LITERAL.findall(prose))
+                self.assertIsNone(self.LABEL_LITERAL.search(prose))
 
     def test_gemini_preflight_ping_is_allocated_per_run(self):
         """A shared ping path lets a dead CLI read as healthy.
@@ -1132,20 +1210,61 @@ class DeepReviewP2Fixes(unittest.TestCase):
         skill = _read("skills/gemini-review/SKILL.md")
         claude = _read("CLAUDE.md")
         rule = "model: the `DEFAULT_MODEL` that `isolated-gemini-review.sh` declares"
-        self.assertIn(
-            "(binary `gemini`, " + rule,
-            skill,
-            "the skill's frontmatter description must state the rule the harness runs",
+        description = [
+            line for line in skill.splitlines() if line.startswith("description: ")
+        ]
+        self.assertEqual(
+            1, len(description), "the skill has one frontmatter description"
         )
+        self.assertIn(
+            "through the Antigravity CLI (binary `agy`, " + rule,
+            description[0],
+            "the skill's frontmatter description must state the rule the default backend runs",
+        )
+        self.assertIn("the `gemini` CLI as an owner-selected fallback", description[0])
         self.assertIn(rule, claude)
-        literal = re.compile(r"gemini-\d+(?:\.\d+)?-(?:pro|flash)[\w.-]*")
         for name, text in (("the gemini-review skill", skill), ("CLAUDE.md", claude)):
             with self.subTest(file=name):
-                self.assertEqual([], literal.findall(text), f"{name} quotes a model id")
+                self.assertEqual(
+                    [], self.MODEL_LITERAL.findall(text), f"{name} quotes a model id"
+                )
         self.assertNotIn(
             "temporarily edit settings.json and restore after",
             skill,
             "settings.json cannot choose a wrapper round's model — the adapter always passes it",
+        )
+
+
+class COREDEV3527_SynthesisMarksANonReviewMissing(unittest.TestCase):
+    """A Gemini answer with no review in it is `MISSING` by the synthesizer's reading (plan §6, round 9 codex Q2).
+
+    The adapter refuses only the provider's MEASURED block notice; any other verdict-less answer still becomes the
+    transcript, and the harness keeps the capture's exit status. The synthesis skill's normalization table is what
+    then reads it, so the row must ship, and its prose-inference rule must stay as it was for both arms.
+    """
+
+    SKILL = "skills/review-synthesis/SKILL.md"
+
+    def test_the_no_review_row_maps_to_missing(self):
+        rows = [
+            line
+            for line in _read(self.SKILL).splitlines()
+            if line.startswith("| a transcript that holds NO REVIEW")
+        ]
+        self.assertEqual(1, len(rows), "exactly one no-review normalization row")
+        self.assertIn("a provider block notice", rows[0])
+        # A formatter pads table cells, so the canonical cell is matched with its padding, not as a fixed suffix.
+        self.assertRegex(rows[0], r"\|\s*`MISSING`\s*\|\s*$")
+
+    def test_the_backend_record_is_quoted(self):
+        skill = _read(self.SKILL)
+        self.assertIn("**Gemini backend (`.model`):**", skill)
+        self.assertIn("`<model>\\t<source>\\t<backend>`", skill)
+
+    def test_prose_inference_is_otherwise_unchanged(self):
+        self.assertIn(
+            "If it is absent, infer the verdict from\n   the prose **conservatively**",
+            _read(self.SKILL),
         )
 
 

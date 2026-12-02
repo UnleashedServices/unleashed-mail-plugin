@@ -1287,8 +1287,10 @@ def _config_tree_digest(
 # with the reason, exactly as the ignore-list literal above is maintained.
 # COREDEV-2875 moved it: one prettier-only ignore for `skills/implement/SKILL.md`, whose recipe bytes the
 # callers-scan contract freezes (see the ignore-list literal and `.trunk/trunk.yaml`'s own comment).
+# COREDEV-3527 moved it: `skills/review-synthesis/SKILL.md` joins that prettier ignore, and one shfmt-only
+# ignore for `scripts/review/tree-fingerprint.sh` (both reasons in the ignore-list literal and the config).
 EXPECTED_NORMALISED_CONFIG_DIGEST = (
-    "0e559710dc41f001cbb9799afb42a7368ce1163bf612631421ae52b0d6c818af"
+    "baf53ac41607382db97b8dc9bbc76a81eba24fa98d4b79c42218e77622302a23"
 )
 
 
@@ -3152,7 +3154,15 @@ class Cell4_TheLinterSetMembershipIsFrozen(unittest.TestCase):
             (("markdownlint", "prettier"), ("docs/planning/*_PLAN.md",)),
             # COREDEV-2875: the same principle for a second gate — `skills/implement/SKILL.md`'s recipe
             # destinations are frozen by `test_callers_scan` (M5.13-M5.15), and prettier re-indents them.
-            (("prettier",), ("skills/implement/SKILL.md",)),
+            # COREDEV-3527: `skills/review-synthesis/SKILL.md` joins it — prettier-unclean at the base, and its
+            # COREDEV-2619 transcript-inventory destinations are line-pinned.
+            (
+                ("prettier",),
+                ("skills/implement/SKILL.md", "skills/review-synthesis/SKILL.md"),
+            ),
+            # COREDEV-3527: shfmt only, on `scripts/review/tree-fingerprint.sh` — shfmt-unclean at the base, and
+            # formatting it breaks 12 exact-text mutation anchors in three suites.
+            (("shfmt",), ("scripts/review/tree-fingerprint.sh",)),
         }
         self.assertEqual(expected, actual)
 

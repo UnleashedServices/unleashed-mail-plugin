@@ -62,7 +62,15 @@ MUTANTS = [
         A,
         '    response = response.replace("\\r\\n", "\\n").replace("\\r", "\\n")\n',
         "",
+        # The whole class again (COREDEV-3527 round 12): the adapter strips ANSI itself now, so the ANSI cell is green.
         [T + "G3TheTranscriptIsTheNormalizedResponse"],
+    ),
+    (
+        "ansi kept by the fallback adapter",
+        A,
+        "    response = stripped\n",
+        "    response = response\n",
+        [T + "G3TheTranscriptIsTheNormalizedResponse.test_an_ansi_escape_is_stripped"],
     ),
     (
         "MCP allowlist dropped",
@@ -102,9 +110,34 @@ MUTANTS = [
     (
         "diag opened without O_EXCL",
         A,
-        "os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr",
-        "os.O_WRONLY | os.O_CREAT | getattr",
+        # Re-anchored (COREDEV-3527 §2.3): `_write_response` opens with the same flags line, so the bare flags
+        # matched twice; the docstring line before it is `_redirect_stderr`'s alone.
+        (
+            '    refuses the run before any review happens, and is never written through.\n    """\n'
+            "    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr"
+        ),
+        (
+            '    refuses the run before any review happens, and is never written through.\n    """\n'
+            "    flags = os.O_WRONLY | os.O_CREAT | getattr"
+        ),
         [T + "G4bTheDiagnosticsFile"],
+    ),
+    (
+        "response written through an existing entry",
+        A,
+        # Anchored on `_write_response`'s docstring end: `_redirect_stderr` opens with the same flags line.
+        (
+            'only after every post-run check has passed.\n    """\n'
+            "    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr"
+        ),
+        (
+            'only after every post-run check has passed.\n    """\n'
+            "    flags = os.O_WRONLY | os.O_CREAT | getattr"
+        ),
+        [
+            T
+            + "G4bTheDiagnosticsFile.test_a_pre_existing_response_entry_is_never_written_through"
+        ],
     ),
     (
         "harness diag pre-check dropped",
@@ -112,6 +145,40 @@ MUTANTS = [
         'if [[ -e "${OUT}.diag" ]] || [[ -L "${OUT}.diag" ]]; then',
         "if false; then",
         [T + "G4bTheHarnessNamesTheDiagnostics"],
+    ),
+    (
+        "response pre-check skipped",
+        H,
+        'if [[ -e "${OUT}.response" ]] || [[ -L "${OUT}.response" ]]; then',
+        "if false; then",
+        [
+            T
+            + "G4bTheHarnessNamesTheDiagnostics.test_a_pre_existing_response_entry_refuses_the_round_before_launch"
+        ],
+    ),
+    (
+        "published before the post-run checks",
+        H,
+        "fi\n\n# --- after: the assertion that would have caught COREDEV-2607",
+        (
+            'fi\n[[ -s "${OUT}.response" ]] && cat "${OUT}.response" >"${OUT}"\n\n'
+            "# --- after: the assertion that would have caught COREDEV-2607"
+        ),
+        [T + "G1IsolationCatchesAWriter"],
+    ),
+    (
+        "publication renamed before the post-run checks",
+        H,
+        "fi\n\n# --- after: the assertion that would have caught COREDEV-2607",
+        'fi\n[[ -s "${OUT}.response" ]] && mv -f "${OUT}.response" "${OUT}" && PUBLISHED=1\n\n# --- after: the assertion that would have caught COREDEV-2607',
+        [T + "G1IsolationCatchesAWriter"],
+    ),
+    (
+        "held answer discarded on exit",
+        H,
+        'cleanup() {\n\trm -rf "${SCR}"\n',
+        'cleanup() {\n\trm -rf "${SCR}" "${OUT}.response"\n',
+        [T + "G1IsolationCatchesAWriter"],
     ),
     (
         "committed .env check dropped",
@@ -521,15 +588,17 @@ MUTANTS = [
     (
         "relative PATH entries kept",
         E,
-        "\t[[ ${_re_entry} == /* ]] || continue\n",
-        "",
+        # Re-anchored (COREDEV-3527 §3 item 11): the bare line now also occurs in the home-roots loop.
+        '\t_re_rest="${_re_rest#*:}"\n\t[[ ${_re_entry} == /* ]] || continue\n',
+        '\t_re_rest="${_re_rest#*:}"\n',
         [T + "G8bTheArmRunsNothingFromTheCheckout"],
     ),
     (
         "in-checkout PATH entries kept",
         E,
-        '\t\tif [[ ${_re_real} == "${_re_top}" || ${_re_real} == "${_re_top}"/* ]]; then',
-        "\t\tif false; then",
+        # Re-anchored (COREDEV-3527 §3 item 11): the in-checkout test is now one line, joined with `-n ${_re_top}`.
+        '\tif [[ -n ${_re_top} ]] && [[ ${_re_real} == "${_re_top}" || ${_re_real} == "${_re_top}"/* ]]; then',
+        "\tif false; then",
         [T + "G8bTheArmRunsNothingFromTheCheckout"],
     ),
     (
@@ -582,10 +651,29 @@ def main() -> int:
         return 2
     root = Path(sys.argv[1])
     only = set(sys.argv[2:])
+    selected = [mutant for mutant in MUTANTS if not only or mutant[0] in only]
+    # BASELINE FIRST (COREDEV-3527 §3 item 11; round 2, codex Q2): every cell the table names, UNMUTATED, must
+    # pass — otherwise a broken fixture would be scored as a killed mutant.
+    cells = sorted({cell for mutant in selected for cell in mutant[4]})
+    baseline = subprocess.run(  # nosec B603 — this interpreter, fixed arguments
+        [sys.executable, "-m", "unittest", *cells],
+        cwd=root,
+        env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"),
+        capture_output=True,
+        text=True,
+        timeout=1800,
+        check=False,
+    )
+    if baseline.returncode != 0:
+        print(
+            f"BASELINE RED — {len(cells)} unmutated cells did not pass; no mutant was scored",
+            file=sys.stderr,
+        )
+        print(baseline.stderr[-4000:], file=sys.stderr)
+        return 1
+    print(f"BASELINE GREEN   {len(cells)} cells, unmutated")
     bad = 0
-    for mutant in MUTANTS:
-        if only and mutant[0] not in only:
-            continue
+    for mutant in selected:
         if not _run_one(root, mutant):
             bad += 1
     print(f"survivors/broken: {bad}")

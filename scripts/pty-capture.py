@@ -3,7 +3,7 @@
 
 Why this exists
 ---------------
-Some CLIs (OpenAI `codex exec`; the retired Antigravity `agy`) only emit their output to a
+Some CLIs (OpenAI `codex exec`; the Antigravity CLI `agy`) only emit their output to a
 real terminal. When stdout is piped, redirected (`> file`, `| tee`), or the
 process is backgrounded — i.e. Claude Code's Bash tool, CI scripts, any
 non-TTY context — they produce **0 bytes** even though the command itself
@@ -29,7 +29,7 @@ Examples
 
     # Gemini review, as the isolation harness runs it inside its disposable checkout ($TREE), with ADAPTER and
     # POLICY the arm's adapter and deny policy (both in review/). Never a raw `gemini`: it is not read-only headless.
-    python3 pty-capture.py --allocated "$GEMINI_TRANSCRIPT" -- python3 "$ADAPTER" --model "$MODEL" --policy "$POLICY" --diagnostics "$GEMINI_TRANSCRIPT.diag" -- "Read and follow $TREE/$PROMPT_REL"
+    python3 pty-capture.py --allocated "$GEMINI_TRANSCRIPT" -- true && python3 pty-capture.py "$SCR/pty.txt" -- python3 "$ADAPTER" --model "$MODEL" --policy "$POLICY" --diagnostics "$GEMINI_TRANSCRIPT.diag" --response "$GEMINI_TRANSCRIPT.response" -- "Read and follow $TREE/$PROMPT_REL"
 
 Exit codes: the wrapped command's exit code propagates (0 = success; non-zero
 = failure). Captured output is written to <out-path>, which is REQUIRED — there
@@ -722,7 +722,20 @@ RUN_ID_BYTES = 16
 # prompt binding with ENAMETOOLONG (deep review, codex inline). Anything appended to the leaf belongs
 # in this tuple; that is the whole contract. `.model` (COREDEV-2875) is the gemini arm's record of the
 # model it launched — shorter than `.promptsha256`, so the reserved headroom is unchanged.
-DERIVED_SIBLING_SUFFIXES = (".launch", ".captureid", ".promptsha256", ".model")
+DERIVED_SIBLING_SUFFIXES = (
+    ".launch",
+    ".captureid",
+    ".promptsha256",
+    ".model",
+    # The Gemini arm's other siblings (COREDEV-3527): none is longer than `.promptsha256`, so the headroom is unchanged.
+    ".diag",
+    ".prompt",
+    ".plan",
+    ".planbytes",
+    ".agylog",
+    ".agylog.probe",
+    ".response",
+)
 _COMPONENT_RE = re.compile(r"[A-Za-z0-9._-]+")
 _ALLOCATE_OPTIONS = ("--repo-hash", "--ticket", "--round", "--reviewer")
 

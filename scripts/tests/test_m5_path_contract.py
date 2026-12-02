@@ -92,7 +92,9 @@ class M5PathFixture(threading.TranscriptThreadingFixture):
         base: Path,
         use_xdg: bool = True,
         home: Optional[Path] = None,
-    ) -> Tuple[str, dict, List[List[str]]]:
+    ) -> tuple[str, list[dict], list[list[str]]]:
+        """Run `recipe`; return the emitted leaf, EVERY writer call (the gemini arm makes two since COREDEV-3527
+        round 13: a reservation pass and the review), and the helper calls."""
         for log in (self.capture_log, self.helper_log):
             if log.exists():
                 log.unlink()
@@ -120,14 +122,13 @@ class M5PathFixture(threading.TranscriptThreadingFixture):
             json.loads(line)
             for line in self.capture_log.read_text(encoding="utf-8").splitlines()
         ]
-        self.assertEqual(1, len(records), records)
         helper_records = []
         if self.helper_log.exists():
             helper_records = [
                 json.loads(line)
                 for line in self.helper_log.read_text(encoding="utf-8").splitlines()
             ]
-        return allocated, records[0], helper_records
+        return allocated, records, helper_records
 
     def assert_capture_uses_emitted_path(
         self,
@@ -137,18 +138,22 @@ class M5PathFixture(threading.TranscriptThreadingFixture):
         use_xdg: bool = True,
         home: Optional[Path] = None,
     ) -> str:
-        allocated, capture, helper_records = self.run_capture_source(
+        """The capture writes the leaf the allocator EMITTED, and the harness was handed that same leaf.
+
+        RE-TARGETED (COREDEV-3527 §2.3, round 13): for the gemini arm the leaf no longer reaches the review's
+        `--allocated` — the harness runs a reservation pass `--allocated <leaf> -- true`, runs the review into a
+        scratch PTY capture, and the adapter writes `--response <leaf>.response`, which publication moves onto the
+        leaf. `threading.assert_writer_threads_the_leaf` asserts the emitted leaf reaches BOTH the reservation pass
+        and the `--response` operand byte-for-byte; the codex arm keeps its single `--allocated <leaf>` call.
+        """
+        allocated, records, helper_records = self.run_capture_source(
             reviewer,
             recipe,
             base,
             use_xdg=use_xdg,
             home=home,
         )
-        argv = capture["argv"]
-        allocated_index = argv.index("--allocated")
-        self.assertEqual(allocated, argv[allocated_index + 1])
-        self.assertEqual(1, argv.count(allocated))
-        self.assertTrue(Path(allocated).is_file())
+        threading.assert_writer_threads_the_leaf(self, reviewer, allocated, records)
 
         # BOTH arms now route through an isolation harness (`isolated-gemini-review.sh` /
         # `isolated-codex-review.sh`), so both leave exactly one helper record carrying the allocated

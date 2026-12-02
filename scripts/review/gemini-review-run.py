@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Run one Gemini review through the `gemini` CLI and emit ONLY the reviewer's text (COREDEV-2887).
+"""Run one Gemini review through the `gemini` CLI and hold ONLY the reviewer's text (COREDEV-2887, -3527).
 
 This is the reviewer COMMAND that `isolated-gemini-review.sh` (and `preflight-gemini.sh`) run under
-`pty-capture.py`, so whatever reaches the PTY is the transcript. The transcript is EXACTLY ONE OF TWO
-THINGS: the validated, normalized response text, or NOTHING.
+`pty-capture.py`, whose capture becomes the transcript. The validated, normalized response is written to
+`--response` and NOTHING to stdout: the harness publishes that file onto the transcript only after every
+post-run check has passed (COREDEV-3527 plan §2.3, round 12). The transcript is EXACTLY ONE OF TWO THINGS: the
+validated, normalized response text, or NOTHING.
 
 1. THE MODEL THAT ANSWERED IS ASSERTED. The `gemini` CLI can change model mid-session — automatic
    fallback (`activateFallbackMode`, session-only, never persisted) and plan-mode routing between Pro and
@@ -13,8 +15,8 @@ THINGS: the validated, normalized response text, or NOTHING.
    pass for an 80-character id).
 2. A FAILURE THE CLI REPORTS INSIDE THE JSON IS A FAILURE (codex, plan round 1, Q1). gemini 0.64.0 can
    return normally with accumulated response text, model stats AND an `error` (e.g. INVALID_STREAM), so
-   any non-empty `error` refuses the run before a byte of the response is printed.
-3. NOTHING BUT THE VALIDATED RESPONSE REACHES THE PTY (codex, plan round 1, Q1; revision 4). `pty-capture.py`
+   any non-empty `error` refuses the run before a byte of the response is written.
+3. NOTHING REACHES THE PTY (codex, plan round 1, Q1; revision 4; COREDEV-3527 round 12). `pty-capture.py`
    records stdout AND stderr together, so ANY stderr text — the CLI's diagnostics, this adapter's own
    refusals, even a Python traceback — would be transcript. The diagnostics file is therefore opened
    FIRST, through one exclusive, no-follow descriptor, and made this process's stderr before the CLI is
@@ -39,24 +41,29 @@ THINGS: the validated, normalized response text, or NOTHING.
    `NODE_OPTIONS`/`NODE_PATH` are not inherited, and the `gemini` that runs is a real file outside every reviewed
    tree — the working directory and each `--reviewed-root` — however PATH and symlinks reach it.
 
-NORMALIZATION, STATED: CRLF and lone CR become LF, and a trailing newline is ensured; `pty-capture.py` then
-strips ANSI escape sequences and removes the CR the PTY adds before each LF (codex, plan round 2).
+NORMALIZATION, STATED: CRLF and lone CR become LF, ANSI escape sequences are removed with `pty-capture.py`'s own
+`ANSI_RE`, and a trailing newline is ensured — all here, since the answer no longer passes through the PTY
+(codex, plan round 2; COREDEV-3527 round 12).
 
-Usage: gemini-review-run.py --model M --policy FILE [--reviewed-root DIR ...] --diagnostics PATH -- <prompt text>
+Usage: gemini-review-run.py --model M --policy FILE [--reviewed-root DIR ...] --diagnostics PATH
+                           --response PATH -- <prompt text>
        Run it as `python3 -I -B`: the working directory is the reviewed checkout, and `-I` keeps it (and
        `PYTHONPATH`) off the import path, so a committed `secrets.py` cannot stand in for the standard library.
 Exit:  the CLI's status when it fails · 4 the diagnostics file could not be created, the answering model
-       could not be confirmed, or the output was not the expected JSON · 0 a confirmed review was printed
+       could not be confirmed, the output was not the expected JSON, or the response file could not be written
+       · 0 a confirmed review was written to `--response`
 """
 
 from __future__ import annotations
 
 import argparse
 import contextlib
+import importlib.util
 import json
 import os
 import re
 import secrets
+import signal
 import subprocess  # nosec B404 — the reviewer CLI is run with a fixed argv list, never a shell
 import sys
 import threading
@@ -86,6 +93,11 @@ def main() -> int:  # noqa: PLR0911, PLR0912, PLR0915 — one per named refusal
         default=[],
         help="a tree the reviewed branch controls (the live checkout); the `gemini` run may not resolve into it",
     )
+    parser.add_argument(
+        "--response",
+        required=True,
+        help="where the validated answer is written (never stdout)",
+    )
     parser.add_argument("prompt", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     global _REQUESTED  # noqa: PLW0603 — every refusal names the model it was asked to confirm (codex, round 2)
@@ -93,6 +105,10 @@ def main() -> int:  # noqa: PLR0911, PLR0912, PLR0915 — one per named refusal
 
     if not _redirect_stderr(args.diagnostics):
         return 4  # SILENT ON PURPOSE: any text here would reach the transcript (item 4 above)
+    # THE CLI'S GROUP GOES DOWN WITH THIS ADAPTER (COREDEV-3527 round 13, codex Q1): the CLI runs in its own session,
+    # out of reach of the PTY's timeout ladder, so a timeout or a cancellation reaching this process sweeps it first.
+    for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(signum, _on_signal)
 
     # Only a LEADING `--` is the separator; a later `--` belongs to the prompt (PR #124 review).
     prompt_args = args.prompt[1:] if args.prompt[:1] == ["--"] else args.prompt
@@ -171,26 +187,38 @@ def main() -> int:  # noqa: PLR0911, PLR0912, PLR0915 — one per named refusal
         # THE CHECKED FILE RUNS, under the name it was found by (local Codex review, P2): `executable` is the real
         # file `_resolve_cli` checked, and argv[0] stays the PATH entry's `gemini`, because a tool-manager shim
         # (mise) is a symlink to one binary that chooses the tool from argv[0].
+        # NO ROUTE TO THE PTY (COREDEV-3527 round 13, codex Q1): stdin is /dev/null and the CLI starts its own session,
+        # so it has neither the PTY as fd 0 nor as its controlling terminal (`/dev/tty`) — only the two pipes below.
+        _begin_launch()
         proc = subprocess.Popen(  # nosec B603 — fixed argv, no shell
             argv,
             executable=cli,
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             env=_cli_env(),
+            start_new_session=True,
         )
+        _ACTIVE.append(proc)
     except FileNotFoundError:
         return _fail("the `gemini` CLI is not on PATH")
     except (
         OSError
     ) as launch_error:  # e.g. a `gemini` on PATH that is not executable (PR #124 review)
         return _fail(f"could not run the `gemini` CLI: {launch_error}")
+    finally:
+        _end_launch()
     stderr_capped = threading.Event()
     drain = threading.Thread(
         target=_drain_stderr, args=(proc, stderr_capped), daemon=True
     )
     drain.start()
     output, overflowed = _read_bounded(proc)
-    drain.join()
+    # Anything the CLI left in its group (a helper, a delegate) goes BEFORE the stderr drain is joined: such a
+    # descendant may hold the stderr pipe open, and the drain would never see EOF.
+    _kill_group(proc)
+    drain.join(timeout=5)
+    _ACTIVE.remove(proc)
     if stderr_capped.is_set():
         return _fail(
             f"the gemini CLI's diagnostics exceeded {_STDERR_CAP} bytes; it was stopped and nothing is a review"
@@ -227,13 +255,69 @@ def main() -> int:  # noqa: PLR0911, PLR0912, PLR0915 — one per named refusal
             "the reviewer the gate records; the round is not a review."
         )
     response = data.get("response")
-    if not isinstance(response, str) or not response.strip():
+    if not isinstance(response, str):
         return _fail("the CLI returned no response text")
-    # LINE ENDINGS NORMALIZED HERE, not left to the PTY (codex, plan round 2): a PTY turns CRLF into CRCRLF and
-    # `pty-capture.py` removes only one CR, so CRLF reached the transcript. CRLF and lone CR become LF.
+    # NORMALIZED FIRST, ALL OF IT, then validated (COREDEV-3527 round 18, codex Q2): every content check below reads
+    # the text that would be published. Checked on the raw text, an ANSI-only answer passed "non-blank" and published
+    # as a lone newline, and an ANSI-decorated block notice slipped past its prefix check. CRLF and lone CR become LF,
+    # and ANSI escapes go with `pty-capture.py`'s own pattern — the answer never passes through the PTY (round 12).
     response = response.replace("\r\n", "\n").replace("\r", "\n")
-    sys.stdout.write(response if response.endswith("\n") else response + "\n")
+    stripped = _strip_ansi(response)
+    if stripped is None:
+        return _fail(
+            "could not load pty-capture.py's ANSI pattern, so the transcript cannot be normalized as stated"
+        )
+    response = stripped
+    if not response.strip():
+        return _fail("the CLI returned no response text")
+    answer = response if response.endswith("\n") else response + "\n"
+    if not _write_response(args.response, answer):
+        return _fail(f"could not write the response file {args.response!r} exclusively")
     return 0
+
+
+def _write_response(path: str, text: str) -> bool:
+    """Write the validated answer to `path` through ONE exclusive, no-follow 0600 descriptor, flushed to disk.
+
+    THE ANSWER NEVER GOES TO THE PTY (COREDEV-3527 plan §2.3; rounds 12-13, codex Q1). The PTY's capture ends BEFORE
+    the harness has checked the trees, so it is diagnostics only — a scratch file, never the transcript — and the
+    harness publishes this file onto the transcript only after every post-run check has passed.
+    """
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(path, flags, 0o600)
+    except OSError:
+        return False
+    try:
+        payload = text.encode("utf-8")
+        written = 0
+        while written < len(payload):
+            written += os.write(descriptor, payload[written:])
+        os.fsync(descriptor)
+    except OSError:
+        return False
+    finally:
+        os.close(descriptor)
+    return True
+
+
+def _strip_ansi(text: str) -> str | None:
+    """Remove ANSI escape sequences with `pty-capture.py`'s own `ANSI_RE` — the ONE definition (plan §2.2 item 10).
+
+    The answer no longer passes through the PTY, whose capture stripped them (round 12), so the adapter applies the
+    capture's exact pattern itself. Loaded by path from the plugin's own `scripts/`; unloadable refuses the run.
+    """
+    capture = Path(__file__).resolve().parent.parent / "pty-capture.py"
+    try:
+        spec = importlib.util.spec_from_file_location("pty_capture", capture)
+        if spec is None or spec.loader is None:
+            return None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        pattern: re.Pattern[bytes] = module.ANSI_RE
+    except (OSError, ImportError, AttributeError, SyntaxError):
+        return None
+    return pattern.sub(b"", text.encode("utf-8")).decode("utf-8")
 
 
 def _resolve_cli(trees: list[Path]) -> tuple[str, str] | None:
@@ -278,14 +362,14 @@ def _drain_stderr(proc: subprocess.Popen[bytes], capped: threading.Event) -> Non
             break
         if written + len(chunk) > _STDERR_CAP:
             capped.set()
-            proc.kill()
+            _kill_group(proc)
             break
         try:
             os.write(2, chunk)
         except OSError:
             # An unwritable diagnostics file (a full disk) must not end the drain: the CLI would then block on a
             # full pipe until the outer timeout. Stopping it fails the run (PR #124 review, Gemini).
-            proc.kill()
+            _kill_group(proc)
             break
         written += len(chunk)
     proc.stderr.close()
@@ -311,12 +395,62 @@ def _read_bounded(proc: subprocess.Popen[bytes]) -> tuple[bytes, bool]:
         total += len(chunk)
         if total > _STDOUT_CAP:
             overflowed = True
-            proc.kill()
+            _kill_group(proc)
             break
         chunks.append(chunk)
     proc.stdout.close()
     proc.wait()
     return b"".join(chunks), overflowed
+
+
+# The CLI processes this adapter started and has not yet reaped (COREDEV-3527 round 13).
+_ACTIVE: list[subprocess.Popen[bytes]] = []
+
+
+def _kill_group(proc: subprocess.Popen[bytes]) -> None:
+    """Kill the CLI's whole process group (it was started in its own session), so a descendant dies with it."""
+    with contextlib.suppress(OSError):
+        os.killpg(proc.pid, signal.SIGKILL)
+    with contextlib.suppress(OSError):
+        proc.kill()
+
+
+def _sweep() -> None:
+    """Take down every CLI group still running: this adapter is ending, and none may outlive it."""
+    while _ACTIVE:
+        proc = _ACTIVE.pop()
+        _kill_group(proc)
+        with contextlib.suppress(Exception):
+            proc.wait(timeout=5)
+
+
+def _on_signal(signum: int, _frame: object) -> None:
+    """The PTY wrapper is stopping this adapter (timeout, cancellation): take the CLI's group down first."""
+    if _LAUNCHING:
+        _PENDING.append(signum)
+        return
+    _sweep()
+    os._exit(128 + signum)
+
+
+# A SIGNAL DURING THE LAUNCH IS DEFERRED (COREDEV-3527 round 13): between `Popen` returning and the CLI being tracked,
+# a sweep would miss it — and in its own session it is out of the PTY's reach — so the handler records the signal and
+# `_end_launch` acts on it once the CLI is tracked.
+_LAUNCHING = False
+_PENDING: list[int] = []
+
+
+def _begin_launch() -> None:
+    global _LAUNCHING  # noqa: PLW0603 — the one flag the signal handler reads
+    _LAUNCHING = True
+
+
+def _end_launch() -> None:
+    """The CLI is tracked (or never started): act on a signal that arrived meanwhile."""
+    global _LAUNCHING  # noqa: PLW0603
+    _LAUNCHING = False
+    if _PENDING:
+        _on_signal(_PENDING[0], None)
 
 
 def _env_file(start: Path) -> tuple[Path | None, bool]:
@@ -459,4 +593,7 @@ def _fail(reason: str, status: int = 4) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    finally:
+        _sweep()

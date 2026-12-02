@@ -105,11 +105,25 @@ lint:
     # review recipe's indentation and `--ticket`/`--round` operands). prettier reflows that block —
     # measured: it re-indents the frozen `/unleashed-mail:*-review` lines and moves the §13 anchors —
     # so the first edit to this file under the blocking pre-commit gate could satisfy one gate only by
-    # breaking the other. Prettier only, one file; every other linter still checks it.
+    # breaking the other. Prettier only; every other linter still checks it.
+    # COREDEV-3527 — `skills/review-synthesis/SKILL.md` joins for the same reason: it was already
+    # prettier-unclean at the base, so any edit to it is a new blocking finding, and its line-pinned
+    # COREDEV-2619 transcript-inventory destinations make "format the file" and "keep the pins"
+    # mutually exclusive.
     - linters:
         - prettier
       paths:
         - skills/implement/SKILL.md
+        - skills/review-synthesis/SKILL.md
+    # COREDEV-3527 — THE SAME PRINCIPLE FOR A SHELL LIBRARY. `scripts/review/tree-fingerprint.sh` was
+    # shfmt-unclean at the base (4-space indentation), so the first edit to it is a new blocking finding
+    # in the pre-commit gate. Formatting it rewrites 482 lines and breaks 12 exact-text mutation anchors
+    # in three suites (measured: 10 in test_tree_fingerprint) — the anchors would silently become no-op
+    # mutations. shfmt only, one file; shellcheck and every other linter still check it.
+    - linters:
+        - shfmt
+      paths:
+        - scripts/review/tree-fingerprint.sh
     # trufflehog on the test corpora: all 26 findings were synthetic secret-shaped strings that
     # tests need in order to assert redaction/parsing. Scoped by PATH and by LINTER, so every
     # detector -- Lob included -- stays live everywhere else in the repo.

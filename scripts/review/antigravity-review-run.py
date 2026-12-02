@@ -1,0 +1,1161 @@
+#!/usr/bin/env python3
+"""Run one Gemini-arm review through the Antigravity CLI and hold ONLY the reviewer's text (COREDEV-3527).
+
+This is the antigravity backend's reviewer COMMAND: `isolated-gemini-review.sh` (and `preflight-gemini.sh`) run it
+under `pty-capture.py`, whose capture becomes the transcript. As with the gemini-cli adapter
+(`gemini-review-run.py`), the validated, normalized response is written to `--response` and NOTHING to stdout: the
+harness publishes that file onto the transcript only after every post-run check has passed (plan §2.3, round 12).
+Every fact cited as F<n> is in `docs/planning/COREDEV-3527_AGY_NEON_ARM_PLAN.md` §1.
+
+1. NOTHING REACHES THE PTY. The diagnostics file is created FIRST, through one exclusive, no-follow descriptor, and
+   made this process's stderr before the CLI starts; the CLI's stderr is drained into it, and the CLI runs in its own
+   session with no controlling terminal (F33). A refused, voided or interrupted run therefore leaves the transcript
+   EMPTY, which every layer downstream treats as MISSING.
+2. THE MODEL IS CLOSED AND ASSERTED FROM THE CLI'S OWN LOG. The CLI's JSON names no model (F2). Its `--log-file`
+   does: every `Resolving model <id>` line must name the requested id and every `Propagating selected model override
+   to backend: label="<label>"` line the table's label (F6-F9), with no `Failed to resolve model flag` (F8). The
+   `Model resolved via default` line that opens EVERY run, correct ones included, is provider routing and is NOT a
+   refusal (F5). Only lines carrying a glog header count, so text quoted inside another line cannot pose as one.
+3. THE PERMISSION POSTURE IS FIXED AND ASSERTED. `--sandbox --mode plan` with `toolPermission: proceed-in-sandbox`
+   and NO allow rules (plan §2.5): a `command(*)` grant lets the model run commands OUTSIDE the sandbox (F13). The log
+   and the stream must both show that posture, and an operator's global or project permission grant, which widens
+   every run (F16), refuses the round.
+4. A RUN THE CLI CUT SHORT IS NOT A REVIEW. Headless mode ends a run that needed a denied permission with rc 0,
+   status SUCCESS and an EMPTY response (F12); `denied_actions`, any `error`, any `finished_reason`, a non-SUCCESS
+   status or an empty response refuses. The CLI's own exit status is named, never returned: its 3 (a timeout or an
+   API failure, F4) would read as the harness's VOID.
+5. A DELEGATE IS NOT NEON. A sub-agent's model is asserted nowhere (F3), so the first sub-agent step kills the CLI
+   and refuses the run.
+6. NOTHING THE CLI OR ITS COMMANDS SEE COMES FROM THE CALLER'S ENVIRONMENT BUT AN ALLOWLIST (F15, F20), and the CLI
+   that runs is a real file outside every reviewed tree, however PATH and symlinks reach it.
+
+Usage: antigravity-review-run.py --model M --diagnostics PATH --agy-log PATH --response PATH --print-timeout SECONDS
+                                 [--reviewed-root DIR ...] -- <prompt text>
+       Run it as `python3 -I -B`: the working directory is the reviewed checkout.
+Exit:  0 a confirmed review was written to `--response` · 4 anything else (the reason is ONE line in the
+       diagnostics file)
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import importlib.util
+import json
+import os
+import re
+import select
+import signal
+import subprocess  # nosec B404 — the reviewer CLI is run with a fixed argv list, never a shell
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+# NO MODEL LITERAL LIVES HERE (plan §2.1): the harness declares the model and the label the CLI logs for it, and
+# passes both. The effort is the id's own suffix, restated so a contradiction fails inside the CLI (F10).
+_EFFORT_SUFFIX = re.compile(r"-(low|medium|high|xhigh|max)\Z")
+# The settings probe (plan §2.2 item 7): the review's own model with an EFFORT OUTSIDE THE CLI'S ENUM. The CLI rejects
+# it while selecting the model — after it has logged its posture, before any turn (F25) — and no model, custom ones
+# included, can make an out-of-enum effort valid (round 2, codex Q1: an unknown model id could be a custom model).
+_PROBE_EFFORT = "unleashed-mail-settings-probe"
+_PROBE_PROMPT = "Settings probe: this run is expected to stop before any model turn. Reply with nothing."
+# The version every fact in the plan was measured on (plan §2.6). Older builds are refused; newer ones run, and a
+# changed log format fails closed because each assertion below requires its line to be present.
+_MIN_VERSION = (1, 5, 21)
+# The permission posture (plan §2.5): no allow rules, and TWO deny rules — every command, sandboxed or not (F29), and
+# every file write or edit, plan mode's own artifact included (F31). The sandbox lets a command write `~/.cache` and
+# `~/Library/Caches`, where other tools keep executables they run unsandboxed (F28), and agy's file tools are not in
+# that sandbox at all; a rule-denied call returns a tool error and the run goes on, for a delegate too (F30, F31).
+_SETTINGS = '{"toolPermission":"proceed-in-sandbox","permissions":{"deny":["command(*)","write_file(*)"]}}'
+_PERMISSION_MODE = "proceed-in-sandbox"
+# How the CLI logs exactly that rule set (F29, F31). It is the RAW rule strings, not their parse (F31: an unparsable
+# entry is logged here verbatim, and the probe draws no warning), so this pins what was asked for, not that it holds.
+_PERMISSIONS_LOGGED = "&{Allow:[] Deny:[command(*) write_file(*)] Ask:[]}"
+# What a rule-denied call's error IS (F29-F31), matched WHOLE: agy's permission checker writes this exact sentence,
+# quoting the reviewer's command or path inside it, so a substring test could be met by a command whose own text holds
+# the phrase and whose failure repeats it (final check). Per tool, the permission kinds its refusal may name: a
+# command is checked as `command`, or `unsandboxed` when it asks to leave the sandbox; an edit is checked as
+# `write_file`. `error.type` must be `TOOL_ERROR` as well.
+_DENY_PATTERN = re.compile(
+    r'\Apermission check failed for (?P<kind>command|unsandboxed|write_file) ".*": Permission denied for '
+    r"(?P=kind)\(.*\)\. Matches user-configured deny rule\.\Z",
+    re.DOTALL,
+)
+_DENY_KINDS = {
+    "run_command": ("command", "unsandboxed"),
+    "write_file": ("write_file",),
+    "edit_file": ("write_file",),
+}
+# The event kinds every measured stream carries (F31); any other kind refuses, since step rules could not see it.
+_EVENT_KINDS = frozenset({"init", "result", "step_update"})
+# The provider's block notice, as measured (a SUCCESS run whose whole response is this notice).
+_BLOCK_NOTICE = "This request was blocked by Gemini's filters."
+
+# Bounds on what the CLI may print (stream-json, one event per line). A review's stream is a few megabytes of tool
+# output; these only stop a runaway.
+_LINE_CAP = 16 * 1024 * 1024
+_STREAM_CAP = 256 * 1024 * 1024
+_STDERR_CAP = 16 * 1024 * 1024
+_LOG_CAP = 64 * 1024 * 1024
+
+# The ONLY variables the CLI is given (plan §2.2 item 4). Its commands inherit its environment (F15), so anything
+# else — a token, an API key, a proxy — would be one `printenv` away from the transcript.
+_ENV_ALLOWED = (
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "PATH",
+    "TMPDIR",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+)
+
+# A glog line: severity, MMDD, time, thread, `file.go:line] message`. Continuation lines (a hook's multi-line stderr)
+# and text quoted inside a message do not start with this header.
+_GLOG = re.compile(
+    r"\A[IWEF]\d{4} \d\d:\d\d:\d\d\.\d+ +\d+ [\w.-]+\.go:\d+\] (?P<message>.*)\Z"
+)
+
+_REQUESTED = ""
+# Tools that hand work to another agent or a workflow (the init event lists `invoke_subagent`, `define_subagent`,
+# `manage_subagents`, `browser_subagent` and `run_workflow`): none of their models is asserted (advisory Neon review).
+_DELEGATION = re.compile(r"subagent|workflow|swarm|orchestrat", re.IGNORECASE)
+# THE STEP RULES (plan §2.2 item 6, revision 8). They OBSERVE; the guarantee that no reviewer code runs and nothing is
+# written is the pre-execution denials F12 and F29-F31. Fail closed on SHAPE: the steps that carry no tool name in
+# every measured stream are exactly these three types; any other type must be a `tool` step with an allowlisted name
+# (taken from `tool_name`, else `tool_info.name`), or it refuses — a type or a tool agy adds later included.
+_NAMELESS_STEPS = frozenset({"user_input", "agent_response", "system_message"})
+# The one tool a review uses that may COMPLETE (F29: 94 `read_file` calls in a full review).
+_READ_TOOLS = frozenset({"read_file"})
+# The tools the deny rules refuse (F29-F31). A step of one is acceptable only while ACTIVE (the request) or as ERROR
+# carrying `_DENY_PATTERN`'s whole refusal; `DONE`, or an ERROR without the message, means it may have acted.
+_DENIED_TOOLS = frozenset({"run_command", "write_file", "edit_file"})
+# What a command or a write could have reached had one run (F28; agy's file tools are not sandboxed at all).
+_WRITABLE_NOTE = "a command can write $TMPDIR, /private/tmp, ~/.cache and ~/Library/Caches, and a file write anywhere the user can"
+# THE CLI RUNS THIS ADAPTER HAS STARTED and not yet swept. Each runs in its own process group (so a delegate can be
+# killed without killing the adapter), which the PTY wrapper's timeout ladder — it signals only the adapter and the
+# adapter's group — would not reach (round 2, codex Q2). So every exit path and every catchable signal sweeps them.
+_ACTIVE: list[subprocess.Popen[bytes]] = []
+# The shortest print timeout a review can finish in (the harness passes its timeout minus 60, and requires 120).
+_MIN_PRINT_TIMEOUT = 60
+# Nested grant objects read in a project file (F35: 1.5.22 writes one level); a deeper shape is unmeasured and refuses.
+_GRANT_NESTING_LIMIT = 4
+
+
+def main() -> int:
+    """Run the review, assert the model and posture, and print only the response text."""
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--model", required=True)
+    parser.add_argument(
+        "--label", required=True, help="the model label the CLI must log for --model"
+    )
+    parser.add_argument("--diagnostics", required=True)
+    parser.add_argument("--agy-log", required=True)
+    parser.add_argument(
+        "--response",
+        required=True,
+        help="where the validated answer is written (never stdout)",
+    )
+    parser.add_argument("--print-timeout", required=True, type=int)
+    parser.add_argument("--reviewed-root", action="append", default=[])
+    parser.add_argument("prompt", nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+    global _REQUESTED  # noqa: PLW0603 — every refusal names the model it was asked to confirm
+    _REQUESTED = args.model
+
+    if not _redirect_stderr(args.diagnostics):
+        return 4  # SILENT ON PURPOSE: any text here would reach the transcript
+    for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(signum, _on_signal)
+    try:
+        return _review(args)
+    finally:
+        _sweep()
+
+
+# One return per named refusal: the counters below measure the refusal list, not tangled control flow.
+def _review(args: argparse.Namespace) -> int:  # noqa: PLR0911, PLR0912, PLR0915
+    """Everything after the diagnostics file exists: the probe, the review, and the assertions."""
+    effort = _EFFORT_SUFFIX.search(args.model)
+    if effort is None or not args.label.strip():
+        return _fail(
+            "the model id carries no effort suffix, or no label was given; nothing can be asserted"
+        )
+    if args.print_timeout < _MIN_PRINT_TIMEOUT:
+        return _fail(
+            "the print timeout is under 60 seconds; a review cannot finish in it"
+        )
+    for log in (args.agy_log, args.agy_log + ".probe"):
+        if not _create_exclusive(log):
+            return _fail(
+                f"could not create the CLI log {log!r} exclusively (an entry already exists there?)"
+            )
+
+    prompt_args = args.prompt[1:] if args.prompt[:1] == ["--"] else args.prompt
+    prompt = " ".join(prompt_args).strip()
+    if not prompt:
+        return _fail("no prompt was given")
+    trees = [
+        Path.cwd().resolve(),
+        *(Path(root).resolve() for root in args.reviewed_root),
+    ]
+    roots = _writable_roots()
+    if roots is None:
+        return _fail(
+            "could not read the reviewer-writable roots from antigravity-location.py beside this adapter"
+        )
+    resolved = _resolve_cli(trees, roots)
+    if resolved is None:
+        return _fail(
+            "no executable Antigravity CLI on PATH outside the reviewed trees and the reviewer-writable roots "
+            "(relative entries are skipped)"
+        )
+    invoked, cli = resolved
+    identity = _identity(cli)
+    if identity is None:
+        return _fail(f"could not stat the Antigravity CLI {cli!r}")
+    env = _cli_env()
+    if env is None:
+        return _fail(
+            "HOME, PATH and TMPDIR must be set to absolute paths for the Antigravity CLI"
+        )
+
+    # THE OPERATOR'S STORED GRANTS FIRST (round 5): the probe stops at model selection, before the CLI applies a
+    # PROJECT's grants, and the shared-grants log line is written only when grants exist — so both stores are read
+    # here, directly, before anything runs.
+    problem = _stored_grants(Path(env["HOME"]) / ".gemini")
+    if problem:
+        return _fail(problem)
+    presets = _presets(Path(env["HOME"]) / ".gemini" / "config" / "config.json")
+
+    # THE SETTINGS PROBE NEXT (plan §2.2 item 7): the same argv, environment and working directory, an
+    # unresolvable model and a fixed prompt. The CLI stops before any model turn having logged its posture (F25), so
+    # a grant that would widen the reviewer is refused BEFORE the reviewer could use it.
+    probe_argv = _argv(
+        invoked,
+        _PROBE_PROMPT,
+        args.model,
+        _PROBE_EFFORT,
+        args.print_timeout,
+        args.agy_log + ".probe",
+    )
+    probe, probe_rc, problem = _run(probe_argv, cli, env)
+    if problem:
+        return _fail(f"settings probe: {problem}")
+    if probe.init is not None or probe.steps:
+        return _fail(
+            "settings probe: the CLI started a model turn for an impossible selection; refusing to run a review"
+        )
+    if probe.result is None:
+        return _fail(
+            f"settings probe: the CLI exited {probe_rc} without a result event; its posture is unconfirmed"
+        )
+    if (
+        probe_rc == 0
+        or probe.result.get("status") != "ERROR"
+        or probe.result.get("finished_reason") != "error"
+        or f'invalid --effort "{_PROBE_EFFORT}"'
+        not in str(probe.result.get("error") or "")
+    ):
+        return _fail(
+            f"settings probe: expected an invalid-model refusal, got rc {probe_rc} / {str(probe.result.get('status'))[:40]!r}"
+        )
+    config = os.path.realpath(Path(env["HOME"]) / ".gemini" / "config" / "config.json")
+    workspace = os.path.realpath(Path.cwd())
+    probe_facts, problem = _read_log(
+        args.agy_log + ".probe", None, None, config, workspace
+    )
+    if problem:
+        return _fail(f"settings probe: {problem}")
+
+    # THE SAME BINARY (pre-gate review, critic): the probe and the review are two processes, and agy can be replaced
+    # between them (F22) — by an auto-update the probe itself may have spawned. The file is unchanged right before the
+    # review starts, and (below) both logs name one version.
+    if _identity(cli) != identity:
+        return _fail(
+            "the Antigravity CLI binary changed between the settings probe and the review; nothing was reviewed"
+        )
+    argv = _argv(
+        invoked, prompt, args.model, effort.group(1), args.print_timeout, args.agy_log
+    )
+    stream, returncode, problem = _run(argv, cli, env)
+    if problem:
+        return _fail(problem)
+    if returncode != 0:
+        return _fail(
+            f"the CLI exited {returncode} (its stderr is above, in this file); nothing is a review"
+        )
+    init = stream.init
+    if init is None:
+        return _fail("the CLI's stream carried no init event")
+    if init.get("model") != args.model:
+        return _fail(
+            f"the stream's init event names model {str(init.get('model'))[:80]!r}"
+        )
+    if init.get("permission_mode") != _PERMISSION_MODE:
+        return _fail(
+            f"the stream's init event reports permission mode {str(init.get('permission_mode'))[:80]!r}"
+        )
+    result = stream.result
+    if result is None:
+        return _fail("the CLI's stream carried no result event")
+    if result.get("status") != "SUCCESS":
+        return _fail(
+            f"the CLI reported status {str(result.get('status'))[:40]!r}: {str(result.get('error') or '')[:300]!r}"
+        )
+    if result.get("error"):
+        return _fail(
+            f"the CLI reported an error beside its response: {str(result.get('error'))[:300]!r}"
+        )
+    if result.get("finished_reason"):
+        return _fail(
+            f"the run finished for reason {str(result.get('finished_reason'))[:80]!r}, not completion"
+        )
+    if result.get("denied_actions"):
+        return _fail(
+            f"headless mode denied {json.dumps(result.get('denied_actions'))[:300]} and cut the run short; "
+            "its output is not a review"
+        )
+    response = result.get("response")
+    if not isinstance(response, str):
+        return _fail("the CLI returned no response text")
+    # NORMALIZED FIRST, ALL OF IT, then validated (COREDEV-3527 round 18, codex Q2): every content check below reads
+    # the text that would be published. Checked on the raw text, an ANSI-only answer passed "non-blank" and published
+    # as a lone newline, and an ANSI-decorated block notice slipped past its prefix check. CRLF and lone CR become LF,
+    # and ANSI escapes go with `pty-capture.py`'s own pattern — the answer never passes through the PTY (round 12).
+    response = response.replace("\r\n", "\n").replace("\r", "\n")
+    stripped = _strip_ansi(response)
+    if stripped is None:
+        return _fail(
+            "could not load pty-capture.py's ANSI pattern, so the transcript cannot be normalized as stated"
+        )
+    response = stripped
+    if not response.strip():
+        return _fail("the CLI returned no response text")
+    # THE PROVIDER'S BLOCK NOTICE IS NOT A REVIEW (round 9, codex Q2): it comes back as a SUCCESS run with the notice as
+    # the response, and nothing downstream extracts a verdict mechanically, so it is refused here, by its measured
+    # opening. Other verdict-less answers remain the synthesizer's to mark MISSING (plan §6).
+    if response.lstrip().startswith(_BLOCK_NOTICE):
+        return _fail(
+            "the response opens with the provider's safety-filter block notice; nothing was reviewed"
+        )
+
+    facts, problem = _read_log(args.agy_log, args.model, args.label, config, workspace)
+    if problem:
+        return _fail(problem)
+    if facts["version"] != probe_facts["version"]:
+        return _fail(
+            f"the settings probe ran Antigravity CLI {probe_facts['version']} and the review ran {facts['version']}; the review's "
+            "posture was never probed"
+        )
+
+    tools = (
+        ",".join(f"{name}:{count}" for name, count in sorted(stream.tools.items()))
+        or "-"
+    )
+    with contextlib.suppress(OSError):
+        print(
+            f"GEMINI ARM BACKEND antigravity version={facts['version']} model={args.model} "
+            f"label={args.label!r} auth={facts['auth']} hooks={facts['hooks']} presets={presets} tools={tools} "
+            f"conversation={str(init.get('conversation_id') or result.get('conversation_id') or '-')[:64]}",
+            file=sys.stderr,
+        )
+    # (Normalized above, before the content checks.)
+    answer = response if response.endswith("\n") else response + "\n"
+    if not _write_response(args.response, answer):
+        return _fail(f"could not write the response file {args.response!r} exclusively")
+    return 0
+
+
+def _argv(  # noqa: PLR0913, PLR0917 — the fixed argv's six variable parts
+    invoked: str, prompt: str, model: str, effort: str, timeout: int, log: str
+) -> list[str]:
+    """The CLI's fixed argv (plan §2.2 item 5); the probe differs only in its prompt, effort and log."""
+    return [
+        invoked,
+        "--print",
+        prompt,
+        "--model",
+        model,
+        "--effort",
+        effort,
+        "--mode",
+        "plan",
+        "--sandbox",
+        "--settings",
+        _SETTINGS,
+        "--output-format",
+        "stream-json",
+        "--print-timeout",
+        f"{timeout}s",
+        "--log-file",
+        log,
+    ]
+
+
+def _run(argv: list[str], cli: str, env: dict[str, str]) -> tuple[_Stream, int, str]:
+    """Run the CLI once, in its own process group, reading its stream; (stream, status, "" or a refusal)."""
+    try:
+        _begin_launch()
+        proc = subprocess.Popen(  # nosec B603 — fixed argv, no shell
+            argv,
+            executable=cli,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+            start_new_session=True,
+        )
+        _ACTIVE.append(proc)
+    except OSError as launch_error:
+        return _Stream(), -1, f"could not run the Antigravity CLI: {launch_error}"
+    finally:
+        _end_launch()
+    stderr_capped = threading.Event()
+    drain = threading.Thread(
+        target=_drain_stderr, args=(proc, stderr_capped), daemon=True
+    )
+    drain.start()
+    stream = _Stream()
+    stream.read(proc)
+    # The leader gets a bounded moment to finish exiting on its own (a clean exit must keep its status); then anything
+    # it left in its group (a language server, a delegate) goes — BEFORE the stderr drain is joined, because such a
+    # descendant may hold the stderr pipe open and the drain would never see EOF (round 3, codex Q2).
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        proc.wait(timeout=10)
+    _kill_group(proc)
+    drain.join(timeout=5)
+    with contextlib.suppress(Exception):
+        proc.wait(timeout=5)
+    _ACTIVE.remove(proc)
+    if stderr_capped.is_set():
+        return (
+            stream,
+            proc.returncode,
+            f"the CLI's diagnostics exceeded {_STDERR_CAP} bytes; it was stopped",
+        )
+    return stream, proc.returncode, stream.refusal
+
+
+class _Stream:
+    """The CLI's stream-json output, read incrementally: only the init and result events and per-tool counts."""
+
+    def __init__(self) -> None:
+        self.init: dict[str, Any] | None = None
+        self.result: dict[str, Any] | None = None
+        self.tools: dict[str, int] = {}
+        self.steps = 0
+        self.refusal = ""
+        # Denied-tool steps seen ACTIVE and not yet refused by the rule: each must END in its refusal (final check).
+        self.pending: set[tuple[str, str]] = set()
+
+    def read(self, proc: subprocess.Popen[bytes]) -> None:
+        """Read the stream until EOF — or until the LEADER has exited and its buffered output is drained.
+
+        A descendant the CLI left behind can hold the stdout pipe open, so EOF alone may never come (round 3, codex Q2).
+        After the leader exits, whatever is already in the pipe is read for at most one more second, and reading stops.
+        """
+        if (
+            proc.stdout is None
+        ):  # stdout=PIPE always provides one; checked, not asserted
+            raise RuntimeError
+        descriptor = proc.stdout.fileno()
+        pending = b""
+        total = 0
+        exited_at = None
+        while not self.refusal:
+            # THE LEADER'S EXIT IS CHECKED ON EVERY PASS, ready or not (advisory Neon review, Q2): a descendant that
+            # keeps WRITING to the inherited pipe would otherwise keep `ready` true and the one-second bound unreached.
+            if proc.poll() is not None:
+                exited_at = time.monotonic() if exited_at is None else exited_at
+                if time.monotonic() - exited_at > 1.0:
+                    break
+            ready, _, _ = select.select([descriptor], [], [], 0.25)
+            if ready:
+                chunk = os.read(descriptor, 1 << 16)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > _STREAM_CAP:
+                    self._stop(
+                        proc,
+                        f"the CLI's stream exceeded {_STREAM_CAP} bytes; it was stopped",
+                    )
+                    break
+                pending += chunk
+                while b"\n" in pending and not self.refusal:
+                    line, pending = pending.split(b"\n", 1)
+                    if not self._event(line):
+                        self._stop(proc, self.refusal)
+                if len(pending) > _LINE_CAP:
+                    self._stop(
+                        proc,
+                        f"one line of the CLI's stream exceeded {_LINE_CAP} bytes; it was stopped",
+                    )
+        if not self.refusal and pending.strip():
+            self._event(pending)
+        if not self.refusal and self.pending:
+            name, index = min(self.pending)
+            self._stop(
+                proc,
+                f"a reviewer {name!r} call (step {index[:12]}) started and never ended in the deny rule's refusal, so it "
+                f"may have run ({_WRITABLE_NOTE})",
+            )
+        proc.stdout.close()
+
+    def _stop(self, proc: subprocess.Popen[bytes], reason: str) -> None:
+        self.refusal = self.refusal or reason
+        _kill_group(proc)
+
+    def _event(self, line: bytes) -> bool:  # noqa: PLR0911
+        """Record one event; False (with `refusal` set) when the run must stop."""
+        if not line.strip():
+            return True
+        try:
+            event = json.loads(line.decode("utf-8"))
+        except ValueError:
+            self.refusal = "the CLI's stream carried a line that is not JSON"
+            return False
+        if not isinstance(event, dict):
+            self.refusal = "the CLI's stream carried an event that is not an object"
+            return False
+        kind = event.get("event")
+        # ONE init FIRST, ONE result LAST (round 8, codex note): nothing may follow the result — an earlier error must
+        # not be overwritten by a later success — and the init must precede every step.
+        if self.result is not None:
+            self.refusal = f"the CLI's stream carried an event ({str(kind)[:40]!r}) after its result event"
+            return False
+        if kind == "init":
+            if self.init is not None:
+                self.refusal = "the CLI's stream carried two init events"
+                return False
+            if self.steps:
+                self.refusal = "the CLI's stream carried its init event after a step"
+                return False
+            body = event.get("init")
+            self.init = (
+                dict(body, conversation_id=event.get("conversation_id"))
+                if isinstance(body, dict)
+                else {}
+            )
+        elif kind == "result":
+            # (A second result needs no check of its own: every event after the first is refused above.)
+            body = event.get("result")
+            self.result = body if isinstance(body, dict) else {}
+        elif kind == "step_update":
+            step = event.get("step_update")
+            step = step if isinstance(step, dict) else {}
+            self.steps += 1
+            tool_info = step.get("tool_info")
+            info: dict[str, Any] = tool_info if isinstance(tool_info, dict) else {}
+            if (
+                step.get("tool_name")
+                and info.get("name")
+                and step.get("tool_name") != info.get("name")
+            ):
+                self.refusal = (
+                    f"a step named {str(step.get('tool_name'))[:60]!r} carries tool_info for "
+                    f"{str(info.get('name'))[:60]!r}; the step rules cannot tell which tool ran"
+                )
+                return False
+            name = str(step.get("tool_name") or info.get("name") or "")
+            step_type = step.get("step_type")
+            # A DELEGATE IS NOT NEON (item 5): stop at the first sign of one, before it spends the run.
+            if step.get("step_type") == "subagent" or _DELEGATION.search(name):
+                self.refusal = (
+                    f"the reviewer delegated to a sub-agent ({name[:80] or 'subagent step'!r}); a delegate's model "
+                    "is not asserted, so the run is not a review by the requested model"
+                )
+                return False
+            return self._step(
+                step_type, name, step.get("state"), info, step.get("step_index")
+            )
+        elif kind not in _EVENT_KINDS:
+            self.refusal = f"the CLI's stream carried an event of kind {str(kind)[:40]!r}, which the step rules cannot see"
+            return False
+        return True
+
+    def _step(  # noqa: PLR0911
+        self,
+        step_type: object,
+        name: str,
+        state: object,
+        info: dict[str, Any],
+        index: object,
+    ) -> bool:
+        """The step rules (plan §2.2 item 6): True to go on, False (with `refusal` set) to stop the run."""
+        if step_type in _NAMELESS_STEPS and not name:
+            return True
+        if step_type != "tool" or not name:
+            self.refusal = (
+                f"the CLI reported a step of type {str(step_type)[:40]!r} with tool {name[:80]!r}; only named tool "
+                "steps and the three message types are recognised, so the run is refused"
+            )
+            return False
+        if name in _READ_TOOLS:
+            if state == "DONE":
+                self.tools[name] = self.tools.get(name, 0) + 1
+            return True
+        if name in _DENIED_TOOLS:
+            if state == "ACTIVE":
+                self.pending.add((name, str(index)))
+                return True
+            raw_error = info.get("error")
+            error: dict[str, Any] = raw_error if isinstance(raw_error, dict) else {}
+            refused = _DENY_PATTERN.match(str(error.get("message") or ""))
+            if (
+                state == "ERROR"
+                and error.get("type") == "TOOL_ERROR"
+                and refused is not None
+                and refused.group("kind") in _DENY_KINDS[name]
+            ):
+                self.pending.discard((name, str(index)))
+                self.tools[f"{name}(refused)"] = (
+                    self.tools.get(f"{name}(refused)", 0) + 1
+                )
+                return True
+            self.refusal = (
+                f"a reviewer {name!r} call ended {str(state)[:20]!r} without the deny rule's refusal, so it may have "
+                f"run; the permission posture did not hold ({_WRITABLE_NOTE}) — inspect before another round"
+            )
+            return False
+        self.refusal = (
+            f"the reviewer used the tool {name[:80]!r}, which is not on the review's allowlist (plan §2.2 item 6); "
+            "the run is refused"
+        )
+        return False
+
+
+def _read_log(  # noqa: PLR0911, PLR0912 — one return per named refusal
+    path: str, model: str | None, label: str | None, config: str, workspace: str
+) -> tuple[dict[str, Any], str]:
+    """Assert the posture and version (always) and the model (for the review: `model` and `label` given).
+
+    Returns (facts, "") or ({}, the refusal reason). The probe passes neither: it stops at model selection, so only its
+    posture is asserted. `config` is the shared-settings file the adapter read (its realpath); `workspace` is the
+    realpath of the working directory, the ONE workspace the Antigravity CLI may open.
+    """
+    try:
+        with Path(path).open("rb") as handle:
+            raw = handle.read(_LOG_CAP + 1)
+    except OSError as error:
+        return {}, f"could not read the CLI log {path!r}: {error}"
+    if len(raw) > _LOG_CAP:
+        return {}, f"the CLI log exceeded {_LOG_CAP} bytes"
+    messages = []
+    for line in raw.decode("utf-8", "replace").splitlines():
+        match = _GLOG.match(line)
+        if match:
+            messages.append(match.group("message"))
+
+    def every(pattern: str) -> list[re.Match[str]]:
+        compiled = re.compile(pattern)
+        return [
+            found
+            for found in (compiled.match(message) for message in messages)
+            if found
+        ]
+
+    if model is not None and label is not None:
+        resolved = every(r"Resolving model (\S+)\Z")
+        if not resolved:
+            return (
+                {},
+                "the CLI log has no 'Resolving model' line, so the model the run used is unconfirmed",
+            )
+        wrong = sorted(
+            {found.group(1)[:80] for found in resolved if found.group(1) != model}
+        )
+        if wrong:
+            return (
+                {},
+                f"the CLI resolved {wrong!r}, not {model!r}; the run is not a review by the requested model",
+            )
+        labels = every(
+            r'Propagating selected model override to backend: label="([^"]*)"\Z'
+        )
+        if not labels:
+            return (
+                {},
+                "the CLI log has no model-label line, so the model the run used is unconfirmed",
+            )
+        foreign = sorted(
+            {found.group(1)[:80] for found in labels if found.group(1) != label}
+        )
+        if foreign:
+            return {}, f"the CLI propagated model label(s) {foreign!r}, not {label!r}"
+        if every(r"Failed to resolve model flag ") or every(
+            r"Print mode: invalid model selection \("
+        ):
+            return (
+                {},
+                "the CLI could not resolve the requested model (it logged a model-resolution failure)",
+            )
+    if not every(r"Print mode: enabling terminal sandbox for this session\Z"):
+        return {}, "the CLI log does not show the terminal sandbox enabled"
+    if not every(r"Print mode: applying agent mode plan\Z"):
+        return {}, "the CLI log does not show plan mode applied"
+    if every(r"Print mode: --mode \S+ is unavailable \(terminal sandbox unavailable\)"):
+        return {}, "the CLI reported its terminal sandbox unavailable"
+    settings = every(
+        r"CLI settings initialized: permissions=(.*), toolPermission=(\S+)\Z"
+    )
+    if not settings:
+        return {}, "the CLI log does not show the session's permission settings"
+    for found in settings:
+        if found.group(2) != _PERMISSION_MODE or found.group(1) != _PERMISSIONS_LOGGED:
+            return {}, (
+                f"the session's permissions were {found.group(1)[:120]!r} / {found.group(2)[:40]!r}, not "
+                f"{_PERMISSION_MODE!r} with exactly {_PERMISSIONS_LOGGED!r} (no grants, every command denied)"
+            )
+    # A RULE THE CLI COULD NOT PARSE IS DROPPED, not rejected (F31: `permission_grant_store.go] ignoring invalid deny
+    # entry "<rule>": invalid grant string`, a W line in the REVIEW's log — the probe stops before rules are parsed).
+    # The settings line above is the RAW strings, so this is the only parse evidence a log carries. Anchored at the
+    # message start, glog-headed lines only, so a quoted copy (a monitor's reason quoting this plan) cannot trip it.
+    if every(r"ignoring invalid deny entry "):
+        return (
+            {},
+            "the CLI ignored a deny rule it could not parse, so commands or writes may not be denied",
+        )
+    # THE SHARED SETTINGS AGY READ (pre-gate review, critic): written once in EVERY log, probe included, naming the file
+    # (F27, corrected). Required present, exactly once, naming the file `_stored_grants` read — the link between the
+    # adapter's read and agy's.
+    shared = every(
+        r"applyUserSettings: (?:no shared config permissions|stored shared config permissions: "
+        r"allow=(\d+) deny=\d+ ask=(\d+)) from (.+)\Z"
+    )
+    if not shared:
+        return (
+            {},
+            "the CLI log has no shared-settings line, so which settings it read is unconfirmed",
+        )
+    if len(shared) > 1:
+        return (
+            {},
+            f"the CLI log has {len(shared)} shared-settings lines; exactly one was expected",
+        )
+    for found in shared:
+        if found.group(1) not in (None, "0") or found.group(2) not in (None, "0"):
+            return {}, (
+                f"the operator's Antigravity settings grant {found.group(1)} allow and {found.group(2)} ask "
+                "permission rule(s) to every run, which widens the reviewer; remove them (userSettings."
+                "globalPermissionGrants in the CLI's config.json) to run the gate"
+            )
+        if os.path.realpath(found.group(3)) != config:
+            return (
+                {},
+                f"the CLI read its shared settings from {found.group(3)[:160]!r}, not {config!r}, which was checked",
+            )
+    # THE WORKSPACE AGY OPENED (pre-gate review, critic): exactly one, and it is this run's working directory — the
+    # disposable copy, or the preflight's scratch directory. The file tools read the workspace and auto-deny the rest.
+    opened = every(r"Creating CLI server backend: .*?workspaceDirs=\[([^\]]*)\]")
+    if not opened:
+        return (
+            {},
+            "the CLI log has no workspace line, so the workspace it opened is unconfirmed",
+        )
+    if len(opened) > 1:
+        return (
+            {},
+            f"the CLI log has {len(opened)} workspace lines; exactly one was expected",
+        )
+    for found in opened:
+        if found.group(1) != workspace:
+            return (
+                {},
+                f"the CLI opened workspace(s) [{found.group(1)[:160]!r}]; exactly [{workspace!r}] was expected",
+            )
+    projects = every(r"ApplyProjectPermissionGrants: (.*)\Z")
+    # PRESENT IN THE REVIEW'S LOG (round 5, codex Q2): the CLI applies a project's grants after model selection, so the
+    # probe never logs this line, and the review always does.
+    if model is not None and not projects:
+        return (
+            {},
+            "the CLI log does not show the project's permission grants being applied",
+        )
+    for found in projects:
+        if not found.group(1).startswith("no grants for project"):
+            return (
+                {},
+                f"the operator's Antigravity project settings grant permissions: {found.group(1)[:160]!r}",
+            )
+    versions = {found.group(1) for found in every(r"Language server version: (\S+)\Z")}
+    if len(versions) != 1:
+        return (
+            {},
+            f"the CLI log names {len(versions)} versions; exactly one was expected",
+        )
+    version = versions.pop()
+    parsed = _version(version)
+    if parsed is None or parsed < _MIN_VERSION:
+        minimum = ".".join(str(part) for part in _MIN_VERSION)
+        return (
+            {},
+            f"the CLI is version {version[:40]!r}; the arm requires at least {minimum}",
+        )
+    auth = next(
+        (found.group(1) for found in every(r"applyAuthResult: .*authMethod=(\w+)")), "-"
+    )
+    hooks = max(
+        (int(found.group(1)) for found in every(r"loaded (\d+) named hooks from")),
+        default=0,
+    )
+    return {"version": version, "auth": auth[:40], "hooks": hooks}, ""
+
+
+# Keys, normalized (lower case, no `_`), that must appear ONLY in their canonical spelling: protojson accepts both
+# `permissionGrants` and `permission_grants`, and the adapter reads the former (pre-gate review, critic).
+_GRANT_KEYS = {
+    "usersettings": "userSettings",
+    "globalpermissiongrants": "globalPermissionGrants",
+    "permissiongrants": "permissionGrants",
+}
+# The fields a grants object may hold (F27, measured stores): anything else is a shape the adapter cannot judge.
+_GRANT_FIELDS = frozenset({"allow", "ask", "deny", "v2Migrated"})
+# Persisted settings that WIDEN what the file tools reach (pre-gate review, critic; the binary carries both): any
+# truthy value refuses, wherever it appears in a store the adapter reads.
+_WIDENING_KEYS = ("allownonworkspaceaccess", "workspacefolders")
+
+
+def _stored_grants(gemini: Path) -> str:  # noqa: PLR0911, PLR0912
+    """'' when the CLI's stored settings grant and widen nothing; otherwise the refusal reason (plan §2.2 item 7, F16).
+
+    The stores, read without running the CLI: `config/config.json`'s `userSettings.globalPermissionGrants` (every run;
+    the file must exist — its path is what the CLI's log must name, item 9), each `config/projects/*.json`'s
+    `permissionGrants` (a project's runs; every project is read, since one bound to a parent folder would apply), and
+    `antigravity-cli/settings.json`. An `allow` or `ask` list that is not empty refuses; `deny` only narrows. A grant
+    key in a non-canonical spelling, a widening setting (`allowNonWorkspaceAccess`, `workspaceFolders`) set anywhere,
+    or a file that cannot be read as JSON refuses: what it grants is then unknown.
+    """
+    config = gemini / "config"
+    if not (config / "config.json").is_file():
+        return (
+            f"the CLI's shared settings {str(config / 'config.json')!r} do not exist; run the Antigravity CLI once interactively to "
+            "create them, so the grants every run gets can be checked"
+        )
+    sources: list[tuple[Path, tuple[str, ...]]] = [
+        (config / "config.json", ("userSettings", "globalPermissionGrants"))
+    ]
+    projects = config / "projects"
+    if projects.is_dir():
+        sources += [
+            (path, ("permissionGrants",)) for path in sorted(projects.glob("*.json"))
+        ]
+    settings = gemini / "antigravity-cli" / "settings.json"
+    if settings.exists():
+        sources.append((settings, ()))
+    for path, keys in sources:
+        try:
+            node = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            return f"the CLI's settings file {str(path)!r} could not be read ({error}); its permission grants are unknown"
+        problem = _scan_store(path, node)
+        if problem:
+            return problem
+        # A PROJECT'S OWN `settings` apply after the probe stops, like its grants, and their effect is unmeasured: a
+        # non-empty one refuses until a live cell has measured it (final check).
+        if (
+            keys == ("permissionGrants",)
+            and isinstance(node, dict)
+            and node.get("settings")
+        ):
+            return f"{str(path)!r} carries project settings, whose effect on the reviewer is unmeasured; refusing"
+        if not keys:
+            continue
+        for key in keys:
+            node = node.get(key) if isinstance(node, dict) else None
+        if node is None:
+            continue
+        # AGY 1.5.22 NESTS THE GRANT OBJECT (plan F35: a project file it wrote holds `permissionGrants:
+        # {permissionGrants: {}}`). Each nested level is held to the same fields — the nested key aside — and to the
+        # same rule: no `allow`, no `ask`. Deeper than four levels is not a measured shape and refuses.
+        levels: list[Any] = []
+        while (
+            isinstance(node, dict)
+            and "permissionGrants" in node
+            and keys == ("permissionGrants",)
+            and len(levels) < _GRANT_NESTING_LIMIT
+        ):
+            levels.append(
+                {key: value for key, value in node.items() if key != "permissionGrants"}
+            )
+            node = node["permissionGrants"]
+        levels.append(node)
+        for level in levels:
+            if not isinstance(level, dict) or set(level) - _GRANT_FIELDS:
+                return f"{str(path)!r} has grants in an unrecognised shape; refusing rather than guessing what they allow"
+            for kind in ("allow", "ask"):
+                granted = level.get(kind)
+                if granted:
+                    return (
+                        f"{str(path)!r} grants {kind} {json.dumps(granted)[:200]} to the CLI's runs, which widens the "
+                        "reviewer; remove them to run the gate"
+                    )
+    return ""
+
+
+def _scan_store(path: Path, node: object) -> str:
+    """'' unless the store spells a grant key non-canonically or sets a widening setting anywhere in it."""
+    stack = [node]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, list):
+            stack.extend(item)
+            continue
+        if not isinstance(item, dict):
+            continue
+        for key, value in item.items():
+            normal = str(key).lower().replace("_", "")
+            canonical = _GRANT_KEYS.get(normal)
+            if canonical is not None and key != canonical:
+                return f"{str(path)!r} spells a grant field {str(key)[:60]!r}; refusing rather than guessing what it grants"
+            if normal in _WIDENING_KEYS and value:
+                return (
+                    f"{str(path)!r} sets {str(key)[:60]!r}, which widens what the reviewer's file tools reach; remove it "
+                    "to run the gate"
+                )
+            stack.append(value)
+    return ""
+
+
+def _presets(config: Path) -> str:
+    """The operator's Antigravity CLI presets F12 and F29-F31 were measured under, for the `.diag` summary (not asserted)."""
+    try:
+        settings = (
+            json.loads(config.read_text(encoding="utf-8")).get("userSettings") or {}
+        )
+    except (OSError, ValueError, AttributeError):
+        return "-"
+    names = (
+        "permissionPreset",
+        "autoExecutionPolicy",
+        "artifactReviewMode",
+        "browserJsExecutionPolicy",
+    )
+    return "/".join(
+        str(settings.get(name, "-")).rsplit("_", 1)[-1][:20] for name in names
+    )
+
+
+def _version(text: str) -> tuple[int, ...] | None:
+    match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", text)
+    return tuple(int(part) for part in match.groups()) if match else None
+
+
+def _cli_env() -> dict[str, str] | None:
+    """The CLI's environment: the allowlist, nothing else, plus no-bytecode for the commands it runs."""
+    env = {key: os.environ[key] for key in _ENV_ALLOWED if key in os.environ}
+    for key in ("HOME", "PATH", "TMPDIR"):
+        if not Path(env.get(key, "")).is_absolute():
+            return None
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    return env
+
+
+# The Antigravity CLI's executable name: the one shipped line that names it (`test_agy_recipe_gate`).
+_CLI_NAME = "agy"
+
+
+def _resolve_cli(trees: list[Path], roots: list[Path]) -> tuple[str, str] | None:
+    """The CLI the review runs: an absolute PATH entry's executable whose real file is outside every reviewed tree.
+
+    The same rule as the gemini-cli adapter's `_resolve_cli`: relative entries are skipped, every candidate is
+    resolved to its real file and skipped if that is inside a reviewed tree, and the real file is what runs.
+    """
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        if not entry or not Path(entry).is_absolute():
+            continue
+        candidate = Path(os.path.realpath(Path(entry) / _CLI_NAME))
+        if any(candidate == tree or tree in candidate.parents for tree in trees):
+            continue
+        # NOR FROM A REVIEWER-WRITABLE ROOT (round 2, codex Q1; revision 8): a command could write there (plan F28), so
+        # a CLI resolving into one — through a symlink in a kept PATH directory, say — could be replaced between rounds.
+        if any(candidate == root or root in candidate.parents for root in roots):
+            continue
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(Path(entry) / _CLI_NAME), str(candidate)
+    return None
+
+
+def _strip_ansi(text: str) -> str | None:
+    """Remove ANSI escape sequences with `pty-capture.py`'s own `ANSI_RE` — the ONE definition (plan §2.2 item 10).
+
+    The answer no longer passes through the PTY, whose capture stripped them (round 12), so the adapter applies the
+    capture's exact pattern itself. Loaded by path from the plugin's own `scripts/`; unloadable refuses the run.
+    """
+    capture = Path(__file__).resolve().parent.parent / "pty-capture.py"
+    try:
+        spec = importlib.util.spec_from_file_location("pty_capture", capture)
+        if spec is None or spec.loader is None:
+            return None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        pattern: re.Pattern[bytes] = module.ANSI_RE
+    except (OSError, ImportError, AttributeError, SyntaxError):
+        return None
+    return pattern.sub(b"", text.encode("utf-8")).decode("utf-8")
+
+
+def _writable_roots() -> list[Path] | None:
+    """The reviewer-writable roots (plan §2.3 item 1), from THE ONE LIST in `antigravity-location.py` beside this file."""
+    helper = Path(__file__).resolve().with_name("antigravity-location.py")
+    try:
+        spec = importlib.util.spec_from_file_location("antigravity_location", helper)
+        if spec is None or spec.loader is None:
+            return None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        roots = module.writable_roots(
+            os.path.realpath(os.environ.get("HOME", "/")),
+            os.environ.get("TMPDIR")
+            or "/tmp",  # nosec B108 — names a root to refuse; nothing is written there
+            os.environ.get("XDG_CACHE_HOME", ""),
+        )
+    except (OSError, ImportError, AttributeError, SyntaxError):
+        return None
+    return [Path(root) for root in roots]
+
+
+def _identity(cli: str) -> tuple[int, ...] | None:
+    """The CLI file's identity, so the probe and the review are shown to run the SAME binary (F22: the CLI auto-updates)."""
+    try:
+        # `os.stat`, not `Path.stat`: `Path('')` would stat the working directory.
+        info = os.stat(cli)  # noqa: PTH116
+    except OSError:
+        return None
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def _drain_stderr(proc: subprocess.Popen[bytes], capped: threading.Event) -> None:
+    """Copy the CLI's stderr into the diagnostics file (fd 2), stopping and killing the CLI past `_STDERR_CAP`."""
+    if proc.stderr is None:
+        return
+    written = 0
+    while True:
+        chunk = os.read(proc.stderr.fileno(), 1 << 16)
+        if not chunk:
+            break
+        if written + len(chunk) > _STDERR_CAP:
+            capped.set()
+            _kill_group(proc)
+            break
+        try:
+            os.write(2, chunk)
+        except OSError:
+            _kill_group(proc)
+            break
+        written += len(chunk)
+    proc.stderr.close()
+
+
+def _sweep() -> None:
+    """Kill and reap every CLI process group this adapter started and has not swept (bounded: 5 s per run)."""
+    while _ACTIVE:
+        proc = _ACTIVE.pop()
+        _kill_group(proc)
+        with contextlib.suppress(Exception):
+            proc.wait(timeout=5)
+
+
+def _on_signal(signum: int, _frame: object) -> None:
+    """The PTY wrapper is stopping this adapter (timeout, cancellation): take the CLI's group down first."""
+    if _LAUNCHING:
+        _PENDING.append(signum)
+        return
+    _sweep()
+    os._exit(128 + signum)
+
+
+# A SIGNAL DURING THE LAUNCH IS DEFERRED (COREDEV-3527 round 13): between `Popen` returning and the CLI being tracked,
+# a sweep would miss it — and in its own session it is out of the PTY's reach — so the handler records the signal and
+# `_end_launch` acts on it once the CLI is tracked.
+_LAUNCHING = False
+_PENDING: list[int] = []
+
+
+def _begin_launch() -> None:
+    global _LAUNCHING  # noqa: PLW0603 — the one flag the signal handler reads
+    _LAUNCHING = True
+
+
+def _end_launch() -> None:
+    """The CLI is tracked (or never started): act on a signal that arrived meanwhile."""
+    global _LAUNCHING  # noqa: PLW0603
+    _LAUNCHING = False
+    if _PENDING:
+        _on_signal(_PENDING[0], None)
+
+
+def _kill_group(proc: subprocess.Popen[bytes]) -> None:
+    """Kill the CLI's whole process group (it was started in its own session), so a delegate it spawned dies too."""
+    with contextlib.suppress(OSError):
+        os.killpg(proc.pid, signal.SIGKILL)
+    with contextlib.suppress(OSError):
+        proc.kill()
+
+
+def _write_response(path: str, text: str) -> bool:
+    """Write the validated answer to `path` through ONE exclusive, no-follow 0600 descriptor, flushed to disk.
+
+    THE ANSWER NEVER GOES TO THE PTY (COREDEV-3527 plan §2.3; rounds 12-13, codex Q1). The PTY's capture ends BEFORE
+    the harness has checked the trees, so it is diagnostics only — a scratch file, never the transcript — and the
+    harness publishes this file onto the transcript only after every post-run check has passed.
+    """
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(path, flags, 0o600)
+    except OSError:
+        return False
+    try:
+        payload = text.encode("utf-8")
+        written = 0
+        while written < len(payload):
+            written += os.write(descriptor, payload[written:])
+        os.fsync(descriptor)
+    except OSError:
+        return False
+    finally:
+        os.close(descriptor)
+    return True
+
+
+def _create_exclusive(path: str) -> bool:
+    """Create `path` empty through one exclusive, no-follow descriptor (a pre-existing entry of any kind refuses)."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(path, flags, 0o600)
+    except OSError:
+        return False
+    os.close(descriptor)
+    return True
+
+
+def _redirect_stderr(path: str) -> bool:
+    """Create `path` through ONE exclusive, no-follow descriptor and make it this process's stderr (fd 2)."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(path, flags, 0o600)
+    except OSError:
+        return False
+    sys.stderr.flush()
+    os.dup2(descriptor, 2)
+    os.close(descriptor)
+    return True
+
+
+def _fail(reason: str, status: int = 4) -> int:
+    """Report a refused run on ONE line, to stderr (the diagnostics file), and return its status."""
+    with contextlib.suppress(OSError):
+        print(
+            f"GEMINI ARM FAILED [{_REQUESTED!r}] — "
+            + reason.replace("\n", " ").replace("\r", " "),
+            file=sys.stderr,
+        )
+    return status
+
+
+if __name__ == "__main__":
+    sys.exit(main())

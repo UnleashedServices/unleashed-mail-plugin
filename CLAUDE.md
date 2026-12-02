@@ -100,7 +100,7 @@ Linux-friendly plugin repo — no Xcode).
 ## Mandatory processes
 
 - **Planning + Plan Review Gate:** any feature/refactor/multi-step change gets a `docs/planning/*_PLAN.md`,
-  reviewed by **both** `/unleashed-mail:gemini-review` (the `gemini` CLI, run isolated, model: the `DEFAULT_MODEL` that `isolated-gemini-review.sh` declares) and `/unleashed-mail:codex-review`
+  reviewed by **both** `/unleashed-mail:gemini-review` (by default the Antigravity CLI, run isolated, model: the `DEFAULT_MODEL` that `isolated-gemini-review.sh` declares — Gemini 4 Neon at xhigh, no reviewer commands or writes; the `gemini` CLI is an owner-selected fallback, `UNLEASHED_GEMINI_BACKEND=gemini-cli`, never automatic) and `/unleashed-mail:codex-review`
   (`codex exec -c model_reasoning_effort=ultra -s read-only`) before implementation (the plugin registers its skills namespaced; a bare `/gemini-review` resolves only where the consumer workspace ships local copies). Route non-TTY runs through `scripts/pty-capture.py`.
   Iterate until both APPROVE / APPROVE_WITH_NOTES, then run `/unleashed-mail:review-synthesis` to combine
   the two transcripts into a single auditable Combined verdict.

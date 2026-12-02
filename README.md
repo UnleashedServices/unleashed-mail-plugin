@@ -1,4 +1,4 @@
-# UnleashedMail — Claude Code Plugin v2.8.36
+# UnleashedMail — Claude Code Plugin v2.8.37
 
 A multi-agent development plugin for **UnleashedMail**, a native macOS 15+ email client supporting Gmail and Microsoft Graph, built with Swift 6, SwiftUI, AppKit, WKWebView, GRDB.swift (SQLCipher), and MVVM architecture.
 
@@ -7,6 +7,32 @@ A multi-agent development plugin for **UnleashedMail**, a native macOS 15+ email
 > v2.2.0 introduces [`AGENT_CONTRACTS.md`](AGENT_CONTRACTS.md) — the source of truth for cross-agent boundaries (release contract, plan-implement gate, data→logic→ui handoff, AI pipeline ownership, code review pipeline, CI pinning, MCP tool prefixes, mandatory project gates). When two agents disagree about a boundary, the contracts doc wins.
 
 ## What's New
+
+### v2.8.37
+
+**The plan gate's Gemini arm runs Gemini 4 Neon at xhigh, through the Antigravity CLI (`agy`).** It runs
+only inside the isolation harness, through a new adapter, and the reviewer can run no command and write no
+file. The `gemini` CLI with `gemini-3.1-pro-preview` stays as a fallback that only the owner selects
+(`UNLEASHED_GEMINI_BACKEND=gemini-cli`); nothing ever falls back on its own. Sign in to `agy` once,
+interactively, in a scratch directory (minimum version 1.5.21), then run `/unleashed-mail:gemini-review`
+as before.
+
+- **The answering model is checked on every round.** The adapter reads the CLI's own log and stream and
+  refuses the round unless Gemini 4 Neon at xhigh, and only it, answered. A sub-agent, an MCP call or any
+  tool step it does not expect refuses the round too.
+- **No reviewer commands, no reviewer writes.** Every round runs with two deny rules (`command(*)`,
+  `write_file(*)`) under plan mode and the CLI's sandbox, and the settings are asserted before and after
+  the review. A permission grant in your `agy` settings refuses the round: remove it first.
+- **Only a clean round leaves a transcript.** On both backends the answer is published to the transcript
+  as the harness's last step, after the tree checks. A refused, voided or interrupted round leaves the
+  transcript empty (MISSING); a void's answer stays in `<transcript>.response` for you to read.
+- **Instruction files in the reviewed copy are renamed, not obeyed.** `AGENTS.md`, `GEMINI.md`,
+  `CLAUDE.md` and `.agents`-style directories become `<name>.unleashed-review` in the disposable copy.
+- **The transcript store, the checkout and the plugin's scripts must sit under your home directory,**
+  outside the temporary and cache directories the CLI's sandbox can write, or the round refuses before it
+  starts.
+- **The fallback adapter is isolated like the new one:** its CLI reads no terminal, runs in its own
+  session, and is killed with its whole process group on every exit.
 
 ### v2.8.36
 
@@ -924,7 +950,7 @@ claude --plugin-dir /path/to/unleashed-mail-plugin   # session-scoped, no market
 | `accessibility-patterns`      | Accessibility implementation patterns for macOS/SwiftUI                                                                                                                                                                |
 | `swiftlint-config`            | SwiftLint rule configuration, violation remediation                                                                                                                                                                    |
 | `spm-management`              | Xcode-managed package dependencies (NOT root SwiftPM), version pinning, security audit                                                                                                                                 |
-| `gemini-review`               | Plan/debug review via the `gemini` CLI, run isolated (disposable checkout, deny policy, model asserted); captured through the shared [`scripts/pty-capture.py`](scripts/pty-capture.py)                                |
+| `gemini-review`               | Plan/debug review by Gemini 4 Neon xhigh through the Antigravity CLI (`gemini` CLI: owner-selected fallback), run isolated (disposable checkout, deny rules, model asserted); published only after a clean round       |
 | `codex-review`                | Read-only Codex CLI review for plans, debug, and post-implementation audits; routes through the same shared [`scripts/pty-capture.py`](scripts/pty-capture.py) wrapper so output is never lost when piped/backgrounded |
 | `create-feature-plan`         | Scaffolds a `FEATURE_NAME_PLAN.md` under `docs/planning/` using the project template                                                                                                                                   |
 | `review-synthesis`            | Combines the two captured plan-review transcripts (gemini + codex) into one auditable **Combined verdict** block; read-only, run after both reviews and before implementation                                          |
@@ -954,7 +980,7 @@ Agents are designed for **flexible parallel execution** in any combination. The 
 The plugin enforces these non-negotiable processes:
 
 1. **Planning document** — `docs/planning/FEATURE_NAME_PLAN.md` for every feature (no exceptions)
-2. **Plan review gate** — Every plan must be reviewed by **both** `/unleashed-mail:gemini-review` (the `gemini` CLI, run isolated) and `/unleashed-mail:codex-review` before implementation. Both must produce APPROVE / APPROVE_WITH_NOTES; iterate (typically 2–6 rounds) until both converge. (Namespaced names are canonical — the plugin registers its skills namespaced, so those invocations always resolve; the bare `/gemini-review` / `/codex-review` forms resolve only where the consumer workspace ships its own local copies. The scripted, digest-bound gate binds `docs/planning/*_PLAN.md` documents; debug/bug-investigation reviews reuse the same reviewers in advisory mode — see the review skills.)
+2. **Plan review gate** — Every plan must be reviewed by **both** `/unleashed-mail:gemini-review` (Gemini 4 Neon at xhigh through the Antigravity CLI by default, the `gemini` CLI as the owner's fallback, run isolated) and `/unleashed-mail:codex-review` before implementation. Both must produce APPROVE / APPROVE_WITH_NOTES; iterate (typically 2–6 rounds) until both converge. (Namespaced names are canonical — the plugin registers its skills namespaced, so those invocations always resolve; the bare `/gemini-review` / `/codex-review` forms resolve only where the consumer workspace ships its own local copies. The scripted, digest-bound gate binds `docs/planning/*_PLAN.md` documents; debug/bug-investigation reviews reuse the same reviewers in advisory mode — see the review skills.)
 3. **Context7 usage** — Mandatory for code generation, setup, config, API docs lookup
 4. **Jira ticket hygiene** — Every change tracked at `https://unleashedservices.atlassian.net/` (project key `COREDEV`), updated throughout, with Epic association
 5. **Provider parity** — Gmail ↔ Graph implementations stay in sync; views/ViewModels obtain providers via `AccountScopedServiceProvider`, never concrete types

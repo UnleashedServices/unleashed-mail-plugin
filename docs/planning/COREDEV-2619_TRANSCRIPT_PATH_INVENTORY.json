@@ -194,9 +194,9 @@
       "destination": {
         "line": 32,
         "payloads": [
-          "    python3 pty-capture.py --allocated \"$GEMINI_TRANSCRIPT\" -- python3 \"$ADAPTER\" --model \"$MODEL\" --policy \"$POLICY\" --diagnostics \"$GEMINI_TRANSCRIPT.diag\" -- \"Read and follow $TREE/$PROMPT_REL\""
+          "    python3 pty-capture.py --allocated \"$GEMINI_TRANSCRIPT\" -- true && python3 pty-capture.py \"$SCR/pty.txt\" -- python3 \"$ADAPTER\" --model \"$MODEL\" --policy \"$POLICY\" --diagnostics \"$GEMINI_TRANSCRIPT.diag\" --response \"$GEMINI_TRANSCRIPT.response\" -- \"Read and follow $TREE/$PROMPT_REL\""
         ],
-        "payloadSha256": "578d5954d31166edaa2de1d6e45578d6ba22d4775f003df97aceca8bfcafa09c"
+        "payloadSha256": "9e2a537f04badd63eea9f5339f92ce3c53492c49beaf46c0e8952f2c331c3340"
       },
       "sourceSha256": "5a3eb5808cdf4ae356f45bb138dc2dfee451b644714aed7dcbe9cacd9228699e",
       "precedingAnchorLine": 30,
@@ -442,7 +442,7 @@
       "reason": "The isolated review helper must capture to the single allocated output argument.",
       "contracts": ["S-CAPTURE", "S-THREAD"],
       "destination": {
-        "line": 136,
+        "line": 180,
         "payloads": [
           "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/review/capture-gemini-review.sh\" \\",
           "    \"$TICKET\" \"$ROUND\" \".agy-prompt-${TICKET}r${ROUND}.md\" \"$PLAN\" 1800",
@@ -464,7 +464,7 @@
       "reason": "The primary isolated review recipe must capture to the allocated output argument.",
       "contracts": ["S-CAPTURE", "S-THREAD"],
       "destination": {
-        "line": 204,
+        "line": 244,
         "payloads": [
           "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/review/capture-gemini-review.sh\" \\",
           "    \"$TICKET\" \"$ROUND\" \".agy-prompt-${TICKET}r${ROUND}.md\" \"$PLAN\" 1800",
@@ -486,7 +486,7 @@
       "reason": "The live capture instruction must identify the allocated target, not a shared path.",
       "contracts": ["S-CAPTURE", "S-THREAD"],
       "destination": {
-        "line": 234,
+        "line": 290,
         "payloads": [
           "6. **Capture output** — the isolated helper writes to the exact path in `GEMINI_TRANSCRIPT`. Read that",
           "   allocated file back into context; do not reconstruct its name."
@@ -507,7 +507,7 @@
       "reason": "Synthesis must receive both reviewers' allocated paths as opaque arguments.",
       "contracts": ["S-THREAD"],
       "destination": {
-        "line": 238,
+        "line": 294,
         "payloads": [
           "8. **Synthesize both reviews** — once the paired `/unleashed-mail:codex-review` transcript is also captured, invoke",
           "   `/unleashed-mail:review-synthesis` with each allocated path as one quoted `--reviewer",
@@ -593,7 +593,7 @@
       "reason": "The Gemini reviewer argument must carry its allocated path into the verdict artifact.",
       "contracts": ["S-THREAD"],
       "destination": {
-        "line": 160,
+        "line": 171,
         "payloads": ["    --reviewer \"$GEMINI_REVIEWER_SPEC\" \\"],
         "payloadSha256": "48edb8ac7d02f796d072b85659f2ec5d86a689ada5266ec5795ff54423d8ac93"
       },
@@ -611,7 +611,7 @@
       "reason": "The Codex reviewer argument must carry its allocated path into the verdict artifact.",
       "contracts": ["S-THREAD"],
       "destination": {
-        "line": 161,
+        "line": 172,
         "payloads": ["    --reviewer \"$CODEX_REVIEWER_SPEC\""],
         "payloadSha256": "516aa19b833ee82b1fdcf3c13ed1f6d00694ac6594ee8e5c833c3dd7eb44b6bb"
       },

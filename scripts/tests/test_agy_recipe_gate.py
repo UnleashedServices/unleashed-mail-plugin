@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""`agy` is RETIRED: the plugin ships no `agy` launch at all (COREDEV-2887; formerly COREDEV-2875 §2.1, M7).
+"""`agy` runs ONLY inside the isolation harness: the plugin ships no `agy` launch (COREDEV-3527; COREDEV-2887;
+formerly COREDEV-2875 §2.1, M7).
 
-Until COREDEV-2887 the Gemini arm ran the Antigravity CLI, and this gate required every shipped `agy` launch to
-resolve the newest model first. The arm now runs the `gemini` CLI through an adapter and an isolation harness, and
-the `agy` scripts are gone — so a surviving `agy` recipe would launch an unisolated reviewer that has no read-only
-mode, against a resolver that no longer exists. NOTHING is approved any more: every unit of shipped text that names
-`agy` must be listed by exact text in the closed `EXEMPTIONS`, with a reason, or the gate fails.
+Until COREDEV-2887 the Gemini arm ran the Antigravity CLI from recipes, and this gate required every shipped `agy`
+launch to resolve the newest model first. COREDEV-2887 moved the arm to the `gemini` CLI and retired those recipes.
+COREDEV-3527 brings the Antigravity CLI back as the Gemini arm's DEFAULT backend — but only through
+`scripts/review/antigravity-review-run.py`, run by the isolation harness, which resolves the binary by its one
+name. A shipped `agy` recipe outside that adapter would still launch an unisolated reviewer that has no read-only
+mode. NOTHING is approved: every unit of shipped text that names `agy` must be listed by exact text in the closed
+`EXEMPTIONS`, with a reason, or the gate fails — the adapter's single name line included.
 
 A DECLARATION, NOT A DETECTOR. Five review rounds (r6-r10) each found a new way past a home-built shell matcher, so
 this gate parses no shell: it finds UNITS and requires each to be declared, whatever quoting or syntax it is in.
@@ -59,12 +62,15 @@ REASONS = frozenset(
     {
         "message or comment text",  # agy named inside a string or prose, not run
         "a refusal of the retired CLI",  # a rule that REJECTS an agy grant
+        "the isolated Antigravity adapter's single CLI name",  # COREDEV-3527: resolved on PATH, never a launch recipe
     }
 )
+ADAPTER = "scripts/review/antigravity-review-run.py"
+ADAPTER_REASON = "the isolated Antigravity adapter's single CLI name"
 EXEMPTIONS: tuple[tuple[str, str, str], ...] = (
     (
         "scripts/pty-capture.py",
-        "Some CLIs (OpenAI `codex exec`; the retired Antigravity `agy`) only emit their output to a",
+        "Some CLIs (OpenAI `codex exec`; the Antigravity CLI `agy`) only emit their output to a",
         "message or comment text",
     ),
     (
@@ -81,6 +87,11 @@ EXEMPTIONS: tuple[tuple[str, str, str], ...] = (
         "scripts/validate-plugin-assembly.py",
         "The old rule deny-listed a fixed set of command names — git, gh, codex, agy, kimi, rm, sudo — and",
         "message or comment text",
+    ),
+    (
+        ADAPTER,
+        '_CLI_NAME = "agy"',
+        ADAPTER_REASON,
     ),
 )
 
@@ -263,6 +274,25 @@ class DeclarationControls(unittest.TestCase):
         for text, expected in cases.items():
             with self.subTest(text=text):
                 self.assertEqual(expected, [unit for _, unit in units("x.md", text)])
+
+    def test_the_adapter_name_is_the_one_exemption_of_its_kind(self):
+        """COREDEV-3527: the adapter's reason may cover exactly ONE unit, and only in the adapter.
+
+        A second exemption under that reason — a recipe in a skill, a second name line, or the name moved into
+        another script — would be a launch path outside the harness wearing the adapter's justification.
+        """
+        carrying = [
+            (path, text)
+            for path, text, reason in EXEMPTIONS
+            if reason == ADAPTER_REASON
+        ]
+        self.assertEqual([(ADAPTER, '_CLI_NAME = "agy"')], carrying)
+        live = [unit for path, _, unit in shipped_units() if path == ADAPTER]
+        self.assertEqual(
+            ['_CLI_NAME = "agy"'],
+            live,
+            "the adapter names the CLI on exactly one shipped line",
+        )
 
     def test_an_edited_exempt_unit_fails_until_it_is_re_entered(self):
         if not EXEMPTIONS:

@@ -32,6 +32,44 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 CAPTURE = REPO / "scripts" / "review" / "capture-gemini-review.sh"
 HARNESS = REPO / "scripts" / "review" / "isolated-gemini-review.sh"
+
+
+# A FAIL-LOUD STAND-IN FOR THE ANTIGRAVITY CLI (COREDEV-3527 §3 item 11), AHEAD of the inherited PATH: a dropped
+# backend pin fails here instead of reaching the operator's real one. It lives OUTSIDE every reviewer-writable root,
+# under `$HOME/.local/state/unleashed-mail-tests/`: a suite that lost its pin runs the antigravity PATH rule, which
+# drops a `mkdtemp()` directory — the decoy with it (round 10, codex note).
+_DECOY_BASE = Path.home() / ".local" / "state" / "unleashed-mail-tests"
+
+
+def _decoy_agy_dir(case) -> Path:
+    _DECOY_BASE.mkdir(parents=True, exist_ok=True)
+    decoy = Path(tempfile.mkdtemp(prefix="decoy-agy-", dir=_DECOY_BASE))
+    case.addCleanup(shutil.rmtree, decoy, ignore_errors=True)
+    (decoy / "agy").write_text("#!/bin/sh\necho DECOY\nexit 99\n", encoding="utf-8")
+    (decoy / "agy").chmod(0o755)
+    return decoy
+
+
+def _assert_decoy_survives_the_antigravity_path_rule(
+    case, env: dict, cwd: Path, decoy: Path
+) -> None:
+    """With the pin DROPPED, `reviewer-env.sh`'s antigravity PATH rule still resolves `agy` to the decoy."""
+    env = dict(env)
+    env.pop("UNLEASHED_GEMINI_BACKEND", None)
+    env_script = (
+        Path(__file__).resolve().parents[2] / "scripts" / "review" / "reviewer-env.sh"
+    )
+    result = subprocess.run(
+        ["bash", "-c", '. "$1" && type -P agy', "decoy-check", str(env_script)],
+        cwd=str(cwd),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    case.assertEqual(str(decoy / "agy"), result.stdout.strip(), result.stderr)
+
+
 # The reviewer stand-in: a `gemini` that runs a fixture's BASH body and wraps its stdout as the CLI's JSON
 # (COREDEV-2887). The body sees `$tree` (the disposable checkout) and `$prompt` (the prompt path).
 GEMINI_SHIM = REPO / "scripts" / "tests" / "fixtures" / "gemini-cli-shim.py"
@@ -94,13 +132,24 @@ class GeminiReviewsTheBoundPlan(unittest.TestCase):
         )
         self.addCleanup(shutil.rmtree, self.probe.parent, ignore_errors=True)
         self.env = dict(os.environ)
-        self.env["PATH"] = f"{stubs}{os.pathsep}{self.env['PATH']}"
+        self.decoy = _decoy_agy_dir(self)
+        self.env["PATH"] = (
+            f"{stubs}{os.pathsep}{self.decoy}{os.pathsep}{self.env['PATH']}"
+        )
+        # The gemini-cli backend, pinned (COREDEV-3527 §3 item 11): this suite tests the binding and isolation
+        # machinery through the `gemini` shim; §4 re-asserts that machinery on the antigravity backend.
+        self.env["UNLEASHED_GEMINI_BACKEND"] = "gemini-cli"
         self.env["XDG_STATE_HOME"] = str(self.root / "state")
         self.env["UM_PROBE_OUT"] = str(self.probe)
         self.env["GEMINI_SHIM_BODY"] = str(self.body)
         # An explicit gemini-arm model: this fixture tests binding, isolation and status propagation, not model
         # selection or the default (test_gemini_cli_arm covers those). The shim answers as whatever `-m` names.
         self.env["MODEL"] = "gemini-fixture-flash-high"
+
+    def test_the_decoy_survives_the_antigravity_path_rule(self):
+        _assert_decoy_survives_the_antigravity_path_rule(
+            self, self.env, self.root, self.decoy
+        )
 
     def allocated_transcript(self, name: str, plan_bytes: bytes, recorded: bytes):
         """A reserved leaf with the sidecars the isolation harness reads, built by hand.

@@ -10,6 +10,11 @@ EVERY stub `gemini` prints `VERDICT: APPROVE` on its STDERR, in every case, and 
 `REQUEST_CHANGES` review. `pty-capture.py` records stdout and stderr together, so any path that let stderr reach
 the transcript shows up here as an extracted APPROVE that the response never contained.
 
+THE PUBLICATION BOUNDARY (COREDEV-3527 §2.3): the adapter writes the validated answer to its REQUIRED `--response`
+file and prints NOTHING; the harness moves that file onto the transcript as its last step, after every post-run
+check. The adapter-level cells therefore read the answer from `--response` (what the transcript becomes), and every
+one of them asserts that the PTY capture — the adapter's stdout and stderr together — stayed EMPTY.
+
 Each refusal is asserted by its REASON, not only by a non-zero exit: several guards overlap (the harness's
 pre-check and the adapter's exclusive open both refuse a pre-existing `.diag`), so "it failed" alone would stay
 green with either one deleted.
@@ -21,6 +26,8 @@ import json
 import os
 import re
 import shutil
+import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -41,11 +48,14 @@ VERDICT = REPO / "scripts" / "review-verdict.py"
 ANCHORED = re.compile(
     r"^VERDICT: (APPROVE|APPROVE_WITH_NOTES|REQUEST_CHANGES)[ \t\f\v\r]*$", re.MULTILINE
 )
+# THE gemini-cli BACKEND IS THE OWNER'S FALLBACK (COREDEV-3527 §3 item 11): its model is the harness's
+# `FALLBACK_MODEL`, and every run below pins `UNLEASHED_GEMINI_BACKEND=gemini-cli`.
 _DEFAULT = re.search(
-    r'^DEFAULT_MODEL="([^"]+)"$', ISOLATED.read_text(encoding="utf-8"), re.MULTILINE
+    r'^FALLBACK_MODEL="([^"]+)"$', ISOLATED.read_text(encoding="utf-8"), re.MULTILINE
 )
-assert _DEFAULT, "isolated-gemini-review.sh no longer declares DEFAULT_MODEL"
+assert _DEFAULT, "isolated-gemini-review.sh no longer declares FALLBACK_MODEL"
 DEFAULT_MODEL = _DEFAULT.group(1)
+
 _CAP = re.search(
     r"^_STDOUT_CAP = (\d+) \* 1024 \* 1024$",
     ADAPTER.read_text(encoding="utf-8"),
@@ -53,6 +63,44 @@ _CAP = re.search(
 )
 assert _CAP, "gemini-review-run.py no longer declares _STDOUT_CAP"
 STDOUT_CAP = int(_CAP.group(1)) * 1024 * 1024
+
+
+# A FAIL-LOUD STAND-IN FOR THE ANTIGRAVITY CLI (COREDEV-3527 §3 item 11), AHEAD of the inherited PATH: a dropped
+# backend pin fails here instead of reaching the operator's real one. It lives OUTSIDE every reviewer-writable root,
+# under `$HOME/.local/state/unleashed-mail-tests/`: a suite that lost its pin runs the antigravity PATH rule, which
+# drops a `mkdtemp()` directory — the decoy with it (round 10, codex note).
+_DECOY_BASE = Path.home() / ".local" / "state" / "unleashed-mail-tests"
+
+
+def _decoy_agy_dir(case) -> Path:
+    _DECOY_BASE.mkdir(parents=True, exist_ok=True)
+    decoy = Path(tempfile.mkdtemp(prefix="decoy-agy-", dir=_DECOY_BASE))
+    case.addCleanup(shutil.rmtree, decoy, ignore_errors=True)
+    (decoy / "agy").write_text("#!/bin/sh\necho DECOY\nexit 99\n", encoding="utf-8")
+    (decoy / "agy").chmod(0o755)
+    return decoy
+
+
+def _assert_decoy_survives_the_antigravity_path_rule(
+    case, env: dict, cwd: Path, decoy: Path
+) -> None:
+    """With the pin DROPPED, `reviewer-env.sh`'s antigravity PATH rule still resolves `agy` to the decoy."""
+    env = dict(env)
+    env.pop("UNLEASHED_GEMINI_BACKEND", None)
+    env_script = (
+        Path(__file__).resolve().parents[2] / "scripts" / "review" / "reviewer-env.sh"
+    )
+    result = subprocess.run(
+        ["bash", "-c", '. "$1" && type -P agy', "decoy-check", str(env_script)],
+        cwd=str(cwd),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    case.assertEqual(str(decoy / "agy"), result.stdout.strip(), result.stderr)
+
+
 _ERRCAP = re.search(
     r"^_STDERR_CAP = (\d+) \* 1024 \* 1024$",
     ADAPTER.read_text(encoding="utf-8"),
@@ -199,6 +247,14 @@ def _plant_executable(path: Path, ran: Path, label: str) -> None:
     path.chmod(0o755)
 
 
+def _is_regular(path: Path) -> bool:
+    """True only when `lstat` says `path` is a REGULAR file: never follows a link, never opens (a FIFO would block)."""
+    try:
+        return stat.S_ISREG(os.lstat(path).st_mode)
+    except FileNotFoundError:
+        return False
+
+
 class _StubGemini:
     """A temporary directory with the recording `gemini` stub first on PATH."""
 
@@ -226,7 +282,11 @@ class _StubGemini:
             # Every inherited CLI or Node variable is the machine's, not the cell's (G8 sets them deliberately).
             if name.startswith("GEMINI_") or name in ("NODE_OPTIONS", "NODE_PATH"):
                 self.env.pop(name)
-        self.env["PATH"] = f"{stubs}{os.pathsep}{self.env['PATH']}"
+        self.decoy = _decoy_agy_dir(self)
+        self.env["PATH"] = (
+            f"{stubs}{os.pathsep}{self.decoy}{os.pathsep}{self.env['PATH']}"
+        )
+        self.env["UNLEASHED_GEMINI_BACKEND"] = "gemini-cli"
         self.env["GEMINI_STUB_LOG"] = str(self.log)
         self.env["PYTHONDONTWRITEBYTECODE"] = "1"
         self.env["TMPDIR"] = str(self.tmp)
@@ -252,11 +312,22 @@ class _StubGemini:
             if line
         ]
 
-    def adapter(
-        self, model: str = DEFAULT_MODEL, name: str = "leaf", extra: tuple = ()
+    def run_adapter(
+        self,
+        leaf: Path,
+        cwd: Path,
+        model: str = DEFAULT_MODEL,
+        extra: tuple = (),
+        prompt: tuple = ("Read and follow the prompt",),
     ):
-        """Run the adapter exactly as the harness does: under `pty-capture.py`, stdout and stderr merged."""
-        leaf = self.tmp / f"{name}.txt"
+        """Run the adapter exactly as the harness does: under `pty-capture.py`, stdout and stderr merged.
+
+        It is handed `--diagnostics <leaf>.diag` and `--response <leaf>.response`, as the harness hands them. THE
+        PTY CAPTURE MUST STAY EMPTY in every case, refused or not (COREDEV-3527 §2.3): the adapter's stdout and
+        stderr are never the answer, so anything there is a leak — asserted HERE, once, for every adapter-level
+        cell. Returns the subprocess result and the RESPONSE file's bytes — what the harness would publish as the
+        transcript — or b"" when the adapter wrote none.
+        """
         result = subprocess.run(
             [
                 sys.executable,
@@ -274,12 +345,12 @@ class _StubGemini:
                 *extra,
                 "--diagnostics",
                 f"{leaf}.diag",
+                "--response",
+                f"{leaf}.response",
                 "--",
-                "Read and follow the prompt",
+                *prompt,
             ],
-            # A CLEAN working directory: the adapter refuses an env file above its cwd (G7b), and the suite's
-            # own checkout may sit under one (the main plugin checkout carries an ignored `.env`).
-            cwd=self.workdir,
+            cwd=cwd,
             env=self.env,
             capture_output=True,
             text=True,
@@ -287,10 +358,28 @@ class _StubGemini:
             input="",
             timeout=120,
         )
-        raw = leaf.read_bytes() if leaf.exists() else b""
+        captured = leaf.read_bytes() if leaf.exists() else b""
+        self.assertEqual(
+            b"",
+            captured,
+            "the adapter wrote to its stdout or stderr — the PTY capture — instead of only to --response",
+        )
+        response = Path(f"{leaf}.response")
+        # A REGULAR file only, as the harness's publication step requires; anything else is no answer.
+        answer = response.read_bytes() if _is_regular(response) else b""
+        return result, answer
+
+    def adapter(
+        self, model: str = DEFAULT_MODEL, name: str = "leaf", extra: tuple = ()
+    ):
+        """`run_adapter` from the clean working directory; returns (result, response bytes, diagnostics text)."""
+        leaf = self.tmp / f"{name}.txt"
+        # A CLEAN working directory: the adapter refuses an env file above its cwd (G7b), and the suite's
+        # own checkout may sit under one (the main plugin checkout carries an ignored `.env`).
+        result, raw = self.run_adapter(leaf, self.workdir, model=model, extra=extra)
         diag = Path(f"{leaf}.diag")
         # A REGULAR file only: a pre-existing FIFO or symlink is a fixture, and reading a FIFO blocks forever.
-        readable = diag.is_file() and not diag.is_symlink()
+        readable = _is_regular(diag)
         return (
             result,
             raw,
@@ -299,7 +388,11 @@ class _StubGemini:
 
 
 class G2NothingUnvalidatedReachesTheTranscript(_StubGemini, unittest.TestCase):
-    """G2: a refused run leaves the transcript EMPTY — MISSING downstream — and names the model in `.diag`."""
+    """G2: a refused run leaves the transcript EMPTY — MISSING downstream — and names the model in `.diag`.
+
+    At the adapter, "the transcript" is the `--response` file the harness would publish, and the PTY capture, which
+    `run_adapter` asserts empty in every cell: a refused run writes no answer to either.
+    """
 
     # EXACTLY 80 characters (codex, plan round 3): a comparison that truncated keys to 80 BEFORE comparing passed
     # `<80 chars>-fallback`, and only at exactly 80 — a longer request is already refused by a truncated compare.
@@ -447,34 +540,8 @@ class G2NothingUnvalidatedReachesTheTranscript(_StubGemini, unittest.TestCase):
 
     def test_only_a_leading_separator_is_dropped_from_the_prompt(self):
         leaf = self.tmp / "sep.txt"
-        result = subprocess.run(
-            [
-                sys.executable,
-                str(PTY_CAPTURE),
-                "--timeout",
-                "60",
-                str(leaf),
-                "--",
-                sys.executable,
-                str(ADAPTER),
-                "--model",
-                DEFAULT_MODEL,
-                "--policy",
-                str(POLICY),
-                "--diagnostics",
-                f"{leaf}.diag",
-                "--",
-                "explain",
-                "--",
-                "the separator",
-            ],
-            cwd=self.workdir,
-            env=self.env,
-            capture_output=True,
-            text=True,
-            check=False,
-            input="",
-            timeout=120,
+        result, _ = self.run_adapter(
+            leaf, self.workdir, prompt=("explain", "--", "the separator")
         )
         self.assertEqual(0, result.returncode)
         self.assertEqual(
@@ -534,36 +601,10 @@ class G7bNoForeignEnvironmentFile(_StubGemini, unittest.TestCase):
 
     def run_from(self, cwd: Path):
         leaf = self.tmp / f"leaf-{len(list(self.tmp.glob('leaf-*.txt')))}.txt"
-        result = subprocess.run(
-            [
-                sys.executable,
-                str(PTY_CAPTURE),
-                "--timeout",
-                "60",
-                str(leaf),
-                "--",
-                sys.executable,
-                str(ADAPTER),
-                "--model",
-                DEFAULT_MODEL,
-                "--policy",
-                str(POLICY),
-                "--diagnostics",
-                f"{leaf}.diag",
-                "--",
-                "Read and follow the prompt",
-            ],
-            cwd=cwd,
-            env=self.env,
-            capture_output=True,
-            text=True,
-            check=False,
-            input="",
-            timeout=120,
-        )
+        result, raw = self.run_adapter(leaf, cwd)
         return (
             result,
-            leaf.read_bytes() if leaf.exists() else b"",
+            raw,
             Path(f"{leaf}.diag").read_text(encoding="utf-8"),
         )
 
@@ -775,11 +816,17 @@ class G8NothingTheCliLoadsResolvesFromTheCheckout(_StubGemini, unittest.TestCase
                     diag,
                 )
 
+    # The stand-in CLI carries a `pid` since COREDEV-3527 round 13: the adapter now stops the CLI's whole process
+    # GROUP (`_kill_group`: `os.killpg(proc.pid, SIGKILL)`, then `proc.kill()`). The pid is a real, bounded `sleep`
+    # started in its own session — never 0 or a guess, which `killpg` would turn on the test runner's own group or a
+    # stranger's — and it is reaped (killed if still alive) before the probe exits, whatever the drain did.
     DRAIN_PROBE = (
-        "import importlib.util, json, os, sys, threading\n"
+        "import importlib.util, json, os, subprocess, sys, threading\n"
         "spec = importlib.util.spec_from_file_location('adapter', sys.argv[1])\n"
         "adapter = importlib.util.module_from_spec(spec)\n"
         "spec.loader.exec_module(adapter)\n"
+        "group = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], start_new_session=True,\n"
+        "                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
         "read_end, write_end = os.pipe()\n"
         "os.close(read_end)\n"
         "saved = os.dup(2)\n"
@@ -790,17 +837,32 @@ class G8NothingTheCliLoadsResolvesFromTheCheckout(_StubGemini, unittest.TestCase
         "class Cli:\n"
         "    def __init__(self):\n"
         "        self.stderr = os.fdopen(source_read, 'rb')\n"
+        "        self.pid = group.pid\n"
         "        self.killed = False\n"
         "    def kill(self):\n"
         "        self.killed = True\n"
         "cli = Cli()\n"
-        "adapter._drain_stderr(cli, threading.Event())\n"
+        "try:\n"
+        "    adapter._drain_stderr(cli, threading.Event())\n"
+        "    try:\n"
+        "        status = group.wait(timeout=10)\n"
+        "    except subprocess.TimeoutExpired:\n"
+        "        status = None\n"
+        "finally:\n"
+        "    if group.poll() is None:\n"
+        "        group.kill()\n"
+        "        group.wait(timeout=10)\n"
         "os.dup2(saved, 2)\n"
-        "print(json.dumps({'killed': cli.killed}))\n"
+        "print(json.dumps({'killed': cli.killed, 'group': status}))\n"
     )
 
     def test_an_unwritable_diagnostics_file_stops_the_cli_rather_than_the_drain(self):
-        """A failed write must not end the drain silently: the CLI would block on a full pipe (PR #124, Gemini)."""
+        """A failed write must not end the drain silently: the CLI would block on a full pipe (PR #124, Gemini).
+
+        MIGRATED (COREDEV-3527 round 13): the adapter stops the CLI through `_kill_group`, which signals `proc.pid`'s
+        process group before `proc.kill()`, so the stand-in now has a real pid (see `DRAIN_PROBE`), and the cell also
+        asserts that group died of SIGKILL — the drain stopping the CLI is the property, and the group is the CLI now.
+        """
         result = subprocess.run(
             [sys.executable, "-c", self.DRAIN_PROBE, str(ADAPTER)],
             cwd=self.workdir,
@@ -811,7 +873,10 @@ class G8NothingTheCliLoadsResolvesFromTheCheckout(_StubGemini, unittest.TestCase
             timeout=60,
         )
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual({"killed": True}, json.loads(result.stdout.splitlines()[-1]))
+        self.assertEqual(
+            {"killed": True, "group": -signal.SIGKILL},
+            json.loads(result.stdout.splitlines()[-1]),
+        )
 
     # A separate interpreter imports the adapter with `subprocess.Popen` replaced, so the exact launch is observable:
     # through a shebang script argv[0] is never visible to the child, and a real dispatching shim is a native binary.
@@ -824,7 +889,8 @@ class G8NothingTheCliLoadsResolvesFromTheCheckout(_StubGemini, unittest.TestCase
         "    print(json.dumps({'argv0': argv[0], 'executable': kwargs.get('executable')}), flush=True)\n"
         "    raise FileNotFoundError(argv[0])\n"
         "subprocess.Popen = launch\n"
-        "sys.argv = ['adapter', '--model', 'm', '--policy', 'p', '--diagnostics', sys.argv[2], '--', 'prompt']\n"
+        "sys.argv = ['adapter', '--model', 'm', '--policy', 'p', '--diagnostics', sys.argv[2],\n"
+        "            '--response', sys.argv[2] + '.response', '--', 'prompt']\n"
         "adapter.main()\n"
     )
 
@@ -906,7 +972,13 @@ class G8NothingTheCliLoadsResolvesFromTheCheckout(_StubGemini, unittest.TestCase
 
 
 class G3TheTranscriptIsTheNormalizedResponse(_StubGemini, unittest.TestCase):
-    """G3: each leaf equals the stated normalization of the response, through a real PTY."""
+    """G3: each leaf equals the stated normalization of the response, through a real PTY.
+
+    THE LEAF IS NOW THE `--response` FILE (COREDEV-3527 §2.3): the harness publishes it onto the transcript byte for
+    byte (`os.replace`), so what the adapter writes there IS the transcript. The answer no longer passes through the
+    PTY, so no step of the stated normalization may be left to `pty-capture.py` any more — the ANSI case has its own
+    cell, so the CR/newline cases stay scorable by the mutant table whatever its state.
+    """
 
     CASES = (
         (
@@ -929,21 +1001,32 @@ class G3TheTranscriptIsTheNormalizedResponse(_StubGemini, unittest.TestCase):
             "a\rb\nVERDICT: REQUEST_CHANGES\n",
             "a\nb\nVERDICT: REQUEST_CHANGES\n",
         ),
-        (
-            "an ANSI escape",
-            "\x1b[1mbold\x1b[0m\nVERDICT: REQUEST_CHANGES\n",
-            "bold\nVERDICT: REQUEST_CHANGES\n",
-        ),
     )
+
+    def assert_normalized(self, case: str, response: str, expected: str) -> None:
+        self.env["GEMINI_STUB_RESPONSE"] = response
+        result, raw, diag = self.adapter(name=re.sub(r"\W+", "-", case))
+        self.assertEqual(0, result.returncode, diag)
+        self.assertNotIn(b"\r", raw, "a CR reached the transcript")
+        self.assertEqual(expected, raw.decode("utf-8"))
 
     def test_each_case(self):
         for case, response, expected in self.CASES:
             with self.subTest(case=case):
-                self.env["GEMINI_STUB_RESPONSE"] = response
-                result, raw, diag = self.adapter(name=re.sub(r"\W+", "-", case))
-                self.assertEqual(0, result.returncode, diag)
-                self.assertNotIn(b"\r", raw, "a CR reached the transcript")
-                self.assertEqual(expected, raw.decode("utf-8"))
+                self.assert_normalized(case, response, expected)
+
+    def test_an_ansi_escape_is_stripped(self):
+        """The stated normalization strips ANSI escape sequences — now the ADAPTER's job (COREDEV-3527 round 12).
+
+        With the answer written to `--response`, the PTY's capture no longer sees it, so the adapter applies
+        `pty-capture.py`'s own `ANSI_RE` (loaded by path) before writing. Scored by the mutant "ansi kept by the
+        fallback adapter".
+        """
+        self.assert_normalized(
+            "an ANSI escape",
+            "\x1b[1mbold\x1b[0m\nVERDICT: REQUEST_CHANGES\n",
+            "bold\nVERDICT: REQUEST_CHANGES\n",
+        )
 
 
 class G4bTheDiagnosticsFile(_StubGemini, unittest.TestCase):
@@ -994,6 +1077,69 @@ class G4bTheDiagnosticsFile(_StubGemini, unittest.TestCase):
                     self.assertFalse(
                         victim.exists(),
                         "the diagnostics were written through a dangling symlink",
+                    )
+
+    def test_a_pre_existing_response_entry_is_never_written_through(self):
+        """COREDEV-3527 round 12, adapter half: `--response` is created exclusively and without following a link, so
+        an entry already there — of any kind — refuses the run (exit 4, named in `.diag`) and is left as it was.
+
+        UNLIKE `.diag`, THE CLI HAS ALREADY RUN by the time `--response` is opened (the adapter opens it only to write
+        the validated answer), so this cell does NOT assert `calls() == []`: the harness's pre-check is what saves the
+        quota (G4b harness half); this keeps a planted entry from being written through or trusted. The planted
+        regular file is LONGER than the answer, so a write without `O_EXCL` (and without `O_TRUNC`) would leave mixed
+        bytes rather than an identical file. The FIFO comes LAST: written through without `O_EXCL`, it blocks until
+        `pty-capture.py`'s own timeout.
+        """
+        planted = "ORIGINAL — a planted body longer than the stub's whole answer, so an overwrite shows\n"
+        self.assertGreater(
+            len(planted.encode("utf-8")), len(REVIEW_TEXT.encode("utf-8"))
+        )
+        for kind in (
+            "regular file",
+            "symlink to a writable file",
+            "dangling symlink",
+            "FIFO",
+        ):
+            with self.subTest(kind=kind):
+                name = "response-" + re.sub(r"\W+", "-", kind)
+                leaf = self.tmp / f"{name}.txt"
+                held = Path(f"{leaf}.response")
+                victim = self.tmp / f"victim-{name}"
+                if kind == "regular file":
+                    held.write_text(planted, encoding="utf-8")
+                elif kind == "symlink to a writable file":
+                    victim.write_text("VICTIM\n", encoding="utf-8")
+                    held.symlink_to(victim)
+                elif kind == "dangling symlink":
+                    held.symlink_to(victim)
+                else:
+                    os.mkfifo(held)
+                result, _held_bytes, diag = self.adapter(name=name)
+                self.assertEqual(4, result.returncode, diag)
+                self.assertIn("could not write the response file", diag)
+                mode = os.lstat(held).st_mode
+                if kind == "regular file":
+                    self.assertTrue(
+                        stat.S_ISREG(mode),
+                        f"the planted file was replaced (mode {mode:o})",
+                    )
+                    self.assertEqual(
+                        planted.encode("utf-8"),
+                        held.read_bytes(),
+                        "the answer was written through a pre-existing response file",
+                    )
+                if kind == "symlink to a writable file":
+                    self.assertTrue(stat.S_ISLNK(mode), "the planted link was replaced")
+                    self.assertEqual("VICTIM\n", victim.read_text(encoding="utf-8"))
+                if kind == "dangling symlink":
+                    self.assertTrue(stat.S_ISLNK(mode), "the planted link was replaced")
+                    self.assertFalse(
+                        os.path.lexists(victim),
+                        "the dangling link was followed and its target created",
+                    )
+                if kind == "FIFO":
+                    self.assertTrue(
+                        stat.S_ISFIFO(mode), "the planted FIFO was replaced"
                     )
 
 
@@ -1176,15 +1322,40 @@ class G1IsolationCatchesAWriter(_ReviewRepo, unittest.TestCase):
     def assert_void(self, write: str, reason: str) -> None:
         """An APPROVING review whose round is void: exit 3, for the stated reason, and never `TREE=clean`.
 
-        The void's transcript stays on disk, as in every arm today; persistence requiring proof of a clean round is
-        COREDEV-2888 (plan §6).
+        THE VOID'S TRANSCRIPT STAYS EMPTY (COREDEV-3527 §2.3, the publication boundary): the adapter wrote the
+        approving answer to `<leaf>.response`, and the harness publishes it only after every post-run check — which
+        a void round never passes — so the allocated transcript is MISSING downstream. (Before the boundary, the
+        void's transcript stayed on disk, as in the other arms; persistence requiring proof of a clean round is
+        COREDEV-2888, plan §6.)
         """
         self.env["GEMINI_STUB_RESPONSE"] = "VERDICT: APPROVE\nlooks fine.\n"
         self.env["GEMINI_STUB_WRITE"] = write
-        result, _ = self.capture()
+        result, transcript = self.capture()
         self.assertEqual(3, result.returncode, result.stderr)
         self.assertIn(reason, result.stderr)
         self.assertNotIn("TREE=clean", result.stdout)
+        self.assertIsNotNone(transcript, result.stdout)
+        self.assertEqual(
+            b"", transcript.read_bytes(), "a void round published its unverified answer"
+        )
+        # THE ANSWER IS HELD BACK, NOT LOST: it sits in `<leaf>.response`, a REGULAR file (read only after `lstat`
+        # says so — a FIFO there would block the read forever). An empty transcript alone would also be green for a
+        # CLI that never answered, so this is what shows the void withheld an approval rather than never got one.
+        held = Path(f"{transcript}.response")
+        try:
+            mode = os.lstat(held).st_mode
+        except FileNotFoundError:
+            self.fail(
+                f"the void round left no {held.name}: the approving answer was lost, not held back"
+            )
+        self.assertTrue(
+            stat.S_ISREG(mode), f"{held} is not a regular file (mode {mode:o})"
+        )
+        self.assertEqual(
+            "VERDICT: APPROVE\nlooks fine.\n",
+            held.read_bytes().decode("utf-8"),
+            "the held-back response is not the approving answer",
+        )
 
     def test_a_write_inside_the_disposable_checkout_voids_the_round(self):
         # Relative: the reviewer's cwd, the disposable tree.
@@ -1310,6 +1481,53 @@ class G4bTheHarnessNamesTheDiagnostics(_ReviewRepo, unittest.TestCase):
                 if kind == "symlink to a writable file":
                     self.assertEqual("VICTIM\n", victim.read_text(encoding="utf-8"))
 
+    def test_a_pre_existing_response_entry_refuses_the_round_before_launch(self):
+        """COREDEV-3527 round 12, harness half: `<leaf>.response` must not exist before launch, of any kind. The
+        harness refuses BEFORE the CLI runs — no quota spent on an answer that could not be held back — and nothing
+        is written through a planted link. The FIFO comes LAST; the run is bounded by `run_isolated`'s timeout.
+        """
+        for kind in (
+            "regular file",
+            "symlink to a writable file",
+            "dangling symlink",
+            "FIFO",
+        ):
+            with self.subTest(kind=kind):
+                if self.log.exists():
+                    self.log.unlink()
+                leaf = self.allocate_and_bind()
+                held = Path(f"{leaf}.response")
+                victim = self.tmp / ("victim-response-" + re.sub(r"\W+", "-", kind))
+                if kind == "regular file":
+                    held.write_text("ORIGINAL\n", encoding="utf-8")
+                elif kind == "symlink to a writable file":
+                    victim.write_text("VICTIM\n", encoding="utf-8")
+                    held.symlink_to(victim)
+                elif kind == "dangling symlink":
+                    held.symlink_to(victim)
+                else:
+                    os.mkfifo(held)
+                result = self.run_isolated(leaf)
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn(f"an entry already exists at {held}", result.stderr)
+                self.assertEqual(
+                    [],
+                    self.calls(),
+                    "the CLI ran although its answer could not be held back until verified",
+                )
+                self.assertEqual(0, leaf.stat().st_size)
+                mode = os.lstat(held).st_mode
+                if kind == "regular file":
+                    self.assertTrue(stat.S_ISREG(mode))
+                    self.assertEqual("ORIGINAL\n", held.read_text(encoding="utf-8"))
+                if kind == "symlink to a writable file":
+                    self.assertEqual("VICTIM\n", victim.read_text(encoding="utf-8"))
+                if kind == "dangling symlink":
+                    self.assertFalse(
+                        os.path.lexists(victim),
+                        "the dangling link was followed and its target created",
+                    )
+
 
 class G6ModelIdIsOneToken(_ReviewRepo, unittest.TestCase):
     """G6 (from M8): a newline, a space, a control byte or a leading `-` never reaches argv or the record."""
@@ -1355,7 +1573,7 @@ class G6ModelIdIsOneToken(_ReviewRepo, unittest.TestCase):
         result, transcript = self.capture()
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(
-            f"{DEFAULT_MODEL}\tdefault\n",
+            f"{DEFAULT_MODEL}\tdefault\tgemini-cli\n",
             Path(f"{transcript}.model").read_text(encoding="utf-8"),
         )
 
@@ -1367,7 +1585,7 @@ class G6ModelIdIsOneToken(_ReviewRepo, unittest.TestCase):
             "gemini-3.2-pro-preview", _option(self.calls()[0]["argv"], "-m")
         )
         self.assertEqual(
-            "gemini-3.2-pro-preview\toverride\n",
+            "gemini-3.2-pro-preview\toverride\tgemini-cli\n",
             Path(f"{transcript}.model").read_text(encoding="utf-8"),
         )
 
@@ -1378,13 +1596,18 @@ class G6ModelIdIsOneToken(_ReviewRepo, unittest.TestCase):
             "gemini-3.2-pro-preview", _option(self.calls()[0]["argv"], "-m")
         )
         self.assertEqual(
-            "gemini-3.2-pro-preview\toverride\n",
+            "gemini-3.2-pro-preview\toverride\tgemini-cli\n",
             Path(f"{transcript}.model").read_text(encoding="utf-8"),
         )
 
 
 class G6ModelRecordIsExclusive(_ReviewRepo, unittest.TestCase):
     """G6 (from M11): a pre-existing `<leaf>.model` refuses the round promptly, and nothing launches."""
+
+    def test_the_decoy_survives_the_antigravity_path_rule(self):
+        _assert_decoy_survives_the_antigravity_path_rule(
+            self, self.env, self.root, self.decoy
+        )
 
     def test_any_existing_entry_refuses_the_round_and_launches_nothing(self):
         for kind in (
