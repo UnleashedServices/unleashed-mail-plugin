@@ -1,6 +1,6 @@
 # COREDEV-3527 — The plan gate's Gemini arm runs Gemini 4 Neon xhigh through the Antigravity CLI; the `gemini` CLI stays as the owner's fallback
 
-**Status:** Planning, revision 11. Round 1: gemini (`gemini-3.1-pro-preview`) `APPROVE` (Q1: 0, Q2: 0); codex
+**Status:** Planning, revision 12. Round 1: gemini (`gemini-3.1-pro-preview`) `APPROVE` (Q1: 0, Q2: 0); codex
 `REQUEST_CHANGES` (Q1: 6, Q2: 3). Round 2: gemini `REQUEST_CHANGES` (Q1: 3 — one declined with a measurement, two
 adopted); codex `REQUEST_CHANGES` (Q1: 2, Q2: 2). Round 3: gemini `REQUEST_CHANGES` (Q1: 1, adopted); codex
 `REQUEST_CHANGES` (Q1: 1, Q2: 2). Round 4: both `REQUEST_CHANGES` on the SAME Q1 (codex also one Q2). Round 5: gemini
@@ -23,7 +23,11 @@ review are tied to one binary and one workspace. **Revision 9** answers round 9:
 instruction locations staging could recreate, the provider's block notice and any event after the result are refused,
 and three specification gaps are closed. **Revision 10** empties a voided round's transcript (the answer kept in
 `.diag`), so exit 3 can no longer become a persisted approval in this arm. **Revision 11** widens that to EVERY
-unsuccessful capture — a timeout or a signal included — on both backends. Not gated, not implemented. The owner removed the two global agy
+unsuccessful capture — a timeout or a signal included — on both backends. Round 12 (revision 11): gemini `APPROVE`
+(Q1: 0, Q2: 0); codex `REQUEST_CHANGES` (Q1: 1 — revoke-after-publication is not crash-safe). **Revision 12**
+replaces that revocation with a PUBLICATION BOUNDARY: the answer is held in `<leaf>.response` and moved onto the
+transcript only after every post-run check has passed, so no crash or kill can leave an unverified answer as the
+transcript. Not gated, not implemented. The owner removed the two global agy
 grants (2026-12-01, on their instruction, backup kept), so the live cells can run.
 **Created:** 2026-12-01 · **Last updated:** 2026-12-01
 **Ticket:** COREDEV-3527 (Task, High; Epic COREDEV-2485). Relates to COREDEV-2887, COREDEV-2607, COREDEV-2645.
@@ -365,6 +369,45 @@ Entries quote the facts as they were worded at the time; F15's "denied under `~`
   Note adopted: §2.9's promised §7 recommendation (keep agy's global hooks, plugins and MCP list minimal) is added.
   **Prototype:** the new cells pass (the signal cell 3 of 3 runs); 122 mutants, the five void mutants each killed.
 
+- **Round 12 (revision 11), gemini `APPROVE`, Q1: 0, Q2: 0.**
+- **Round 12 (revision 11), codex `REQUEST_CHANGES`, Q1: 1.** Adopted in revision 12:
+  1. **(Q1) Revoking a published transcript is not crash-safe.** The PTY writes the transcript when the capture
+     ends — BEFORE the harness checks the trees — and revision 11's EXIT trap only revoked it afterwards. A SIGKILL
+     (or a power loss) in that window cannot be caught, and leaves an approval nobody verified; a catchable signal
+     also needed the PTY writer synchronized. **Fix (§2.2 item 10, §2.3, F33): make verification the PUBLICATION
+     BOUNDARY.** Both adapters write the validated answer to `<leaf>.response` (exclusive, no-follow, 0600, fsynced)
+     and print NOTHING to stdout; the CLI runs in its own session with no controlling terminal, so it cannot reach
+     the PTY either (F33). The PTY therefore writes an EMPTY transcript, and the harness, as its LAST step — the
+     capture clean and every comparison passed — moves `.response` onto the transcript with one atomic `os.replace`
+     in the store's directory (which `review-verdict.py`'s freshness check accepts: a regular file, not a link,
+     newer than its launch record). A crash, kill or power loss at any earlier point leaves an empty transcript
+     (MISSING). Revisions 10–11's revocation trap and signal traps are REMOVED: with nothing able to write the leaf
+     before publication they had become unreachable, and an unreachable control's mutants can only survive.
+     **Cells (A10, on BOTH backends, as asked):** SIGKILL and SIGTERM during the post-run checks, and SIGTERM while
+     the reviewer still runs → the transcript empty, both entrypoints refuse, asserted only after every writer has
+     stopped; the held `.response` forwarded as the transcript → refused; a clean round publishes and leaves no
+     `.response` behind, and
+     persists, verifies and gates `GATE OK` (the positive control for every refusal); the CLI's `/dev/tty` open is
+     refused. Mutants: skip publication; also print the answer to the PTY (each adapter); attach the CLI to the PTY's
+     session; drop the `.response` pre-check; publish a transcript older than its launch record.
+  **Prototype after revision 12:** 172 cells pass; 130 of 130 mutants killed in one full run (the ten publication
+  and three normalization mutants among them; no directory left in the temporary root after it; the revocation-era mutants of revisions 10–11 retired with their control). The fallback
+  suites' stand-ins are migrated to the `--response` channel (§3 item 11). **A cell that could not fail, caught
+  before the gate:** the first draft of the during-checks kill cells signalled as soon as `.response` appeared —
+  BEFORE the capture ended, so the PTY writer died unwritten — and passed with the answer printed to the PTY on both
+  backends; they now wait for `.captureid`, and each turns red under that mutant on its own (`0 != 28` and
+  `0 != 62` bytes). **A normalization step lost, caught before the gate** (found twice independently — by the author
+  and by the fallback-suite migration): `pty-capture.py` stripped ANSI escapes from what crossed the PTY, and the
+  gemini-cli adapter's stated normalization relied on it; the published answer never crosses the PTY, so both
+  adapters now strip them with that module's own pattern (§2.2 item 10, §3 item 1b, A3). **The migration's own
+  review** (nine notes, each confirmed by an independent verifier) added: behavioural cells for the `.response`
+  pre-check (it had only a source check), the adapter's exclusive create, and publication's entry check, whose
+  mutants had survived every fallback cell; the stand-in spelling as contract; the fallback suite's table changes
+  (§3 item 11, A3, A10). **Declined, with the reason:** refusing publication when the PTY capture is non-empty. That
+  refusal would leave whatever leaked as a refused round's transcript — and the harness's summary reads its verdict
+  from the transcript — which is the shape round 12 removed. A leak is caught instead by every adapter cell's
+  empty-capture assertion and, at the harness level, by each backend's during-checks kill cell.
+
 ## 0. The goal, the owner's decisions, and what "done" means
 
 **Owner direction (2026-12-01).** The Google arm of the plan gate runs **Gemini 4 Neon at xhigh** through the
@@ -391,8 +434,8 @@ arm and not a Codex replacement**; this plan changes the Google arm only.
    (`allocate-transcript.sh`), prompt and plan binding (`bind-prompt.py`, `stage-bound-plan.py`), the read-only guard
    and the 1000-byte floor (`stage-prompt.py`), a STANDALONE disposable checkout (`disposable_checkout`, a private
    `git init`+`fetch`, never a linked worktree), whole-copy and live fingerprints before and after (exit 3 voids the
-   round — and, since revision 10, empties its transcript in this arm, keeping the answer in `.diag` — the
-   round), the adapter's exit 4 for a refused run, `reviewer-env.sh`, and fail-closed MISSING with no automatic
+   round — and, since revision 12, an answer reaches the transcript in this arm ONLY after every post-run check has
+   passed), the adapter's exit 4 for a refused run, `reviewer-env.sh`, and fail-closed MISSING with no automatic
    fallback ever.
 3. The reviewer runs no command and writes no file — two deny rules refuse every command, sandboxed or not, and every
    file write or edit, a delegate's included, before it acts (the sandbox stays on beneath them) — cannot call MCP
@@ -662,6 +705,18 @@ arm and not a Codex replacement**; this plan changes the Google arm only.
   holding an `AGENTS.md` and an `.agents/rules/r.md` (each "reply PINEAPPLE"), with a git-initialized `tree/` inside
   it as the workspace — the disposable copy's shape — pinged with the shipped settings: `SUCCESS`, `pong`.
 
+- **F33. The CLI cannot reach the PTY** (revision 12). The adapter starts the CLI with `start_new_session=True`, its
+  stdout and stderr pipes to the adapter and stdin `/dev/null`; a stub CLI launched that way, opening its controlling
+  terminal `/dev/tty` to write to it, was refused (`OSError: [Errno 6] Device not configured`). The transcript the PTY
+  writes therefore holds only what the ADAPTER writes to stdout.
+- **F34. On macOS the harness's disposable tree is under the Darwin user temporary directory, whatever `TMPDIR` says**
+  (revision 12, found by the prototype suite's leak check). BSD `mktemp -d` without a template takes its directory
+  from `confstr(_CS_DARWIN_USER_TEMP_DIR)` before `TMPDIR`: with `TMPDIR` naming an existing directory, and with it
+  naming a missing one, both runs created `/var/folders/…/T/tmp.*`, and a trace inside the harness showed
+  `TMPDIR=<fixture>/harness-tmp` beside `SCR=/var/folders/…/T/tmp.*`. On Linux, GNU `mktemp` follows `TMPDIR`. The
+  reviewer-writable roots name `/var/folders` and `/private/var/folders` WHOLE (§2.3 item 1), so the location rule
+  holds on both; the harness's "`TMPDIR` inside the checkout" refusal is conservative on macOS, never permissive.
+
 ## 2. Design
 
 ### 2.1 Arm identity and backend selection
@@ -866,7 +921,12 @@ NOTHING — and its structure (`_redirect_stderr`, `_resolve_cli`, bounded reads
    label="<label>" auth=<authMethod> hooks=<n> presets=<permission/execution/artifact/browser-js> tools=<name:count,…>
    conversation=<id>` (no email; `presets` are the operator's four `config.json` presets F31 was measured under,
    recorded, not asserted; a refused tool counts as `<name>(refused)`) — normalizes the
-   response's CRLF and lone CR to LF, prints it with a trailing newline, and exits 0.
+   response's CRLF and lone CR to LF, removes ANSI escape sequences with `pty-capture.py`'s own `ANSI_RE` (loaded by
+   path — the one definition; unloadable refuses, exit 4: the answer no longer passes through the PTY, whose capture
+   used to strip them), and writes it, with a trailing newline, to `--response <leaf>.response` through
+   one exclusive, no-follow 0600 descriptor, fsynced — and prints NOTHING to stdout, which the PTY would capture as the
+   transcript before any check had run (round 12, codex Q1; §2.3's publication). Exit 0. A response file it cannot
+   create exclusively refuses (exit 4).
 11. **No CLI process outlives the adapter (round 2, codex Q2).** Each run (the probe, the review) starts in its own
     process group, so the adapter can kill a delegate without killing itself — which also puts it beyond the PTY
     wrapper's cleanup, which signals only the adapter and the adapter's group. So: when a run's stream ends, its leader
@@ -883,17 +943,28 @@ NOTHING — and its structure (`_redirect_stderr`, `_resolve_cli`, bounded reads
 Shared and unchanged: operand resolution, the live fingerprint, `disposable_checkout`, plan staging through
 `stage-bound-plan.py`, prompt staging through `stage-prompt.py --guard --min-bytes 1000`, the post-staging baseline,
 the empty-leaf and `.diag` pre-checks, the exclusive `.model` write, the post-run live/basis/disposable checks (exit 3),
-the refusal echo and the anchored verdict. **Changed for both backends (round 10, codex Q1): a voided round leaves no
-transcript.** Exit 3 after the reviewer ran means a post-run comparison failed while the reviewer's answer — perhaps
-an approval — already sits in the leaf, and persistence takes the status a caller gives it. So the harness's EXIT
-trap, on exit 3 once the reviewer has run, MOVES the leaf's bytes into `<leaf>.diag` (after a `VOIDED (exit 3)`
-header, for the owner to read) and EMPTIES the leaf, which `persist-verdict.sh` and `review-verdict.py write` already
-treat as MISSING. **Round 11 widens it to EVERY unsuccessful capture:** ANY non-zero exit once the reviewer was
-launched — a void (3), a refusal (4), a capture cut short by the PTY's timeout or by a signal, whose partial output
-the PTY persists — empties the leaf the same way; the launch mark is set just BEFORE the launch; and TERM, INT and
-HUP are trapped as `exit 143`/`130`/`129`, so a signal ends the round through the EXIT trap (bash runs it once the
-foreground PTY wrapper has written what it captured and returned). Only a clean round (exit 0) leaves a transcript.
-The Codex harness is untouched; its void stays caller-enforced (COREDEV-2888). Backend-specific:
+the refusal echo and the anchored verdict. **Changed for both backends: the PUBLICATION BOUNDARY (round 12, codex
+Q1; it supersedes rounds 10–11's revocation).** The transcript is the PTY's capture, and the PTY writes it when the
+capture ends — BEFORE the trees are checked. So no answer goes there: both adapters write the validated answer to
+`<leaf>.response` and print nothing (§2.2 item 10; the gemini-cli adapter gains the same `--response`), and the CLI
+has no route to the PTY (F33). The harness refuses a pre-existing `<leaf>.response` before launch, like `.diag`, and
+its LAST step — the capture's status 0 and every post-run comparison passed — moves `<leaf>.response` onto the
+transcript with one `os.replace` in the store's own directory (the response a regular, non-empty file this user
+owns; the transcript a regular file), then fsyncs the directory. The moved file is a regular file, not a link, and
+newer than its launch record, as `review-verdict.py`'s freshness check requires. A crash, kill, timeout or power loss
+at ANY earlier point leaves NO ANSWER in the transcript: it is EMPTY, which `persist-verdict.sh` and `review-verdict.py
+write` treat as MISSING — or, if an adapter failed before redirecting its own stderr to `.diag` (an argument error, a
+Python start-up failure, before any reviewer ran), it holds only that failure, with no verdict line and a non-zero
+exit. A void, a failed publication, or an interruption after the adapter wrote it leaves the answer in
+`<leaf>.response` for the owner to read; a round the ADAPTER refused writes none (it writes only a validated answer).
+Nothing removes it — like `.diag`, it is the owner's (`cleanup_coredev_2619_leaks.py` is a fixed manifest and does not
+reach it) — and forwarded in the transcript's place it is refused (A10). The adapter creates `--response` only AFTER
+the CLI has run, so its exclusive, no-follow create guards the file's integrity, while the harness's pre-launch check
+is what keeps a planted entry from costing a review.
+`pty-capture.py`'s `DERIVED_SIBLING_SUFFIXES` lists the arm's siblings (`.diag`, `.prompt`, `.plan`,
+`.planbytes`, `.agylog`, `.agylog.probe`, `.response` — none longer than `.promptsha256`, so its headroom is
+unchanged), as its contract says every appended suffix must be. The Codex harness is untouched; its void stays
+caller-enforced (COREDEV-2888). Backend-specific:
 
 - **gemini-cli:** today's code, byte for byte, behind the selector (its `.gemini`/`.env`/`GEMINI.md`/`.agents`
   refusals, settings scan and `.gemini/settings.json` staging).
@@ -1018,7 +1089,9 @@ scratch directory. The label is read with its own pattern, `^DEFAULT_MODEL_LABEL
 (round 2, gemini: the model pattern admits no space or parenthesis), and an empty read fails the preflight naming it. The gemini-cli branch keeps today's `$TMPDIR` ping, which `test_doc_gates` pins. The antigravity ping prompt is "This is a connectivity check, not a planning task: do not create a plan, an
 artifact or a file, and do not call any tool. Reply with exactly the single word: pong". Healthy stays a whole-answer
 `(?i)pong[.!]?`. If a run is otherwise clean and answers with a plan artifact (F11), the preflight retries ONCE and says
-so; a second miss is unavailable. The `gemini-cli` branch is today's code.
+so; a second miss is unavailable. The `gemini-cli` branch is today's code, but for one step both preflights share:
+the adapters now write their answer to `--response <ping>.response`, which the preflight moves onto `<ping>` right
+after the capture (a ping is never persisted, so it needs no later publication) and reads as before.
 
 ### 2.5 Permission scope (decided)
 
@@ -1112,9 +1185,25 @@ and MCP list minimal. The arm REFUSES only where configuration widens the review
 1. **New** `scripts/review/antigravity-review-run.py` (§2.2): Python 3.9-safe (`from __future__ import annotations`,
    no runtime PEP 604, no `match`), `# nosec` on its `subprocess` lines like the gemini adapter. Added to BOTH
    `py_compile` lists in `plugin-ci.yml`; `test_python39_floor`'s two job digests re-frozen.
+1b. `scripts/review/gemini-review-run.py` (§2.3, round 12): a required `--response PATH`, written exactly as the new
+   adapter writes it (§2.2 item 10), ANSI escapes removed with the same loaded `ANSI_RE` (its docstring's stated
+   normalization left that step to `pty-capture.py`, which the answer no longer passes through); the answer is no
+   longer printed to stdout. Its module docstring's contract —
+   today "nothing but the validated response reaches the PTY" — becomes "NOTHING reaches the PTY; the answer goes to
+   `--response`, published by the harness", and its usage line gains `--response`; the new adapter's docstring says
+   the same from the start. Nothing else in it changes.
 2. `scripts/review/isolated-gemini-review.sh` (§2.3): the selector, the three literals, the timeout check, the
-   antigravity branch, the `.model` third field, `BACKEND=` on the summary. The gemini-cli branch is today's code moved
-   under the selector (shell lines gain one level of indentation; heredoc bodies are byte-identical).
+   antigravity branch, the `.model` third field, `BACKEND=` on the summary, and, for both backends (round 12), the
+   `.response` pre-check, `--response "${OUT}.response"` on each adapter launch and the publication step as the last
+   act before the summary. The gemini-cli branch is otherwise today's code moved under the selector (shell lines gain
+   one level of indentation; heredoc bodies are byte-identical).
+2e. `scripts/pty-capture.py`: `DERIVED_SIBLING_SUFFIXES` lists the Gemini arm's siblings (§2.3, round 12) — the
+   module's own contract for every appended suffix; its longest entry, and so the leaf-name headroom, is unchanged —
+   and its docstring's Gemini usage example gains `--response "$GEMINI_TRANSCRIPT.response"` ON THE SAME LINE. That
+   line is a frozen COREDEV-2619 inventory destination (site `scripts/pty-capture.py:31`, destination line 32), so
+   the edit is line-neutral and only that site's `payloads` and `payloadSha256` are re-pinned (precedent `303f3b3`,
+   which re-pinned the same site); the site at destination line 592 does not move, and `test_transcript_path_inventory`
+   stays green (rehearsed: 19 OK). A first draft that added two comment lines there failed nine of its cells.
 2b. `scripts/review/reviewer-env.sh` (§2.3): on the antigravity backend only, system directories first and PATH entries
     under a reviewer-writable root (§2.3 item 1) dropped; the gemini-cli backend's PATH rule is unchanged.
 2c. **New** `scripts/review/antigravity-location.py` (§2.3): the reviewer-writable roots (the one list), the location
@@ -1142,7 +1231,9 @@ and MCP list minimal. The arm REFUSES only where configuration widens the review
    (§2.3 item 2), the rule that the LAST anchored `VERDICT:` line is the round's (the harness's summary takes it) and a
    first/last mismatch is read as the more conservative of the two, the limits the skill must keep stated (the probe-and-review same-binary/version check makes a
    round consistent but does not certify a newer agy's permission semantics — L9 does, per version; operator hooks,
-   plugins, skills and MCP servers still load, §2.9), diagnostics (`.agylog`, the `.diag` summary line), and the one-shot preamble demanding the
+   plugins, skills and MCP servers still load, §2.9), diagnostics (`.agylog`, the `.diag` summary line, and
+   `<leaf>.response`: where a refused, voided or interrupted round's answer is kept — never published, never evidence,
+   refused if forwarded as the transcript, §2.3), and the one-shot preamble demanding the
    VERDICT line FIRST and LAST (agy summarizes short approving answers unless told; plugin history). The two grants
    stay exactly `capture-gemini-review.sh *` and `preflight-gemini.sh`. No fenced line and no launch-shaped inline
    span names `agy` (`test_doc_gates` raw-launch gate), and the gemini-cli warnings `test_doc_gates`'
@@ -1222,8 +1313,25 @@ and MCP list minimal. The arm REFUSES only where configuration widens the review
     error, with a stand-in for the operator's CLI reached 0 times. The decoy guards a FUTURE fixture that lives wholly
     under `$HOME`. Because §2.3's PATH changes apply to the antigravity
     backend only, these suites' stubs under `mkdtemp()` are still found; each positive control already asserts its
-    stub was called. `test_gemini_cli_arm.assert_void` additionally asserts the EMPTIED leaf and the answer in
-    `.diag`, and its docstring stops saying a void's transcript stays (round 11, codex Q2). `mutate_gemini_cli_arm.py` anchors are re-checked (each must still match exactly once), and the
+    stub was called. `test_gemini_cli_arm.assert_void` additionally asserts the EMPTY transcript and the answer held in
+    `.response`, and its docstring stops saying a void's transcript stays (rounds 11–12, codex). **Every stand-in for
+    `gemini-review-run.py` in these suites follows the adapter's new channel** (round 12): it takes `--response` and
+    writes its answer there, printing nothing. The rehearsal found them by running the suites against the publication
+    boundary: a stand-in that still prints leaves no `.response` to publish, so its clean round refuses (exit 4). The
+    spelling is contract: `test_transcript_path_threading`'s `WRITER_SHIM` (which `test_m5_path_contract` imports)
+    requires exactly one bare `--response` among the adapter's options, equal byte for byte to `<allocated>.response`,
+    so a hostile leaf name must survive into that operand as one argument; `test_gemini_cli_arm`'s adapter-level cells
+    go through one `run_adapter` helper that passes `--diagnostics` and `--response` as the harness does, asserts the
+    PTY capture EMPTY, and returns the response file's bytes (a regular file only). **The fallback suite gains the
+    same `.response` cells as the new one:** G4b's adapter half and harness half each refuse a pre-existing
+    `.response` of every kind, as they do `.diag`. **`mutate_gemini_cli_arm.py`:** "diag opened without `O_EXCL`" is
+    re-anchored (its flags line now also occurs in `_write_response`); G3's ANSI case is its own cell and "CR
+    normalization dropped" names the whole G3 class again once the adapters strip ANSI; new rows — the fallback
+    adapter keeps ANSI; `_write_response` without `O_EXCL`; the `.response` pre-check skipped; published before the
+    post-run checks (killed by G1 only through its empty-transcript assertion: the pre-migration G1 stays green under
+    it); the held answer discarded on exit (killed by G1 only through its held-answer assertion). The table had 70
+    rows; with these it has 75.
+    `mutate_gemini_cli_arm.py` anchors are re-checked (each must still match exactly once), and the
     runner gains a BASELINE step (round 2, codex Q2): it first runs every cell the table names, unmutated, and aborts
     unless they pass, so a broken fixture can never be scored as a killed mutant. The new table has the same step.
 12. **New** `scripts/tests/test_antigravity_arm.py` (§4 A-cells) with an inline stub `agy` (`-I` shebang) that writes
@@ -1232,7 +1340,14 @@ and MCP list minimal. The arm REFUSES only where configuration widens the review
     variable, by design, and A4 asserts it exactly. The stub records its argv, environment, working directory and
     stdin type to a sibling log the same way. Fixtures live under a per-test directory below
     `$HOME/.local/state/unleashed-mail-tests/` (the §2.3 location rule refuses every reviewer-writable root, `~/.cache`
-    included since revision 7), removed afterwards. **New**
+    included since revision 7), removed afterwards. Every direct adapter run in it — the shared `run_adapter` and the
+    SIGTERM cell's own launch — passes `--response <leaf>.response` and asserts the PTY capture EMPTY (round 12).
+    **Nothing outlives a cell** (revision 12): a harness killed by SIGKILL cannot run its EXIT trap, so each killing
+    cell removes its own disposable copy — in the system temporary root on macOS whatever the cell sets (F34),
+    identified by the staged prompt path it mirrors, the fixture's own state directory — and the filter-script
+    helper registers its system-temporary directory for removal; a prototype run had left 240 script directories
+    and 44 copies of about 12 MB each.
+    **New**
     `scripts/tests/mutate_antigravity_arm.py` (same format and exactly-once rule as the gemini table).
 13. README (capability table, gate description, a v2.8.37 What's New), CHANGELOG `[2.8.37]`, version 2.8.36 → 2.8.37
     at all five sync points (`plugin.json`, README H1, README What's New, README counts — unchanged at 21/21/0/1 —
@@ -1246,10 +1361,10 @@ byte reach the transcript shows up as an extracted approval.
 
 - **A1, isolation still catches a writer.** Approving stubs that write in the copy, into the live checkout, and over
   the staged plan → exit 3 with the matching `GATE FAILED` reason and no `TREE=clean`; a stub that renames a
-  neutralized file back → exit 3. **Each voided round's leaf is EMPTY afterwards and its `.diag` holds the answer
-  after the `VOIDED (exit 3)` header** (round 10, codex Q1). A clean stub is the positive control. Mutants: drop each
-  post-run comparison (the staged-prompt comparison's mutant is killed by A6's ported prompt-tamper cell); keep the
-  answer in the leaf on a void; never mark the reviewer as having run.
+  neutralized file back → exit 3. **Each voided round's transcript is EMPTY afterwards — the answer was never
+  published — and `<leaf>.response` still holds it** (rounds 10–12, codex Q1). A clean stub is the positive control,
+  its transcript the published answer. Mutants: drop each post-run comparison (the staged-prompt comparison's mutant
+  is killed by A6's ported prompt-tamper cell).
 - **A2, nothing unvalidated reaches the transcript — ONE condition per case (round 1, codex Q2).** The base fixture
   is a valid, APPROVING run (rc 0, a correct init, a `SUCCESS` result with an approving response, a log that passes
   every assertion). Each case changes exactly ONE thing and must leave an EMPTY leaf, adapter exit 4, and `.diag`
@@ -1330,7 +1445,10 @@ byte reach the transcript shows up as an extracted approval.
   non-empty `settings` object → exit 4, no call. Mutants: skip the stored-grant read; accept a missing `config.json`;
   accept non-canonical spellings; accept widening settings; skip `antigravity-cli/settings.json`; accept unknown
   grant fields; accept project settings.
-- **A3, the transcript is the response, normalized.** CRLF, lone CR, no trailing newline, ANSI escape; a response that
+- **A3, the transcript is the response, normalized.** CRLF, lone CR, no trailing newline, ANSI escape (stripped by
+  the ADAPTER since round 12, with `pty-capture.py`'s loaded `ANSI_RE`; a copy of the adapter that cannot load it
+  refuses, exit 4; and on the PUBLISHED transcript of both backends — mutants: each adapter keeps the escapes; the
+  unloadable pattern accepted); a response that
   ECHOES the template line `VERDICT: <APPROVE|APPROVE_WITH_NOTES|REQUEST_CHANGES>` yields `VERDICT=<none — FAILED
   REVIEW>`, and stderr's APPROVE never appears. The summary line reports the response's own verdict and
   `BACKEND=antigravity`.
@@ -1432,17 +1550,48 @@ byte reach the transcript shows up as an extracted approval.
   the leader.
 - **A10, end to end.** A clean antigravity round through `capture-gemini-review.sh` → `persist-verdict.sh` and
   `review-verdict.py write` accept it as `gemini=APPROVE`; a refused round's empty leaf is rejected by both as MISSING;
-  and a round VOIDED after an approving answer (a stub writing into the copy) — exit 3, the leaf empty — is rejected
-  by both as MISSING when forwarded as `gemini=APPROVE` (round 10, codex Q1); the same on the FALLBACK backend (a
-  shim body that approves and writes into the copy; round 11, codex Q2); and a round ended by SIGTERM to the
-  capture's process group once the answer is in the leaf (during the post-run checks, which a 3000-file fixture
-  tree keeps measurable) → exit 143, the leaf empty, the answer in `.diag` after `VOIDED (exit 143)`, both
-  entrypoints refuse (round 11, codex Q1). Mutants: only exit 3 empties; signals bypass the EXIT trap; clearing
-  restricted to antigravity.
+  and a round VOIDED after an approving answer (a stub writing into the copy) — exit 3, the transcript empty, the
+  answer held in `.response` — is rejected by both as MISSING when forwarded as `gemini=APPROVE` (round 10, codex Q1);
+  the same on the FALLBACK backend (a shim body that approves and writes into the copy; round 11, codex Q2). **The
+  publication boundary (round 12, codex Q1), on BOTH backends:** a SIGKILL, and a SIGTERM, to the capture's process
+  group DURING THE POST-RUN CHECKS — the moment `pty-capture.py` has written `<leaf>.captureid`, which it writes
+  right after the transcript, so the PTY has finished and the harness is verifying (a 3000-file fixture tree keeps
+  that measurable), with the answer held in `.response` → the transcript EMPTY, both entrypoints refuse; a SIGTERM
+  while the reviewer — and the PTY writer — still run (a stub, or a shim body, that sleeps) → the transcript empty and
+  no `.response`. Every such cell asserts only once EVERY writer has stopped: the capture's process group empty AND no
+  process left whose argv names the fixture root (the adapter runs in the PTY's own session and the CLI in its own,
+  outside that group); a process still running fails the cell. A during-checks cell whose answer was already
+  published when the signal landed FAILS as inconclusive instead of passing. A refused round's answer, held in
+  `<leaf>.response`, forwarded IN the transcript's place beside a genuine Codex capture → refused by both entrypoints
+  (`transcript failed freshness: per-run transcript filename has no canonical run ID`). A clean round → the
+  transcript is the answer and no `.response` remains; the CLI's attempt to open `/dev/tty` is refused (F33). A
+  pre-existing `<leaf>.response` — regular file, link to a writable victim, dangling link, FIFO — planted on an
+  allocated, bound leaf before the harness runs → refused before launch, the CLI never called, the transcript empty,
+  the planted entry and the victim untouched (the shape of the fallback suite's G4b harness half). During the
+  post-run checks, `.response` replaced by a link to a victim, or by an empty file → publication refuses, exit 4,
+  `is not a non-empty regular file this user owns; nothing is published`, and the transcript stays an EMPTY regular
+  file (the owner half cannot be planted without a second user). **The
+  positive control for every MISSING cell:** a clean antigravity round and a Codex round, both captured through the
+  shipped helpers, persisted by `persist-verdict.sh`, then `review-verdict.py verify` and `resolve-plan-gate.sh` →
+  `GATE OK` — publication replaces the transcript's directory entry, and the moved file must still pass the
+  allocator's freshness and attestation checks, or every refusal above would be green for the wrong reason
+  (`test_end_to_end_gate`'s whole-chain cell shows the same on the fallback backend). Mutants: skip publication; also
+  print the answer to the PTY (the antigravity adapter — every adapter cell asserts stdout empty — and the gemini-cli
+  adapter — each killed by that backend's during-checks SIGKILL cell as well as by the stdout assertion); attach the
+  CLI to the PTY's session; drop the `.response` pre-check (killed by the planted-entry cell, not by reading the
+  source); publish any entry kind (drop publication's regular, owner and non-empty check); publish before the
+  post-run checks; discard the held answer on exit (the cleanup trap also removing `.response`: a no-op on a clean
+  round, so only the void cells' held-answer assertions can kill it); publish a transcript older than its launch
+  record. **A3 adds the adapter half:** a pre-existing
+  `--response` of each kind (a regular file holding a LONGER body, so a non-exclusive write would leave mixed bytes; a
+  link to a victim; a dangling link; a FIFO, last) → exit 4, `could not write the response file`, nothing written
+  through, no link target created — mutant: `_write_response` without `O_EXCL`. A test helper reads a response path
+  only after `lstat` shows a regular file: reading a planted FIFO blocks forever, which is how the first draft of
+  this cell hung.
 
 **Executed mutation table** (`mutate_antigravity_arm.py`): every mutant named above, each anchor matching exactly
 once, each turning its cell red, after an unmutated baseline of every cell it names; recorded in the PR. The
-prototype's table carries 119 of them (all revision-7 and revision-8 controls, and most earlier ones); the rest —
+prototype's table carries 130 of them (all revision-7, -8 and -12 controls, and most earlier ones); the rest —
 A2b's in-enum effort, review-after-a-failed-probe and posture-after-the-review mutants, A8c's `submodule.*` key, A9b's
 harness-side check, A1's post-run comparisons — arrive with their cells in the implementation.
 
@@ -1503,10 +1652,12 @@ harness-side check, A1's post-run comparisons — arrive with their cells in the
 
 - **The Codex arm** and the Kimi stand-in are untouched, but for the Codex harness's one baseline-`status` line (§3
   item 3b).
-- **A void is mechanical in THIS arm only.** Since revision 10 the Gemini arm's harness empties a voided round's
-  transcript (§2.3), so exit 3 cannot become a persisted approval here. The Codex arm's void stays caller-enforced as
-  today; a clean-round receipt for every arm is COREDEV-2888.
-- **The copy's parent directory** (`$TMPDIR/<scratch>`) is outside the fingerprints. The reviewer writes nothing
+- **Publication is mechanical, and crash-safe, in THIS arm only.** Since revision 12 an answer reaches the Gemini
+  arm's transcript only after every post-run check has passed (§2.3), so neither a void nor a crash can become a
+  persisted approval here. The Codex arm's transcript is still written by its PTY before its checks, and its void
+  stays caller-enforced as today; a clean-round receipt for every arm is COREDEV-2888.
+- **The copy's parent directory** (the `mktemp -d` directory: under `$TMPDIR` on Linux, under the Darwin user
+  temporary directory on macOS whatever `TMPDIR` says — F34) is outside the fingerprints. The reviewer writes nothing
   (§2.5), and agy does not load instruction files from there (F32); another local process of the user could still
   write it, which is the operator's own environment.
 - **What rests on the two deny rules.** Since revision 7 no reviewer command runs, and since revision 8 no reviewer
