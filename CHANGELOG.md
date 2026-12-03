@@ -145,19 +145,27 @@ from the host app's `MAJOR.MINORRELEASE.YYMMBB` scheme in `docs/VERSIONING.md`).
   - A clean exit keeps its status.
   - Plan §2.2 item 11 had accepted this residue on the premise that no wait without a reap existed at the 3.9
     floor. That premise was incomplete, because kqueue is such a wait.
+- **Each adapter is its CLI's only reaper** (a review of the kill-order fix). An ignored SIGCHLD is inherited
+  across exec, and with it the kernel reaps the leader the moment it exits.
+  - Under `waitid` the exit was then unknowable (`ECHILD`, read as "still running"), so the agy reader waited out
+    a descendant holding its stdout: 8 s, not about 1.
+  - Under kqueue, `ESRCH` read as an exit, so the group was signalled with its leader already reaped.
+  - Either way, Popen read `ECHILD` as status 0, so a failing `gemini` CLI passed the fallback's exit-status check.
+  - Both adapters now set SIGCHLD back to its default before the launch (`_reap_only_here`).
 
 ### Tests
 
 - **New `scripts/tests/test_antigravity_arm.py`** (stub-driven, hermetic: its HOME is the fixture and the
   harness cells run a copy of the plugin's `scripts/` inside it) and **`mutate_antigravity_arm.py`**
-  (237 rows, each killed). `mutate_gemini_cli_arm.py` grows to 78 rows; both tables start with a
-  BASELINE step.
+  (239 rows, each killed). `mutate_gemini_cli_arm.py` grows to 78 rows; both tables start with a
+  BASELINE step. A row whose code is loaded on one platform only (the kqueue and `waitid` waits) is reported
+  NOT RUN where it cannot be killed, and fails the table: every row is killable on macOS with Python 3.13 or later.
 - Seven existing suites pin `UNLEASHED_GEMINI_BACKEND=gemini-cli`, read `FALLBACK_MODEL`, follow the
   adapters' `--response` channel and the two `pty-capture.py` passes, and place a fail-loud decoy `agy`
   outside every reviewer-writable root. `test_agy_recipe_gate` exempts exactly the adapter's CLI-name
   line; `test_doc_gates` widens its model-id and label patterns.
 - **Live cells** L1–L10 (plan §4) are recorded in `docs/planning/evidence/COREDEV-3527-live-cells.md`, with R1–R4
-  repeating the CLI-lifecycle runs on the kill-order fix.
+  repeating the CLI-lifecycle runs on the kill-order fix, and R5–R6 on the commit that adds the SIGCHLD reset.
 
 ## [2.8.36] — 2026-10-14
 

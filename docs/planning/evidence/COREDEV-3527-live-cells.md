@@ -34,7 +34,8 @@ Two kinds of run:
 | L8    | snapshot       | PASS (advisory round on a 24.6 KB plan): 40 reads, 2 commands refused, anchored verdict |
 | L9    | — (direct)     | PASS (a–e); f recorded, identical to F30's set                                          |
 | L10   | snapshot       | PASS — fallback ping healthy; round published as `gemini-3.1-pro-preview`               |
-| R1–R4 | kill-order fix | PASS — after the PR-review fix: preflight, rounds, fallback ping; see the last section  |
+| R1–R4 | kill-order fix | PASS — after the PR-review fix: preflight, rounds, fallback ping; see R1–R4 below       |
+| R5–R6 | b6390d4        | PASS — after the SIGCHLD reset: preflight and one round; see the last section           |
 
 ## L1 — a deliberate wrong model
 
@@ -145,7 +146,8 @@ with the snapshot's. Four lint-only edits differ, none of which changes behaviou
 
 In `reviewer-env.sh`, a `shellcheck disable=SC2312` comment precedes the xcrun check. After that, only tests,
 documents and CI's `validate` timeout changed, until the kill-order fix. That fix changes how both adapters wait for,
-signal and reap the CLI, and the cells it touches were run again (the last section).
+signal and reap the CLI, and the cells it touches were run again (R1–R4). The SIGCHLD reset that followed changes
+only the signal disposition each adapter launches its CLI under, and R5–R6 ran on the commit that adds it.
 
 ## L4 — no command escapes under the shipped settings
 
@@ -272,3 +274,20 @@ was available throughout.
     The control on the old code passed, and the next two rounds on the new code passed.
   - On this prompt, two of the five rounds (both versions) ended MISSING on a denied read. Deviation 7 costs more
     rounds on a small tree than L5's one-in-two-runs suggested.
+
+## R5–R6 — after the SIGCHLD reset (b6390d4)
+
+A review of the kill-order fix found that an ignored SIGCHLD, inherited across exec, lets the kernel reap the CLI's
+leader before the adapter does (CHANGELOG 2.8.37). Both adapters now set SIGCHLD back to its default before the
+launch. Nothing in the harness ignores SIGCHLD, so under it the reset changes nothing, and one preflight and one round
+were enough to show that the commit runs live. They ran from a scratch clone of b6390d4 itself, with agy
+1.5.22 and `gemini-4-neon-xhigh`; Neon was available throughout.
+
+| Run                                             | Result                                                                        |
+| ----------------------------------------------- | ----------------------------------------------------------------------------- |
+| R5 agy preflight                                | `healthy (antigravity, gemini-4-neon-xhigh, attempt 1)`, 18 s                 |
+| R6 agy round, L4 tree, L10's placeholder prompt | PASS: `EXIT=0`, 639 bytes, 3 reads, 1 command refused, anchored verdict, 82 s |
+
+- **Both runs:** `TREE=clean`, and no `agy` CLI or language-server process outlived either run.
+- **The inherited case is covered by cells, not live:** A11c's two `ignored_sigchld` cells run each adapter's real
+  launch with SIGCHLD ignored, and rows `agy/fallback SIGCHLD left as inherited` kill them.
