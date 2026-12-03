@@ -374,9 +374,9 @@ _JOB_DIGESTS = {
     # COREDEV-2875: the pin moved to 2.1.294 (Haiku 5.5's alias needs 2.1.293+), in both jobs.
     # COREDEV-2882: Dependabot bumped actions/setup-node 7.0.0 -> 7.1.0; validate and load-check use it and are re-frozen.
     # COREDEV-3527: both py_compile lists gain the Antigravity adapter and its location helper; validate and
-    # py39-smoke are re-frozen.
+    # py39-smoke are re-frozen. Then validate's timeout-minutes moved 15 -> 25 (its suite outgrew 15 on ubuntu).
     ("plugin-ci.yml", "validate"): (
-        "2d91fbfd65fb5ae3b7167321274b9b7c7d715983f2c25402c8a1df71e2a7f587"
+        "3733f3aaeade541fe587bfa3528a0dc60b0c134d4f051d4626048aab86086f26"
     ),
     ("plugin-ci.yml", "py39-smoke"): (
         "e1410355f03ad6587f0d71aab4036d3c1ac8837a16c7cad0df03f3c2d962853b"

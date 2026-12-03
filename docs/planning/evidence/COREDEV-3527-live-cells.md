@@ -135,10 +135,15 @@ No marker remained, and the report file was removed.
 
 "snapshot" is a local commit in a scratch clone: b42c0d6 plus every fix in this PR, before the last tests were added.
 Before the PR commit was made, its `scripts/review`, `scripts/lib`, `skills/gemini-review` and `hooks` were compared
-with the snapshot's. Three lint-only edits differ, none of which changes behaviour: in `antigravity-location.py`, the
-`:(optional)` prefix is stripped with `str.removeprefix` instead of an equivalent slice, and `_xcrun_cache`'s signature
-is wrapped with a `noqa: PLR0911`; in `reviewer-env.sh`, a `shellcheck disable=SC2312` comment precedes the xcrun
-check. Otherwise only tests and documents changed after the cells ran.
+with the snapshot's. Four lint-only edits differ, none of which changes behaviour. In `antigravity-location.py`:
+
+- the `:(optional)` prefix is stripped with `str.removeprefix` instead of an equivalent slice;
+- `_xcrun_cache`'s signature is wrapped with a `noqa: PLR0911`;
+- the two `sys.platform` checks read a module-level `_DARWIN` bool, so mypy's Linux pass does not mark the macOS-only
+  code unreachable.
+
+In `reviewer-env.sh`, a `shellcheck disable=SC2312` comment precedes the xcrun check. Otherwise only tests,
+documents and CI's `validate` timeout changed after the cells ran.
 
 ## L4 — no command escapes under the shipped settings
 

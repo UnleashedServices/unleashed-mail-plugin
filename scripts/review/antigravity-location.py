@@ -56,6 +56,9 @@ _ROOTS = (
 # the CLI's whole state directory is taken, since only part of it was measured). `$XDG_CACHE_HOME` measured denied, but it
 # names a cache by intent, so it is taken too when set to an absolute path.
 _HOME_ROOTS = (".cache", "Library/Caches", ".gemini/antigravity-cli")
+# A plain bool, not an inline `sys.platform` comparison: mypy evaluates those for the platform it runs on, so on Linux
+# (CI) the macOS-only code after `if sys.platform != "darwin": return` reads as unreachable.
+_DARWIN: bool = sys.platform == "darwin"
 # The external commands of `isolated-gemini-review.sh`'s post-run section and of `tree-fingerprint.sh` (a cell checks
 # the sources against this list, so a new one cannot be added to them silently).
 COMMANDS = (
@@ -232,7 +235,7 @@ def inside(path: str, root: str) -> bool:
             if parent == node:
                 return False
             node = parent
-    if sys.platform != "darwin":
+    if not _DARWIN:
         return False
     folded, folded_root = (
         unicodedata.normalize("NFD", text).casefold() for text in (path, root)
@@ -261,7 +264,7 @@ def _xcrun_cache(  # noqa: PLR0911
         return f"xcrun_nocache is set to {nocache[:40]!r}; only '1' is known to turn the developer-tool shims' cache off"
     cache = os.environ.get("xcrun_db", "")  # noqa: SIM112
     if not cache:
-        if sys.platform != "darwin":
+        if not _DARWIN:
             return ""
         return (
             "xcrun_db is unset: on macOS `/usr/bin/git` and `/usr/bin/python3` execute the tool their lookup cache in "

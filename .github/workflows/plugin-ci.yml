@@ -37,7 +37,11 @@ jobs:
     runs-on: ubuntu-latest
     # Raised from 10: measured 3m00s, but this PR added an `apt-get install zsh` step whose duration
     # depends on the package mirror, so the headroom is less predictable than the median suggests.
-    timeout-minutes: 15
+    # Raised from 15 (COREDEV-3527): the scripts suite took 661 s on alpha (job 12.5 min), and the
+    # Antigravity arm's suites push it past 877 s on ubuntu, where the 15-minute job was cancelled
+    # mid-suite with every test so far passing. The job now needs about 17 minutes; 25 leaves room
+    # for mirror variance and further growth.
+    timeout-minutes: 25
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

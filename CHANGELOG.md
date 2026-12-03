@@ -127,6 +127,12 @@ from the host app's `MAJOR.MINORRELEASE.YYMMBB` scheme in `docs/VERSIONING.md`).
   base — formatting it rewrites 482 lines and turns 12 exact-text mutation anchors in three suites into
   silent no-ops. shfmt only; shellcheck and every other linter still check it. `test_trunk_check_workflow`
   cell 4's frozen ignore list and normalised-config digest are re-pinned for both ignore changes.
+- **`plugin-ci.yml`:** the `validate` job's `timeout-minutes` moves from 15 to 25. Its scripts suite took 661 s on
+  `alpha`, and this release's suites pushed it past 877 s on ubuntu, where the 15-minute job was cancelled mid-suite
+  with every test so far passing. `test_python39_floor` re-pins the job's digest.
+- **mypy on Linux:** `antigravity-location.py` and `test_antigravity_arm.py` read the platform from a module-level
+  bool. mypy evaluates an inline `sys.platform` comparison for the platform it runs on, so CI's Linux pass marked the
+  macOS-only code unreachable.
 
 ### Tests
 

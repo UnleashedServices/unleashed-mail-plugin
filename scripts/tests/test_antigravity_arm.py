@@ -158,6 +158,9 @@ def good_case() -> dict:
 
 
 _XCRUN_WARM: list[Path] = []
+# A plain bool, not an inline `sys.platform` comparison, which mypy evaluates for the platform it runs on (on Linux the
+# code after an inline `!= "darwin"` return reads as unreachable).
+_DARWIN: bool = sys.platform == "darwin"
 
 
 def _warm_xcrun_cache() -> Path | None:
@@ -167,7 +170,7 @@ def _warm_xcrun_cache() -> Path | None:
     developer directory up again (about 1.5 s): a cell that runs git through the shim took minutes. A private cache
     under HOME is what `reviewer-env.sh` gives the antigravity backend (diff audit F20); a copy of a warm one is fast.
     """
-    if sys.platform != "darwin" or not Path("/usr/bin/xcrun").exists():
+    if not _DARWIN or not Path("/usr/bin/xcrun").exists():
         return None
     if not _XCRUN_WARM:
         directory = Path(tempfile.mkdtemp(prefix="antigravity-xcrun-"))
