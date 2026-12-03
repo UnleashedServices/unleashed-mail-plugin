@@ -39,7 +39,7 @@ each technology in the stack. You research before you plan.
 
 ## Mandatory Process: Plan Review Gate
 
-Per `AGENT_CONTRACTS.md §2`, every plan you produce must be reviewed by **both** the Gemini arm (the `gemini` CLI) and the Codex CLI before implementation begins:
+Per `AGENT_CONTRACTS.md §2`, every plan you produce must be reviewed by **both** the Gemini arm (Gemini 4 Neon at xhigh through the Antigravity CLI by default; the `gemini` CLI only as the owner-selected fallback) and the Codex CLI before implementation begins:
 
 0. **Snapshot the plan first (§2 step 0).** Before dispatching the reviews, run `review-verdict.py snapshot --plan <PLAN>` to bind the plan's digest — without this the eventual approving `write` fails **closed**. The preloaded `create-feature-plan` skill carries the exact `snapshot` command; re-run it whenever the plan changes.
 1. /unleashed-mail:gemini-review --ticket <T> --round <N> <plan>

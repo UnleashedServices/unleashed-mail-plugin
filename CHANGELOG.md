@@ -13,6 +13,182 @@ from the host app's `MAJOR.MINORRELEASE.YYMMBB` scheme in `docs/VERSIONING.md`).
 
 ## [Unreleased]
 
+## [2.8.37] — 2026-12-02
+
+### Changed
+
+- **The plan gate's Gemini arm runs Gemini 4 Neon at xhigh through the Antigravity CLI (COREDEV-3527).**
+  The `gemini` CLI with `gemini-3.1-pro-preview` stays as the owner-selected fallback
+  (`UNLEASHED_GEMINI_BACKEND=gemini-cli`, in the environment the owner starts — never an operand, never
+  automatic). The reviewer slot stays `gemini`; each round records its backend as the third field of
+  `<transcript>.model` and as `BACKEND=` on the summary line.
+  - **`scripts/review/antigravity-review-run.py`, the new adapter.** Runs the CLI with
+    `--mode plan --sandbox`, settings holding two deny rules (`command(*)`, `write_file(*)`) and no allow rule,
+    `--output-format stream-json` and its own `--log-file`. A settings probe (the review's argv with an
+    effort no model accepts) asserts the posture before the review; the review's log asserts it again,
+    with the model id, the label, the sandbox, plan mode and the version (minimum 1.5.21; recorded, not
+    pinned). Every stream step is checked: a command or write that ran, an MCP call, a delegated
+    sub-agent, an unadmitted tool or an event after the result refuses the round. Operator grants in the
+    CLI's stored settings — including 1.5.22's nested project grant objects — refuse it before launch.
+    The CLI gets an environment built from nothing, stdin from `/dev/null` and its own session; its
+    process groups are killed on every exit and on SIGTERM/SIGHUP/SIGINT.
+  - **`scripts/review/antigravity-location.py`.** The reviewer-writable roots (the temporary roots,
+    `~/.cache`, `~/Library/Caches`, `~/.gemini/antigravity-cli`, an absolute `XDG_CACHE_HOME`): the
+    transcript store, the live checkout and the plugin's `scripts/` must lie under `$HOME` and outside
+    them; every command the harness runs after the review must resolve outside them; no git
+    configuration may come from them, and a submodule refuses.
+  - **`scripts/review/preflight-antigravity.sh`.** `preflight-gemini.sh` stays the one granted command and
+    `exec`s it on the default backend; the ping runs the full assertion set, its evidence kept under the
+    state directory, never `$TMPDIR`.
+  - **Instruction files are renamed in the disposable copy** (`AGENTS.md`, `GEMINI.md`, `CLAUDE.md`,
+    `.agents`/`.agent`/`_agents`/`_agent`, any depth, to `<name>.unleashed-review`), and a copy that
+    still holds one after staging refuses. `stage-prompt.py` gains `--guard-note`. The 1000-byte floor does
+    not count the note, so the prompt itself still needs about 620 bytes, as on the fallback. Counted, the
+    note's ~600 bytes let a stub that only names the plan clear the floor (local Codex review of the PR).
+- **Only a clean round publishes, on both backends.** Each adapter writes its validated answer to
+  `<leaf>.response` and prints nothing. The harness reserves the leaf with
+  `pty-capture.py --allocated <leaf> -- true`, captures the review to a scratch file (whose bytes, if any,
+  go to `.diag`, and refuse an otherwise clean round), and moves `<leaf>.response` onto the transcript as
+  its LAST step — only after the capture's status 0 and every post-run check, and only while the leaf is
+  still the empty, single-linked file it reserved. Any other ending leaves the transcript empty, which
+  persistence reads as MISSING; an unpublished leaf someone wrote is emptied by the EXIT trap and noted
+  in `.diag`.
+- **`scripts/review/gemini-review-run.py` (the fallback).** Takes `--response`, normalizes line endings
+  and strips ANSI with `pty-capture.py`'s `ANSI_RE` before validating, and isolates its CLI like the new
+  adapter (stdin `/dev/null`, its own session, group kill and signal sweep).
+- **`tree-fingerprint.sh`'s `_u_git`** neutralizes every configured git filter driver for the call, and
+  every baseline `status` the gate takes goes through it — including ONE line of
+  `isolated-codex-review.sh`; the Codex reviewer, model and invocation are unchanged.
+- **`reviewer-env.sh`**, on the default backend only: system directories first in PATH, and entries under
+  a reviewer-writable root dropped.
+- **`capture-gemini-review.sh`** refuses, before allocating, an unknown backend, a timeout that is not
+  `^[1-9][0-9]{0,4}$` (at least 120 s on the default backend) and any sixth operand on the default
+  backend.
+- **From the pre-PR diff review and audit, with the live cells:**
+  - **The xcrun cache.** On macOS `/usr/bin/git` and `/usr/bin/python3` are `xcode-select` shims that
+    execute whatever tool their lookup cache names, and that cache normally lies in the user temporary
+    directory, which a reviewer command can write. On the default backend `reviewer-env.sh` points them at a
+    private cache under the plugin's state directory (or at none), and the location rule verifies it.
+  - **Containment by identity.** On case-insensitive APFS, `~/LIBRARY/caches` is `~/Library/Caches`;
+    `antigravity-location.py`'s `inside`, `reviewer-env.sh`'s `_re_under` and the adapter's CLI resolution
+    compare device and inode up the ancestors, not only spelling.
+  - **Folded instruction-file names.** Both instruction-file walks match NFD-normalised, case-folded names,
+    and any entry the volume returns for a canonical name: `agentſ.md` (a long s) IS `AGENTS.md` on APFS.
+  - **Compaction refuses.** A `checkpoint` step (the CLI summarizing a full context with a model the stream
+    does not name) refuses the round; the adapter sets `AGY_CLI_AUTO_COMPACT_OVERRIDE=100%` so that only a
+    genuinely full context compacts. Live, this plan's own review (213 KB) compacted once its context
+    reached about 460k tokens without the override and about 770k with it, so a plan that large is MISSING
+    on this backend (owner's recovery).
+  - **`settings.json`'s `permissions`** are held to the grant rule; the CLI's changelog says headless runs
+    honour them.
+  - **More widening settings refuse:** `allowAgentAccessNonWorkspaceFiles`, a `nonWorkspaceFileAccessPolicy`
+    other than its default, `allowedCommands`, `sandboxAllowNetwork`, and `enableTerminalSandbox` switched off.
+  - **The CLI log is read by shape.** Each line the adapter relies on is picked by its prefix and must match
+    its measured shape in full, or the round refuses. The project-grants line is parsed in both formats
+    1.5.22 writes: a deny-only project runs, and any allow grant refuses.
+  - **`_u_git` cannot fail open.** The filter neutralization is `-c` options built with `set --`: no
+    here-document (which zsh cannot create when its temporary directory is unwritable, so the loop never
+    ran) and no `GIT_CONFIG_COUNT` (ignored before git 2.31).
+  - **An index refresh is not a mutation.** With filters neutralized, `status` re-hashed a stat-dirty
+    filtered file's raw bytes, so its worktree-modified (`M`) column came and went with the live index's stat
+    cache, and an honest round of any arm could be voided. `tree_fingerprint` drops that column; the content
+    half already hashes every tracked file's raw bytes.
+  - **An inherited `MODEL`** that differs from `DEFAULT_MODEL` is refused by the capture wrapper before a
+    leaf is reserved, and fails the preflight. The preflight keeps one directory per run, the newest ten.
+  - The adapter passes `TMPDIR=/tmp` when it is unset or empty; the `.diag` summary prints
+    `label="<label>"` as documented; the harness names a run's ending from its status (124, 125, 128+n, or
+    its own refusal) when the adapter recorded no reason.
+- **From an independent review of those fixes** (five reviewers, each finding then checked by an adversarial
+  verifier):
+  - **No PATH lookup before PATH is safe.** `reviewer-env.sh`'s Darwin case fold ran a bare `tr` inside the PATH
+    filter, so a `tr` committed in the checkout's `bin/` ran as the arm whenever a reviewer-writable root did not
+    exist yet (reproduced in bash and zsh). It runs `/usr/bin/tr`.
+  - **A genuine log line no longer voids the round.** agy 1.5.22 writes a third shared-settings line,
+    `inherited useG1Credits=true`, when the operator's global settings turn AI credits on; the line-shape check
+    refused it. It is recognised and not counted. The workspace, terminal-sandbox and agent-mode lines are now
+    keyed and matched in full like the other families, and `settings.json`'s `permissions` must be spelled
+    canonically.
+  - **The xcrun cache directory** must also lie outside the live checkout and be the user's own at mode 0700; its
+    parent chain is created under umask 077 (umask 002 left `~/.local/state` group-writable, and the transcript
+    allocator then refused every round). The location rule refuses a cache inside the checkout, and an
+    `xcrun_nocache` other than `1`.
+  - **`tree_fingerprint` keeps the whole status in a checkout with a submodule:** the submodule's worktree-modified
+    (`M`) line is the only record of a change inside one, and dropping it certified an edited submodule clean.
+    `_u_git` fails closed on a filter driver whose name holds `=`, which a `-c` option cannot address.
+  - `core.attributesFile = :(optional)<path>` is checked at the path git reads. The `gemini-cli` backend's
+    context-file scan folds names as the default backend's walks do, and asks the volume.
+  - A refused publication prints its `gemini arm (<model>)` line, and a publication I/O error is a `GATE FAILED`
+    line, not a traceback. Both preflights name a ping's ending with the harness's wording (one function). The
+    preflight's prune tolerates a concurrent one.
+- **Docs:** `gemini-review` (backends, setup, permission posture, publication, diagnostics), `review-synthesis`
+  (quotes each Gemini transcript's `.model`; a transcript with no review is MISSING; the Gemini
+  transcript's LAST anchored `VERDICT:` line is the round's), `AGENT_CONTRACTS.md` §2, `CLAUDE.md`,
+  `implement`, `modern-standards-planner`. `skills/review-synthesis/SKILL.md` joins prettier's ignore
+  list beside `implement` (its line-pinned inventory destinations).
+- **`.trunk/trunk.yaml`:** shfmt skips `scripts/review/tree-fingerprint.sh`, which was shfmt-unclean at the
+  base — formatting it rewrites 482 lines and turns 12 exact-text mutation anchors in three suites into
+  silent no-ops. shfmt only; shellcheck and every other linter still check it. `test_trunk_check_workflow`
+  cell 4's frozen ignore list and normalised-config digest are re-pinned for both ignore changes.
+- **`plugin-ci.yml`:** the `validate` job's `timeout-minutes` moves from 15 to 25. Its scripts suite took 661 s on
+  `alpha`, and this release's suites pushed it past 877 s on ubuntu, where the 15-minute job was cancelled mid-suite
+  with every test so far passing. `test_python39_floor` re-pins the job's digest.
+- **mypy on Linux:** `antigravity-location.py` and `test_antigravity_arm.py` read the platform from a module-level
+  bool. mypy evaluates an inline `sys.platform` comparison for the platform it runs on, so CI's Linux pass marked the
+  macOS-only code unreachable.
+- **`py39-smoke` runs on the macOS stock runtime itself (COREDEV-3594).** The required check failed at setup on
+  every PR into `alpha`: `ubuntu-latest` became Ubuntu 26.04, and setup-python has no 3.9 build for it (3.9 is past
+  end of life upstream). The job now runs on `macos-latest` with the stock `/usr/bin/python3`, which is 3.9.6 and is
+  the interpreter the review harnesses run. Nothing is provisioned any more.
+  - The job asserts that `python3` resolves to the stock interpreter and that it is 3.9, so a runner image that
+    ships another version fails the job and says why, instead of passing on a floor nobody runs.
+  - The pty-capture step uses BSD `stat`. Its 0600 check could never fail, because `mktemp` already creates its
+    file with mode 0600. It now widens the file first and checks the capture-id sidecar too, which its comment
+    always promised.
+  - The job name is unchanged: the required checks on `alpha` and `main` match it. `test_python39_floor` re-pins
+    the job's digest.
+- **Both adapters signal the CLI's process group only before reaping its leader** (PR #127 review). Previously,
+  each adapter reaped the leader and then sent `killpg`. Once the leader is reaped its pid is free. With nothing
+  left in its session, that number can go to a new process that leads its own group, and a late `killpg` would then
+  SIGKILL that stranger. The agy reader's `poll()` reaped about a second before the kill on every clean round, and
+  the stderr drain and the signal sweep could signal after the reap.
+  - Now each adapter learns of the exit without reaping: kqueue `NOTE_EXIT` on macOS, where the stock 3.9 has no
+    `os.waitid`, and `waitid(WNOWAIT)` elsewhere. It then kills the group and only then reaps, through one `_reap`.
+    `_reap` first takes the CLI out of `_ACTIVE`, under the lock every killer holds.
+  - `_kill_group` signals only a CLI still in `_ACTIVE`, and no longer calls `proc.kill()`, whose `poll()` reaps.
+  - A clean exit keeps its status.
+  - Plan §2.2 item 11 had accepted this residue on the premise that no wait without a reap existed at the 3.9
+    floor. That premise was incomplete, because kqueue is such a wait.
+- **Each adapter is its CLI's only reaper** (a review of the kill-order fix). On Linux an ignored SIGCHLD survives
+  exec, and with it the kernel reaps the leader the moment it exits.
+  - `waitid` then fails with `ECHILD`, read as "still running", so the agy reader waited out a descendant holding
+    its stdout: 8 s, not about 1.
+  - The group was signalled with its leader already reaped.
+  - Popen read the lost status as 0, so a failing `gemini` CLI passed the fallback's exit-status check.
+  - Both adapters now set SIGCHLD back to its default before the launch (`_reap_only_here`).
+  - macOS keeps an inherited SIG_IGN but not the reaping, so there the reset is defence in depth. A premise cell
+    checks the behaviour of the platform it runs on; CI runs it on ubuntu and on macOS, so both are measured.
+
+### Tests
+
+- **New `scripts/tests/test_antigravity_arm.py`** (stub-driven, hermetic: its HOME is the fixture and the harness
+  cells run a copy of the plugin's `scripts/` inside it) and **`mutate_antigravity_arm.py`** (241 rows, each killed).
+  `mutate_gemini_cli_arm.py` grows to 78 rows. Both tables start with a BASELINE step that also reports the cells this
+  platform skips (new `scripts/tests/mutation_platform.py`, tested by `test_mutation_platform.py`). A row this
+  platform cannot kill is reported NOT RUN and fails the table: one declared in the table's `NEEDS` (the kqueue waits
+  and the case fold run on macOS only, the `waitid` waits need `os.waitid`), or one whose every cell was skipped (the
+  case-alias cell needs HOME on a case-insensitive volume). A cell that names no test turns the baseline red, and a
+  selected name that names no row is refused. Every row of both tables runs on macOS with Python 3.13 or later and
+  HOME on a case-insensitive volume (the APFS default). There the `waitid` rows and the two SIGCHLD rows are killed
+  through a stand-in for Linux (a forced Linux load, a SIG_IGN set in the process); the code they guard runs in
+  production on Linux.
+- Seven existing suites pin `UNLEASHED_GEMINI_BACKEND=gemini-cli`, read `FALLBACK_MODEL`, follow the
+  adapters' `--response` channel and the two `pty-capture.py` passes, and place a fail-loud decoy `agy`
+  outside every reviewer-writable root. `test_agy_recipe_gate` exempts exactly the adapter's CLI-name
+  line; `test_doc_gates` widens its model-id and label patterns.
+- **Live cells** L1–L10 (plan §4) are recorded in `docs/planning/evidence/COREDEV-3527-live-cells.md`, with R1–R4
+  repeating the CLI-lifecycle runs on the kill-order fix, R5–R6 on the commit that adds the SIGCHLD reset, and R7–R8
+  on the final runtime code.
+
 ## [2.8.36] — 2026-10-14
 
 ### Changed

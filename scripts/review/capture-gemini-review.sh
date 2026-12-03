@@ -71,7 +71,33 @@ if [[ -n ${MODEL_OVERRIDE} ]]; then
 	[[ ${#MODEL_OVERRIDE} -le 128 ]] || die "the model operand is longer than 128 characters"
 fi
 
+# THE BACKEND AND THE TIMEOUT, checked BEFORE a leaf is reserved (COREDEV-3527 plan §2.1; round 1, codex Q1): an
+# unknown backend, or a timeout bash arithmetic could evaluate (`a[$(…)]`), must consume nothing. The harness checks
+# both again, for a direct call.
+case "${UNLEASHED_GEMINI_BACKEND:-antigravity}" in
+antigravity | gemini-cli) ;;
+*) die "UNLEASHED_GEMINI_BACKEND is not a backend (antigravity or gemini-cli)" ;;
+esac
+[[ ${TIMEOUT} =~ ^[1-9][0-9]{0,4}$ ]] || die "the timeout operand is not a whole number of seconds (1-99999)"
+if [[ ${UNLEASHED_GEMINI_BACKEND:-antigravity} == antigravity ]] && ((TIMEOUT < 120)); then
+	die "the antigravity backend needs a timeout of at least 120 seconds"
+fi
+# NO MODEL OPERAND ON THE ANTIGRAVITY BACKEND: it runs exactly `DEFAULT_MODEL`, so ANY sixth operand — one equal to it
+# too — is refused here, before a leaf is reserved; the harness separately refuses an inherited MODEL that differs.
+if [[ ${UNLEASHED_GEMINI_BACKEND:-antigravity} == antigravity ]] && [[ -n ${MODEL_OVERRIDE} ]]; then
+	die "the antigravity backend takes no model operand (it runs the harness's DEFAULT_MODEL)"
+fi
+
 SCRIPT_DIR="$(cd -- "$(dirname -- "$0")" && pwd)"
+# AN INHERITED `MODEL` THAT DIFFERS IS REFUSED HERE TOO (diff audit F3), before a leaf is reserved: the harness refuses it
+# in any case, and a round that cannot run must not consume one. `DEFAULT_MODEL` is read as the preflight reads it.
+if [[ ${UNLEASHED_GEMINI_BACKEND:-antigravity} == antigravity ]] && [[ -n ${MODEL:-} ]]; then
+	_default_model="$(sed -nE 's/^DEFAULT_MODEL="([A-Za-z0-9][A-Za-z0-9._-]*)"$/\1/p' "${SCRIPT_DIR}/isolated-gemini-review.sh")"
+	if [[ ${MODEL} != "${_default_model}" ]]; then
+		printf -v _shown_model '%q' "${MODEL:0:80}"
+		die "the environment sets MODEL (${_shown_model}); the antigravity backend runs only ${_default_model:-its DEFAULT_MODEL} and refuses it — unset MODEL"
+	fi
+fi
 
 # RETRIES MUST RE-ALLOCATE, and must never delete the reserved leaf. The allocator creates it 0-byte
 # and `pty-capture.py --allocated` opens it WITHOUT O_CREAT, so removing it makes the final write fail

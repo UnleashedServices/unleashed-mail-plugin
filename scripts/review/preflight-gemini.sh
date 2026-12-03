@@ -22,9 +22,25 @@ case "${BASH_SOURCE[0]}" in */*) _env_dir="${BASH_SOURCE[0]%/*}" ;; *) _env_dir=
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "$0")" && pwd)"
 SCRIPTS_DIR="$(cd -- "${SCRIPT_DIR}/.." && pwd)" || exit 1
+
+# THE BACKEND (COREDEV-3527 plan §2.4): the same selector the harness reads. The antigravity backend's ping runs below
+# and exits; the gemini-cli backend's ping is the pre-COREDEV-3527 code after it, unchanged.
+case "${UNLEASHED_GEMINI_BACKEND:-antigravity}" in
+antigravity) ;;
+gemini-cli) ;;
+*)
+	printf 'gemini preflight: UNLEASHED_GEMINI_BACKEND is not a backend (antigravity or gemini-cli)\n' >&2
+	exit 1
+	;;
+esac
+if [[ ${UNLEASHED_GEMINI_BACKEND:-antigravity} == antigravity ]]; then
+	exec bash "${SCRIPT_DIR}/preflight-antigravity.sh"
+fi
 # THE GATE'S MODEL, from the harness that runs the review — one literal, never a second copy here. Read FIRST,
 # so that EVERY failure line below names it (codex, plan rounds 2 to 4; §0.4).
-MODEL="$(sed -nE 's/^DEFAULT_MODEL="([A-Za-z0-9][A-Za-z0-9._-]*)"$/\1/p' "${SCRIPT_DIR}/isolated-gemini-review.sh")"
+# On this (gemini-cli) branch that is `FALLBACK_MODEL`, the owner-selected fallback (COREDEV-3527); `DEFAULT_MODEL=` is
+# the antigravity backend's, read by `preflight-antigravity.sh`.
+MODEL="$(sed -nE 's/^FALLBACK_MODEL="([A-Za-z0-9][A-Za-z0-9._-]*)"$/\1/p' "${SCRIPT_DIR}/isolated-gemini-review.sh")"
 
 die() {
 	printf 'gemini preflight (%s): %s\n' "${MODEL:-<no model>}" "$1" >&2
@@ -79,7 +95,9 @@ if REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null)"; then
 	}
 	# Same untracked mode as `tree_fingerprint`: comparing a collapsed baseline against an expanded
 	# "after" would print every file under an untracked directory as newly added.
-	BEFORE_STATUS="$(git -C "${REPO_ROOT}" status --porcelain 2>/dev/null)"
+	# THROUGH THE NEUTRALIZING HELPER (COREDEV-3527, round 5, codex Q1): a plain `status` runs configured git filters,
+	# and a filter script under a temporary root may have been replaced by an earlier Antigravity round's reviewer.
+	BEFORE_STATUS="$(_u_git -C "${REPO_ROOT}" status --porcelain 2>/dev/null)"
 fi
 
 # THE STATUS IS RETAINED, NOT ACTED ON YET (PR #63 recheck, P2). This used to `exit 1` right here, so
@@ -101,11 +119,21 @@ if [[ -n ${MODEL} ]]; then
 	(cd "${SCRATCH}" && python3 "${SCRIPTS_DIR}/pty-capture.py" --timeout 120 "${PING}" -- \
 		python3 -I -B "${SCRIPT_DIR}/gemini-review-run.py" --model "${MODEL}" \
 		--policy "${SCRIPT_DIR}/gemini-review-policy.toml" ${REPO_ROOT:+--reviewed-root "${REPO_ROOT}"} \
-		--diagnostics "${PING}.diag" -- \
+		--diagnostics "${PING}.diag" --response "${PING}.response" -- \
 		"Reply with exactly the single word: pong") ||
 		CAPTURE_RC=$?
+	# THE ADAPTER WRITES ITS ANSWER TO A RESPONSE FILE, never the PTY (COREDEV-3527 §2.3, round 12): the ping's answer
+	# is read from where it was written. A ping is never persisted, so it needs no later publication step.
+	python3 -c 'import os, stat, sys
+source, ping = sys.argv[1], sys.argv[2]
+try:
+    held = os.lstat(source)
+except FileNotFoundError:
+    sys.exit(0)
+if stat.S_ISREG(held.st_mode):
+    os.replace(source, ping)' "${PING}.response" "${PING}"
 else
-	printf 'gemini preflight (<no model>): could not read DEFAULT_MODEL from isolated-gemini-review.sh — the ping did not run\n' >&2
+	printf 'gemini preflight (<no model>): could not read FALLBACK_MODEL from isolated-gemini-review.sh — the ping did not run\n' >&2
 	CAPTURE_RC=1
 fi
 
@@ -133,8 +161,8 @@ fi
 # (never in the ping transcript, which a refused run leaves empty), and is repeated here.
 if [[ ${CAPTURE_RC} -ne 0 ]]; then
 	REFUSAL="$(grep -a '^GEMINI ARM FAILED' "${PING}.diag" 2>/dev/null | tail -1)"
-	printf 'gemini preflight (%s): the capture exited %s — %s\n' "${MODEL:-<no model>}" "${CAPTURE_RC}" \
-		"${REFUSAL:-no adapter refusal was recorded (timed out or killed); see ${PING}.diag}" >&2
+	[[ -n ${REFUSAL} ]] || REFUSAL="the ping $(reviewer_ending "${CAPTURE_RC}"); see ${PING}.diag"
+	printf 'gemini preflight (%s): the capture exited %s — %s\n' "${MODEL:-<no model>}" "${CAPTURE_RC}" "${REFUSAL}" >&2
 	printf 'Treating the Gemini arm as UNAVAILABLE regardless of what landed in %s. The gate is FAIL-CLOSED; do not self-waive.\n' "${PING}" >&2
 	exit 1
 fi

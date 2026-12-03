@@ -103,7 +103,9 @@ trap cleanup EXIT
 # and this comparison — the gate-bearing COREDEV-2607 detector, whose failure VOIDS the round —
 # saw nothing. The same defect was found and fixed in the (retired) `agy` preflight first; the fix did not
 # reach here, so the rule now lives in `tree-fingerprint.sh` and all three source it.
-BEFORE_STATUS="$(git status --porcelain)"
+# THROUGH THE NEUTRALIZING HELPER (COREDEV-3527, round 5, codex Q1): a plain `status` runs configured git filters,
+# and a filter script under a temporary root may have been replaced by an earlier Antigravity round's reviewer.
+BEFORE_STATUS="$(_u_git -C "${REPO}" status --porcelain)"
 if ! BEFORE="$(tree_fingerprint "$REPO")"; then
 	echo "GATE FAILED — could not fingerprint the live checkout before the review" >&2
 	exit 3

@@ -78,6 +78,42 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+# A FAIL-LOUD STAND-IN FOR THE ANTIGRAVITY CLI (COREDEV-3527 §3 item 11), AHEAD of the inherited PATH: a dropped
+# backend pin fails here instead of reaching the operator's real one. It lives OUTSIDE every reviewer-writable root,
+# under `$HOME/.local/state/unleashed-mail-tests/`: a suite that lost its pin runs the antigravity PATH rule, which
+# drops a `mkdtemp()` directory — the decoy with it (round 10, codex note).
+_DECOY_BASE = Path.home() / ".local" / "state" / "unleashed-mail-tests"
+
+
+def _decoy_agy_dir(case) -> Path:
+    _DECOY_BASE.mkdir(parents=True, exist_ok=True)
+    decoy = Path(tempfile.mkdtemp(prefix="decoy-agy-", dir=_DECOY_BASE))
+    case.addCleanup(shutil.rmtree, decoy, ignore_errors=True)
+    (decoy / "agy").write_text("#!/bin/sh\necho DECOY\nexit 99\n", encoding="utf-8")
+    (decoy / "agy").chmod(0o755)
+    return decoy
+
+
+def _assert_decoy_survives_the_antigravity_path_rule(
+    case, env: dict, cwd: Path, decoy: Path
+) -> None:
+    """With the pin DROPPED, `reviewer-env.sh`'s antigravity PATH rule still resolves `agy` to the decoy."""
+    env = dict(env)
+    env.pop("UNLEASHED_GEMINI_BACKEND", None)
+    env_script = (
+        Path(__file__).resolve().parents[2] / "scripts" / "review" / "reviewer-env.sh"
+    )
+    result = subprocess.run(
+        ["bash", "-c", '. "$1" && type -P agy', "decoy-check", str(env_script)],
+        cwd=str(cwd),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    case.assertEqual(str(decoy / "agy"), result.stdout.strip(), result.stderr)
+
+
 class CapturePromptBindingTests(unittest.TestCase):
     maxDiff = None
 
@@ -95,6 +131,7 @@ class CapturePromptBindingTests(unittest.TestCase):
         self.review.mkdir(parents=True)
         self.leaves = self.root / "leaves"
         self.leaves.mkdir()
+        self.decoy_bin = _decoy_agy_dir(self)
 
         for path in HELPERS.values():
             shutil.copy2(path, self.review / path.name)
@@ -130,8 +167,20 @@ class CapturePromptBindingTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temporary.cleanup()
 
-    def _run(self, reviewer: str, round_value: str, prompt: Path, delay: str = "0"):
+    def test_the_decoy_survives_the_antigravity_path_rule(self):
+        _assert_decoy_survives_the_antigravity_path_rule(
+            self, self.pinned_environment(), self.root, self.decoy_bin
+        )
+
+    def pinned_environment(self) -> dict:
+        """The inherited environment on the gemini-cli backend, the decoy first (COREDEV-3527 §3 item 11)."""
         env = dict(os.environ)
+        env["UNLEASHED_GEMINI_BACKEND"] = "gemini-cli"
+        env["PATH"] = f"{self.decoy_bin}{os.pathsep}{env.get('PATH', os.defpath)}"
+        return env
+
+    def _run(self, reviewer: str, round_value: str, prompt: Path, delay: str = "0"):
+        env = self.pinned_environment()
         self.capture_ran = self.root / f"capture-ran-{reviewer}-{round_value}"
         env.update(
             {
@@ -275,7 +324,7 @@ class CapturePromptBindingTests(unittest.TestCase):
                 limit = os.pathconf(str(self.leaves), "PC_NAME_MAX")
                 long_dir = self.root / f"long-{reviewer}"
                 long_dir.mkdir()
-                env = dict(os.environ)
+                env = self.pinned_environment()
                 env.update(
                     {
                         "M5_LEAF_DIR": str(long_dir),
@@ -332,7 +381,7 @@ class CapturePromptBindingTests(unittest.TestCase):
         for reviewer, operand in (("codex", str(outside)), ("codex", str(link))):
             with self.subTest(operand=operand):
                 ran = self.root / f"ran-{reviewer}-exfil"
-                env = dict(os.environ)
+                env = self.pinned_environment()
                 env.update(
                     {
                         "M5_LEAF_DIR": str(self.leaves),

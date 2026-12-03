@@ -9,7 +9,9 @@ Not a unittest module (it is not named `test_*`): it re-runs suites once per mut
 before a change to the arm ships, and its output is recorded in the PR.
 
 Usage: PYTHONDONTWRITEBYTECODE=1 python3 scripts/tests/mutate_gemini_cli_arm.py <repo root> [mutant name ...]
-Exit:  0 every mutant was killed · 1 a mutant survived or an anchor was broken
+Exit:  0 every mutant was killed · 1 a mutant survived, an anchor was broken, the baseline was red, or a row cannot
+       run on this platform (NOT RUN: declared in NEEDS, or every cell skipped here; see `mutation_platform`) · 2 a
+       selected name names no row, or NEEDS is wrong
 """
 
 import hashlib
@@ -18,6 +20,16 @@ import subprocess  # nosec B404 — re-runs this interpreter's unittest with fix
 import sys
 from pathlib import Path
 
+sys.path.insert(
+    0, str(Path(__file__).resolve().parent)
+)  # `mutation_platform` sits beside this file
+from mutation_platform import (  # after the path entry it needs
+    baseline,
+    declaration_errors,
+    unknown,
+    unmet,
+)
+
 A = "scripts/review/gemini-review-run.py"
 H = "scripts/review/isolated-gemini-review.sh"
 P = "scripts/review/preflight-gemini.sh"
@@ -25,7 +37,7 @@ W = "scripts/review/capture-gemini-review.sh"
 E = "scripts/review/reviewer-env.sh"
 S = "scripts/review/gemini-review-settings.json"
 T = "scripts.tests.test_gemini_cli_arm."
-MUTANTS = [
+MUTANTS: list[tuple] = [
     (
         "stderr reaches the PTY",
         A,
@@ -62,7 +74,15 @@ MUTANTS = [
         A,
         '    response = response.replace("\\r\\n", "\\n").replace("\\r", "\\n")\n',
         "",
+        # The whole class again (COREDEV-3527 round 12): the adapter strips ANSI itself now, so the ANSI cell is green.
         [T + "G3TheTranscriptIsTheNormalizedResponse"],
+    ),
+    (
+        "ansi kept by the fallback adapter",
+        A,
+        "    response = stripped\n",
+        "    response = response\n",
+        [T + "G3TheTranscriptIsTheNormalizedResponse.test_an_ansi_escape_is_stripped"],
     ),
     (
         "MCP allowlist dropped",
@@ -102,9 +122,34 @@ MUTANTS = [
     (
         "diag opened without O_EXCL",
         A,
-        "os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr",
-        "os.O_WRONLY | os.O_CREAT | getattr",
+        # Re-anchored (COREDEV-3527 §2.3): `_write_response` opens with the same flags line, so the bare flags
+        # matched twice; the docstring line before it is `_redirect_stderr`'s alone.
+        (
+            '    refuses the run before any review happens, and is never written through.\n    """\n'
+            "    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr"
+        ),
+        (
+            '    refuses the run before any review happens, and is never written through.\n    """\n'
+            "    flags = os.O_WRONLY | os.O_CREAT | getattr"
+        ),
         [T + "G4bTheDiagnosticsFile"],
+    ),
+    (
+        "response written through an existing entry",
+        A,
+        # Anchored on `_write_response`'s docstring end: `_redirect_stderr` opens with the same flags line.
+        (
+            'only after every post-run check has passed.\n    """\n'
+            "    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr"
+        ),
+        (
+            'only after every post-run check has passed.\n    """\n'
+            "    flags = os.O_WRONLY | os.O_CREAT | getattr"
+        ),
+        [
+            T
+            + "G4bTheDiagnosticsFile.test_a_pre_existing_response_entry_is_never_written_through"
+        ],
     ),
     (
         "harness diag pre-check dropped",
@@ -112,6 +157,40 @@ MUTANTS = [
         'if [[ -e "${OUT}.diag" ]] || [[ -L "${OUT}.diag" ]]; then',
         "if false; then",
         [T + "G4bTheHarnessNamesTheDiagnostics"],
+    ),
+    (
+        "response pre-check skipped",
+        H,
+        'if [[ -e "${OUT}.response" ]] || [[ -L "${OUT}.response" ]]; then',
+        "if false; then",
+        [
+            T
+            + "G4bTheHarnessNamesTheDiagnostics.test_a_pre_existing_response_entry_refuses_the_round_before_launch"
+        ],
+    ),
+    (
+        "published before the post-run checks",
+        H,
+        "fi\n\n# --- after: the assertion that would have caught COREDEV-2607",
+        (
+            'fi\n[[ -s "${OUT}.response" ]] && cat "${OUT}.response" >"${OUT}"\n\n'
+            "# --- after: the assertion that would have caught COREDEV-2607"
+        ),
+        [T + "G1IsolationCatchesAWriter"],
+    ),
+    (
+        "publication renamed before the post-run checks",
+        H,
+        "fi\n\n# --- after: the assertion that would have caught COREDEV-2607",
+        'fi\n[[ -s "${OUT}.response" ]] && mv -f "${OUT}.response" "${OUT}" && PUBLISHED=1\n\n# --- after: the assertion that would have caught COREDEV-2607',
+        [T + "G1IsolationCatchesAWriter"],
+    ),
+    (
+        "held answer discarded on exit",
+        H,
+        'cleanup() {\n\trm -rf "${SCR}"\n',
+        'cleanup() {\n\trm -rf "${SCR}" "${OUT}.response"\n',
+        [T + "G1IsolationCatchesAWriter"],
     ),
     (
         "committed .env check dropped",
@@ -439,7 +518,7 @@ MUTANTS = [
     (
         "TMPDIR containment never matches",
         E,
-        '\t[[ ${tmp} == "${top}" || ${tmp} == "${top}"/* ]]\n',
+        '\t_re_under "${tmp}" "${top}"\n',
         "\tfalse\n",
         [T + "G8bTheArmRunsNothingFromTheCheckout", T + "G5Preflight"],
     ),
@@ -521,15 +600,16 @@ MUTANTS = [
     (
         "relative PATH entries kept",
         E,
-        "\t[[ ${_re_entry} == /* ]] || continue\n",
-        "",
+        # Re-anchored (COREDEV-3527 §3 item 11): the bare line now also occurs in the home-roots loop.
+        '\t_re_rest="${_re_rest#*:}"\n\t[[ ${_re_entry} == /* ]] || continue\n',
+        '\t_re_rest="${_re_rest#*:}"\n',
         [T + "G8bTheArmRunsNothingFromTheCheckout"],
     ),
     (
         "in-checkout PATH entries kept",
         E,
-        '\t\tif [[ ${_re_real} == "${_re_top}" || ${_re_real} == "${_re_top}"/* ]]; then',
-        "\t\tif false; then",
+        '\tif [[ -n ${_re_top} ]] && _re_under "${_re_real}" "${_re_top}"; then',
+        "\tif false; then",
         [T + "G8bTheArmRunsNothingFromTheCheckout"],
     ),
     (
@@ -539,6 +619,36 @@ MUTANTS = [
         'python3() { command python3 -B "$@"; }',
         [T + "G8bTheArmRunsNothingFromTheCheckout"],
     ),
+    # --- COREDEV-3527 delta review: the context-file scan compares names as the volume does ---
+    (
+        "context names compared with lower()",
+        H,
+        '        cleaned = fold(os.path.normpath(str(name).strip())) if str(name).strip() else ""',
+        '        cleaned = os.path.normpath(str(name).strip()).lower() if str(name).strip() else ""',
+        [
+            T
+            + "G7AReviewedTreeCannotConfigureItsReviewer.test_a_folded_alias_of_a_configured_name_is_refused",
+            T
+            + "G7AReviewedTreeCannotConfigureItsReviewer.test_the_folded_spelling_refuses_where_the_volume_lookup_cannot",
+        ],
+        [
+            (
+                H,
+                '    path = fold(raw.decode("utf-8", "surrogateescape"))',
+                '    path = raw.decode("utf-8", "surrogateescape").lower()',
+            ),
+        ],
+    ),
+    (
+        "context names not looked up on the volume",
+        H,
+        "        if os.path.lexists(os.path.join(sys.argv[1], directory, name)):",
+        "        if False:",
+        [
+            T
+            + "G7AReviewedTreeCannotConfigureItsReviewer.test_an_entry_the_volume_lookup_finds_is_refused_though_git_lists_no_such_file"
+        ],
+    ),
 ]
 
 
@@ -546,17 +656,31 @@ def _digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _run_one(root: Path, mutant: tuple[str, str, str, str, list[str]]) -> bool:
-    """Apply one mutant, run its cells, restore the file byte-for-byte. True when the mutant was killed."""
-    name, path, old, new, cells = mutant
-    target = root / path
-    original = target.read_text(encoding="utf-8")
-    before = _digest(target)
-    if original.count(old) != 1:
-        print(f"OPERATOR BROKEN  {name}: anchor occurs {original.count(old)} times")
-        return False
+def _run_one(root: Path, mutant: tuple) -> bool:
+    """Apply one mutant (its edit and any further `(path, old, new)` edits it carries as a sixth element, for a control
+    spelled in two places), run its cells, restore every file it touched byte-for-byte. True when it was killed.
+    """
+    name, path, old, new, cells = mutant[:5]
+    edits = [(path, old, new), *(mutant[5] if len(mutant) > 5 else ())]
+    originals: dict[str, str] = {}
+    digests: dict[str, str] = {}
+    texts: dict[str, str] = {}
+    for edit_path, edit_old, edit_new in edits:
+        if edit_path not in originals:
+            originals[edit_path] = texts[edit_path] = (root / edit_path).read_text(
+                encoding="utf-8"
+            )
+            digests[edit_path] = _digest(root / edit_path)
+        count = texts[edit_path].count(edit_old)
+        if count != 1:
+            print(
+                f"OPERATOR BROKEN  {name}: an anchor in {edit_path} occurs {count} times"
+            )
+            return False
+        texts[edit_path] = texts[edit_path].replace(edit_old, edit_new)
     try:
-        target.write_text(original.replace(old, new), encoding="utf-8")
+        for edit_path, text in texts.items():
+            (root / edit_path).write_text(text, encoding="utf-8")
         result = subprocess.run(  # nosec B603 — this interpreter, fixed arguments
             [sys.executable, "-m", "unittest", *cells],
             cwd=root,
@@ -567,28 +691,66 @@ def _run_one(root: Path, mutant: tuple[str, str, str, str, list[str]]) -> bool:
             check=False,
         )
     finally:
-        target.write_text(original, encoding="utf-8")
-        if _digest(target) != before:
-            raise SystemExit(f"{path} was NOT restored byte-for-byte")
+        for edit_path, original in originals.items():
+            (root / edit_path).write_text(original, encoding="utf-8")
+            if _digest(root / edit_path) != digests[edit_path]:
+                raise SystemExit(f"{edit_path} was NOT restored byte-for-byte")
     killed = result.returncode != 0
     print(f"{'RED (killed)' if killed else 'GREEN — SURVIVED':18} {name}")
     return killed
 
 
+# ROWS SOME PLATFORMS CANNOT KILL (PR #127 review; `mutation_platform`). None in this table is declared: the sweep of
+# both tables found every row here killable on Linux and on macOS. A row whose every cell the platform skips is still
+# found by the baseline and reported NOT RUN.
+NEEDS: dict[str, str] = {}
+
+
 def main() -> int:
-    """Run every mutant (or the named ones) and report survivors and broken anchors."""
+    """Run every mutant (or the named ones) and report survivors, broken anchors and rows not run."""
     if len(sys.argv) < 2:
         print(__doc__, file=sys.stderr)
         return 2
     root = Path(sys.argv[1])
+    names = [mutant[0] for mutant in MUTANTS]
+    refusals = declaration_errors(NEEDS, names)
+    refusals += [f"no row is named {name!r}" for name in unknown(sys.argv[2:], names)]
+    if refusals:
+        for refusal in refusals:
+            print(f"TABLE REFUSED — {refusal}", file=sys.stderr)
+        return 2
     only = set(sys.argv[2:])
-    bad = 0
-    for mutant in MUTANTS:
-        if only and mutant[0] not in only:
-            continue
-        if not _run_one(root, mutant):
+    selected = [mutant for mutant in MUTANTS if not only or mutant[0] in only]
+    blocked = {mutant[0]: unmet(NEEDS, mutant[0]) for mutant in selected}
+    blocked = {name: why for name, why in blocked.items() if why}
+    runnable = [mutant for mutant in selected if mutant[0] not in blocked]
+    # BASELINE FIRST (COREDEV-3527 §3 item 11; round 2, codex Q2): every cell the table names, UNMUTATED, must
+    # pass — otherwise a broken fixture would be scored as a killed mutant.
+    cells = sorted({cell for mutant in runnable for cell in mutant[4]})
+    if cells:
+        run, green, skipped = baseline(cells, root, 1800)
+        if not green:
+            print(
+                f"BASELINE RED — {len(cells)} unmutated cells did not pass; no mutant was scored",
+                file=sys.stderr,
+            )
+            print(run.stderr[-4000:], file=sys.stderr)
+            return 1
+        print(
+            f"BASELINE GREEN   {len(cells)} cells, unmutated, {len(skipped)} skipped here"
+        )
+        for mutant in runnable:
+            if all(cell in skipped for cell in mutant[4]):
+                blocked[mutant[0]] = (
+                    f"every cell is skipped here ({skipped[mutant[4][0]]})"
+                )
+    for name, why in blocked.items():
+        print(f"{'NOT RUN':18} {name}: {why}")
+    bad = len(blocked)
+    for mutant in runnable:
+        if mutant[0] not in blocked and not _run_one(root, mutant):
             bad += 1
-    print(f"survivors/broken: {bad}")
+    print(f"survivors/broken/not run: {bad}")
     return 1 if bad else 0
 
 
