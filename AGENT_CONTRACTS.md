@@ -131,9 +131,11 @@ hard-wedge the dev loop with no escape.
   stderr is in `<transcript>.diag` (on the Antigravity default, its logs are `<transcript>.agylog` and
   `.agylog.probe`). A capacity error (`429`, exit 173) is not an unavailable CLI — retry later as a new round.
   Neon unavailable (a 404, "not recognized", a quota stop) makes the Gemini arm MISSING for that round, with
-  the reason in `.diag`; the harness NEVER falls back on its own.
+  the reason in `.diag`, and so does a review that outgrows the model's context (the CLI compacts it, and
+  a compacted round is refused); the harness NEVER falls back on its own.
 - **A non-zero capture is `MISSING` for that reviewer**, whatever its transcript holds: 3 is a VOID (the
-  reviewer changed the tree or the staged basis), 4 a refused run, anything else the CLI's own failure.
+  reviewer changed the tree or the staged basis), 4 a refused run (by the adapter or the harness), 124 a
+  timeout, 125 an output overflow, 128+n a signal, anything else a setup failure or the CLI's own.
   Nothing downstream reads the capture status — `review-synthesis` reads only the transcript and
   `persist-verdict.sh` refuses only an empty or absent one — so never pass a non-zero capture's transcript
   to synthesis. (Persistence requiring proof of a clean round is COREDEV-2888.)

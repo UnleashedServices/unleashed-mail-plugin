@@ -1855,6 +1855,152 @@ class G7AReviewedTreeCannotConfigureItsReviewer(_ReviewRepo, unittest.TestCase):
                 self.assertIn(f"sets {key}; a supplemental policy file", result.stderr)
                 self.assertEqual([], self.calls())
 
+    # A NAME IS COMPARED AS THE VOLUME COMPARES IT (COREDEV-3527 delta review, F22's sweep): NFD-normalized and case-
+    # FOLDED, not `str.lower()` — ALIAS (`agent`, U+017F LATIN SMALL LETTER LONG S, `.md`) folds to `agents.md`, and `.lower()`
+    # leaves it alone — and each configured name is also looked up in every directory the tree lists, as the CLI's own
+    # existence check is. (Measured on APFS, every code point to U+2FFFF: the volume's name equivalence and NFD+casefold
+    # agree, so on a case-insensitive volume the lookup alone also refuses the alias — naming the CONFIGURED name, where
+    # the spelling leg names the file the tree commits. Each leg has its own cell below.)
+    ALIAS = "agent\u017f.md"  # spelled as an escape: the long s is the point, and it reads as an `f`
+
+    @staticmethod
+    def _case_insensitive(directory: Path) -> bool:
+        probe = directory / "CaseProbe"
+        probe.write_text("x", encoding="utf-8")
+        try:
+            return (directory / "caseprobe").exists()
+        finally:
+            probe.unlink()
+
+    def _case_sensitive_directory(self) -> Path | None:
+        """A case-sensitive directory: the fixture's own where its volume is (Linux), else on a case-sensitive APFS
+        image mounted for the cell (macOS), else None. (The harness cannot be pointed at one on macOS: its `mktemp -d`
+        prefers the per-user temporary directory and ignores TMPDIR — so the cell below runs the scan step itself.)
+        """
+        if not self._case_insensitive(self.tmp):
+            return self.tmp
+        hdiutil = shutil.which("hdiutil")
+        if hdiutil is None:
+            return None
+        image = self.tmp / "case-sensitive.sparseimage"
+        mount = self.tmp / "case-sensitive"
+        mount.mkdir()
+        made = subprocess.run(
+            [
+                hdiutil,
+                "create",
+                "-quiet",
+                "-size",
+                "32m",
+                "-fs",
+                "Case-sensitive APFS",
+                "-volname",
+                "gemini-arm-cs",
+                "-type",
+                "SPARSE",
+                str(image),
+            ],
+            capture_output=True,
+            check=False,
+            timeout=120,
+        )
+        if made.returncode != 0:
+            return None
+        attached = subprocess.run(
+            [
+                hdiutil,
+                "attach",
+                "-quiet",
+                "-nobrowse",
+                "-mountpoint",
+                str(mount),
+                str(image),
+            ],
+            capture_output=True,
+            check=False,
+            timeout=120,
+        )
+        if attached.returncode != 0:
+            return None
+        self.addCleanup(
+            subprocess.run,
+            [hdiutil, "detach", "-quiet", "-force", str(mount)],
+            capture_output=True,
+            check=False,
+            timeout=120,
+        )
+        return mount if not self._case_insensitive(mount) else None
+
+    def _refused_for(self, committed: str) -> None:
+        result, _ = self.capture()
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertIn(f"commits a Gemini context file ({committed})", result.stderr)
+        self.assertEqual(
+            [], self.calls(), "the reviewer ran in a tree that instructs it"
+        )
+
+    def test_a_folded_alias_of_a_configured_name_is_refused(self):
+        """On a case-insensitive volume ALIAS IS `AGENTS.md`, so the CLI would load it: the round refuses before
+        anything is staged, naming the file the tree commits (ALIAS, which a search for `agents.md` in the
+        operator's tree would not show) — the spelling leg's refusal, not the lookup's.
+        """
+        if not self._case_insensitive(self.tmp):
+            self.skipTest(
+                f"a case-sensitive volume: {self.ALIAS!a} is not `AGENTS.md` there"
+            )
+        self.operator_home('{"context": {"fileName": ["AGENTS.md"]}}\n')
+        self.commit_file(self.ALIAS)
+        self._refused_for(self.ALIAS)
+
+    def test_the_folded_spelling_refuses_where_the_volume_lookup_cannot(self):
+        """THE SPELLING LEG ON ITS OWN: on a case-sensitive volume, looking `agents.md` up finds nothing, so only the
+        NFD+casefold comparison of the listed name sees ALIAS (`.lower()` did not). The harness's scan step is
+        run as the harness runs it, on a checkout of such a volume."""
+        directory = self._case_sensitive_directory()
+        if directory is None:
+            self.skipTest("no case-sensitive volume here (and no hdiutil to make one)")
+        tree = directory / "tree"
+        tree.mkdir()
+        (tree / self.ALIAS).write_text("be careful\n", encoding="utf-8")
+        for argv in (
+            ["init", "-q", "."],
+            ["add", "-A"],
+            ["-c", "user.email=t@test", "-c", "user.name=t", "commit", "-qm", "alias"],
+        ):
+            subprocess.run(["git", *argv], cwd=tree, check=True, capture_output=True)
+        self.assertFalse(
+            os.path.lexists(tree / "agents.md"), "the volume is case-insensitive"
+        )
+        self.operator_home('{"context": {"fileName": ["AGENTS.md"]}}\n')
+        text = ISOLATED.read_text(encoding="utf-8")
+        opener = "\tif ! python3 - \"${TREE}\" <<'PY'; then\n"
+        start = text.index(opener) + len(opener)
+        scan = text[start : text.index("\nPY\n", start) + 1]
+        result = subprocess.run(
+            [sys.executable, "-I", "-B", "-", str(tree)],
+            input=scan,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertIn(
+            f"GATE FAILED — the reviewed tree commits a Gemini context file ({self.ALIAS})",
+            result.stderr,
+        )
+
+    def test_an_entry_the_volume_lookup_finds_is_refused_though_git_lists_no_such_file(
+        self,
+    ):
+        """THE LOOKUP LEG ON ITS OWN: `git ls-files` lists files, so a committed DIRECTORY carrying a configured name
+        (`agents.md/notes.txt`) never matches a listed name; the CLI's existence check finds the entry all the same,
+        and so does the lookup. (The only case found where the lookup alone refuses: see the measurement above.)
+        """
+        self.operator_home('{"context": {"fileName": ["AGENTS.md"]}}\n')
+        self.commit_file("agents.md/notes.txt")
+        self._refused_for("agents.md")
+
     def test_a_committed_mcp_json_does_not_refuse(self):
         (self.root / ".mcp.json").write_text('{"mcpServers": {}}\n', encoding="utf-8")
         self.git("add", "--", ".mcp.json")
@@ -2063,7 +2209,11 @@ class G5Preflight(_StubGemini, unittest.TestCase):
         result = self.run_preflight()
         self.assertNotEqual(0, result.returncode, result.stdout)
         self.assertIn(f"gemini preflight ({DEFAULT_MODEL})", result.stderr)
-        self.assertIn("no adapter refusal was recorded", result.stderr)
+        # The ending is named from the capture's status (diff audit F19, ported to the preflights): a killed adapter
+        # is a signal, not "timed out or killed".
+        self.assertRegex(
+            result.stderr, r"the ping was killed by signal \d+ \(exit 1\d\d\)"
+        )
 
     def test_a_missing_cli_names_the_model(self):
         tools = self.tmp / "no-gemini"

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """The executed mutant table for the Gemini arm's ANTIGRAVITY backend (COREDEV-3527 plan §4).
 
-Each mutant deletes or weakens ONE control in the shipped scripts, and the cells it names must go RED. An anchor that
-does not match exactly once is reported as OPERATOR BROKEN, never as a kill, so a no-op mutation cannot pass. Every
-file is restored byte-for-byte after each mutant (the digest is asserted).
+Each mutant deletes or weakens ONE control in the shipped scripts, and the cells it names must go RED. A row is
+`(name, path, old, new, cells)`, or carries a sixth element: further `(path, old, new)` edits applied with the first,
+for a control that cannot be weakened in one place (one moved, or one skipped together with what reads its result).
+An anchor that does not match exactly once is reported as OPERATOR BROKEN, never as a kill, so a no-op mutation
+cannot pass. Every file is restored byte-for-byte after each mutant (the digest is asserted).
 
 A BASELINE RUNS FIRST (round 2, codex Q2): every cell the selected mutants name is run unmutated, and the table aborts
 unless they all pass — a broken fixture would otherwise be scored as a killed mutant.
@@ -34,7 +36,7 @@ T = "scripts.tests.test_antigravity_arm."
 A2 = T + "A2NothingUnvalidatedReachesTheTranscript"
 A3 = T + "A3TheTranscriptIsTheResponse"
 A2B = T + "A2bTheSettingsProbeGatesTheReview"
-MUTANTS = [
+MUTANTS: list[tuple] = [
     # --- the adapter: model and posture assertions (A2) ---
     (
         "resolve lines not compared",
@@ -90,15 +92,16 @@ MUTANTS = [
     (
         "sandbox line not required",
         A,
-        '    if not every(r"Print mode: enabling terminal sandbox for this session\\Z"):',
-        "    if False:",
+        # Re-anchored (delta review): the family is keyed now; its presence check is `if not sandboxed`.
+        "    if not sandboxed:\n",
+        "    if False:\n",
         [A2 + ".test_no_sandbox_line"],
     ),
     (
         "plan mode line not required",
         A,
-        '    if not every(r"Print mode: applying agent mode plan\\Z"):',
-        "    if False:",
+        "    if not planned:\n",
+        "    if False:\n",
         [A2 + ".test_no_plan_mode_line"],
     ),
     (
@@ -157,8 +160,10 @@ MUTANTS = [
     (
         "published answer older than its launch",
         H,
-        "os.replace(source, leaf)\n",
-        "os.replace(source, leaf)\nos.utime(leaf, (0, 0))\n",
+        # Re-anchored (delta review): the rename is inside a `try` now, so the inserted line keeps its indentation
+        # (unindented, it was a syntax error that refused publication — a kill for the wrong reason).
+        "    os.replace(source, leaf)\n",
+        "    os.replace(source, leaf)\n    os.utime(leaf, (0, 0))\n",
         [
             T
             + "A10RefusedRoundsAreMissing.test_a_published_round_persists_and_passes_the_gate"
@@ -507,8 +512,8 @@ MUTANTS = [
     (
         "post-staging instruction check skipped",
         H,
-        "    for name in dirs + files:\n        if name.lower() in names:",
-        "    for name in []:\n        if name.lower() in names:",
+        "    for name in instruction_entries(top, dirs + files, names):\n        where",
+        "    for name in []:\n        where",
         [
             T
             + "A7InstructionFilesAreNeutralized.test_a_plan_staged_under_an_instruction_path_refuses",
@@ -865,8 +870,8 @@ MUTANTS = [
     (
         "resolver ignores home caches",
         A,
-        "        if any(candidate == root or root in candidate.parents for root in roots):",
-        '        if any(candidate == root or root in candidate.parents for root in roots if root.name != ".cache"):',
+        "        if any(inside(str(candidate), str(root)) for root in roots):",
+        '        if any(inside(str(candidate), str(root)) for root in roots if root.name != ".cache"):',
         [
             T
             + "A8bNothingTheArmRunsComesFromAWritableRoot.test_an_agy_only_reachable_into_a_home_cache_is_not_run"
@@ -895,7 +900,7 @@ MUTANTS = [
     (
         "widening settings accepted",
         A,
-        "            if normal in _WIDENING_KEYS and value:",
+        "            if _widens(normal, value):",
         "            if False:",
         [
             T
@@ -905,8 +910,8 @@ MUTANTS = [
     (
         "agy settings file not read",
         A,
-        "    if settings.exists():\n        sources.append((settings, ()))",
-        "    if False:\n        sources.append((settings, ()))",
+        "    if settings.exists():",
+        "    if False:",
         [
             T
             + "A2dStoredGrantsRefuseBeforeAnythingRuns.test_each_widening_setting_refuses"
@@ -992,8 +997,8 @@ MUTANTS = [
     (
         "home root path entries kept",
         E,
-        "	[[ -n ${_re_drop} ]] && continue",
-        "	:",
+        '\t_re_w_list="${_re_home_roots}"',
+        '\t_re_w_list=""',
         [
             T
             + "A8cTheEnvironmentAndGitConfiguration.test_home_root_entries_are_dropped_and_other_home_entries_kept",
@@ -1004,7 +1009,7 @@ MUTANTS = [
     (
         "project grants allowed",
         A,
-        '        if not found.group(1).startswith("no grants for project"):',
+        "        if found.group(1) is not None and int(found.group(1)) > 0:",
         "        if False:",
         [A2 + ".test_a_project_grant"],
     ),
@@ -1101,8 +1106,23 @@ MUTANTS = [
         "probe skipped",
         A,
         "    probe, probe_rc, problem = _run(probe_argv, cli, env)",
-        "    probe, probe_rc, problem = _Stream(), 1, ''\n    probe.result = {'status': 'ERROR', 'error': f'invalid --effort \"{_PROBE_EFFORT}\"'}",
-        [A2B],
+        "    probe, probe_rc, problem = _Stream(), 1, ''\n    probe.result = {'status': 'ERROR', 'finished_reason': 'error', 'error': f'invalid --effort \"{_PROBE_EFFORT}\"'}",
+        [
+            A2B + ".test_a_passing_probe_then_the_review",
+            A2B + ".test_a_widened_posture_in_the_probe_stops_the_review",
+        ],
+        [
+            (
+                A,
+                '    probe_facts, problem = _read_log(\n        args.agy_log + ".probe", None, None, config, workspace\n    )',
+                '    probe_facts, problem = None, ""',
+            ),
+            (
+                A,
+                '    if facts["version"] != probe_facts["version"]:',
+                '    if probe_facts is not None and facts["version"] != probe_facts["version"]:',
+            ),
+        ],
     ),
     (
         "probe posture not asserted",
@@ -1129,7 +1149,7 @@ MUTANTS = [
     (
         "agy temporary target allowed",
         A,
-        "        if any(candidate == root or root in candidate.parents for root in roots):",
+        "        if any(inside(str(candidate), str(root)) for root in roots):",
         "        if False:",
         [
             T
@@ -1166,7 +1186,10 @@ MUTANTS = [
         H,
         '[[ ${BACKEND} == antigravity ]] && [[ ${MODEL} != "${DEFAULT_MODEL}" ]]',
         "false",
-        [T + "A9BackendSelection.test_an_environment_model_on_antigravity_refuses"],
+        [
+            T
+            + "A9BackendSelection.test_an_environment_model_refuses_when_the_harness_is_called_directly"
+        ],
     ),
     (
         "wrapper model operand accepted on antigravity",
@@ -1195,8 +1218,8 @@ MUTANTS = [
     (
         "temporary path entries kept",
         E,
-        "		continue\n		;;\n	*) ;;\n	esac",
-        "		;;\n	*) ;;\n	esac",
+        '/private/var/folders; do\n\t\t_re_under "$1" "${_re_w_root}" && return 0',
+        "/private/var/folders; do\n\t\t:",
         [
             T
             + "A8bNothingTheArmRunsComesFromAWritableRoot.test_planted_tools_in_a_temporary_path_entry_never_run",
@@ -1209,8 +1232,8 @@ MUTANTS = [
     (
         "physical TMPDIR entries kept",
         E,
-        '	if [[ -n ${_re_tmp} ]] && [[ ${_re_real} == "${_re_tmp}" || ${_re_real} == "${_re_tmp}"/* ]]; then',
-        "	if false; then",
+        '\t[[ -n ${_re_tmp} ]] && _re_under "$1" "${_re_tmp}" && return 0',
+        "\t:",
         [
             T
             + "A8cTheEnvironmentAndGitConfiguration.test_each_temporary_rule_drops_on_its_own"
@@ -1249,21 +1272,21 @@ MUTANTS = [
     (
         "filters not neutralized",
         F,
-        '        [[ ${_ug_n} -eq 0 ]] || export GIT_CONFIG_COUNT="${_ug_n}"',
-        "        :",
+        '            set -- -c "filter.${_ug_name}.clean=" -c "filter.${_ug_name}.smudge=" -c "filter.${_ug_name}.process=" \\\n                -c "filter.${_ug_name}.required=false" "$@"',
+        "            :",
         [T + "A8cThePostReviewGitRunsNothingConfigurable", T + "A8cEndToEnd"],
     ),
     (
         "only clean neutralized",
         F,
-        "            for _ug_part in clean smudge process; do",
-        "            for _ug_part in clean; do",
+        '-c "filter.${_ug_name}.clean=" -c "filter.${_ug_name}.smudge=" -c "filter.${_ug_name}.process=" \\',
+        '-c "filter.${_ug_name}.clean=" \\',
         [T + "A8cThePostReviewGitRunsNothingConfigurable"],
     ),
     (
         "config origin check skipped",
         L,
-        '                if _inside(path, root):\n                    return f"git reads configuration from',
+        '                if inside(path, root):\n                    return f"git reads configuration from',
         '                if False:\n                    return f"git reads configuration from',
         [
             T
@@ -1405,6 +1428,600 @@ MUTANTS = [
             + "A7InstructionFilesAreNeutralized.test_the_reviewer_sees_only_renamed_instruction_files"
         ],
     ),
+    # --- diff audit fixes (B): identity-aware containment, xcrun, instruction matcher, git, settings, MODEL ---
+    (
+        "inside identity walk disabled",
+        L,
+        "    if target is not None:\n        node = path",
+        "    if False:\n        node = path",
+        [
+            T + "A8TheHomeRoots.test_a_case_alias_of_a_home_root_refuses",
+            T + "A8TheHomeRoots.test_inside_compares_by_identity_and_by_spelling",
+        ],
+    ),
+    (
+        "shell containment identity walk disabled",
+        E,
+        "\tif [[ -e ${_re_r} ]]; then",
+        "\tif false; then",
+        [
+            T
+            + "A8cTheEnvironmentAndGitConfiguration.test_a_case_alias_of_a_home_root_is_dropped",
+            T
+            + "A8cTheEnvironmentAndGitConfiguration.test_the_shell_predicate_compares_by_identity",
+            T
+            + "A8cTheEnvironmentAndGitConfiguration.test_a_tmpdir_that_is_a_case_alias_inside_the_checkout_is_inside",
+        ],
+    ),
+    (
+        "unset TMPDIR not defaulted for the CLI",
+        A,
+        '    if not env.get("TMPDIR"):\n        env["TMPDIR"] = "/tmp"  # nosec B108',
+        "    pass",
+        [
+            T + "A4WhatTheCliReceives.test_an_unset_tmpdir_reaches_the_cli_as_tmp",
+            T + "A4WhatTheCliReceives.test_an_empty_tmpdir_reaches_the_cli_as_tmp",
+        ],
+    ),
+    (
+        "compaction override not set",
+        A,
+        "    env[_COMPACT_OVERRIDE[0]] = _COMPACT_OVERRIDE[1]",
+        "    pass",
+        [T + "A4WhatTheCliReceives.test_the_argv_settings_stdin_and_environment"],
+    ),
+    (
+        "checkpoint step admitted",
+        A,
+        '        if step_type == "checkpoint":',
+        "        if False:",
+        [A2 + ".test_a_checkpoint_step_refuses_as_compaction"],
+    ),
+    (
+        "resolver containment by spelling only",
+        A,
+        "        if any(inside(str(candidate), str(root)) for root in roots):",
+        '        if any(str(candidate).startswith(str(root) + "/") for root in roots):',
+        [
+            T
+            + "A8bNothingTheArmRunsComesFromAWritableRoot.test_an_agy_only_reachable_into_a_case_alias_of_a_home_cache_is_not_run"
+        ],
+    ),
+    (
+        "xcrun cache not pinned",
+        E,
+        "if [[ -n ${_re_drop_tmp} ]]; then\n\tunset xcrun_db xcrun_nocache",
+        "if false; then\n\tunset xcrun_db xcrun_nocache",
+        [
+            T
+            + "A8eTheXcrunCache.test_antigravity_points_the_shims_at_a_private_cache_under_home"
+        ],
+    ),
+    (
+        "xcrun state under a writable root accepted",
+        E,
+        # Re-anchored (delta review): the condition continues on the next line (the checkout, owner and mode tests).
+        ' && ! _re_writable "${_re_real}" &&\n',
+        " &&\n",
+        [
+            T
+            + "A8eTheXcrunCache.test_a_state_directory_under_a_writable_root_switches_the_cache_off"
+        ],
+    ),
+    (
+        "xcrun cache check skipped",
+        L,
+        "    problem = _xcrun_cache(home, roots, args.checkout)",
+        '    problem = ""',
+        [
+            T
+            + "A8eTheXcrunCache.test_the_location_helper_refuses_a_cache_a_reviewer_could_write"
+        ],
+    ),
+    (
+        "rename walk matches by lower()",
+        H,
+        '        if unicodedata.normalize("NFD", entry).casefold() in names:\n            yield entry\n            continue\n        if found:\n            try:\n                st = os.lstat(os.path.join(top, entry))\n            except OSError:\n                continue\n            if (st.st_dev, st.st_ino) in found:\n                yield entry\n\n\ntree = sys.argv[1]\nnames = set(sys.argv[2].split())\nfound = []',
+        "        if entry.lower() in names:\n            yield entry\n            continue\n        if found:\n            try:\n                st = os.lstat(os.path.join(top, entry))\n            except OSError:\n                continue\n            if (st.st_dev, st.st_ino) in found:\n                yield entry\n\n\ntree = sys.argv[1]\nnames = set(sys.argv[2].split())\nfound = []",
+        [
+            T + "A7cTheVolumesOwnEquivalence.test_a_folded_spelling_matches_on_its_own",
+            T + "A7cTheVolumesOwnEquivalence.test_both_walks_carry_the_same_matcher",
+        ],
+    ),
+    (
+        "identity leg disabled",
+        H,
+        "            if (st.st_dev, st.st_ino) in found:\n                yield entry\n\n\ntree = sys.argv[1]\nnames = set(sys.argv[2].split())\nfound = []",
+        "            if False:\n                yield entry\n\n\ntree = sys.argv[1]\nnames = set(sys.argv[2].split())\nfound = []",
+        [
+            T
+            + "A7cTheVolumesOwnEquivalence.test_an_entry_the_volume_returns_for_a_canonical_name_matches"
+        ],
+    ),
+    (
+        "status filter not applied",
+        F,
+        " | sed -e '/^ M /d' -e 's/^\\(.\\)M /\\1  /'",
+        "",
+        [
+            T
+            + "A8cAnIndexRefreshIsNotAMutation.test_an_outside_status_between_the_fingerprints_changes_nothing"
+        ],
+    ),
+    (
+        "settings.json permissions not read as grants",
+        A,
+        '        sources.append((settings, ("permissions",)))',
+        "        sources.append((settings, ()))",
+        [T + "A2dSettingsJsonPermissionsAreGrants"],
+    ),
+    (
+        "wrapper inherited MODEL accepted",
+        W,
+        '\tif [[ ${MODEL} != "${_default_model}" ]]; then',
+        "\tif false; then",
+        [
+            T
+            + "A9BackendSelection.test_an_environment_model_on_antigravity_refuses_before_allocation"
+        ],
+    ),
+    (
+        "preflight inherited MODEL accepted",
+        "scripts/review/preflight-antigravity.sh",
+        'if [[ -n ${INHERITED_MODEL} && ${INHERITED_MODEL} != "${MODEL}" ]]; then',
+        "if false; then",
+        [
+            T
+            + "A5ThePreflight.test_an_inherited_model_that_differs_refuses_before_the_ping"
+        ],
+    ),
+    (
+        "preflight keeps every run",
+        "scripts/review/preflight-antigravity.sh",
+        "for _, path in runs[9:]:",
+        "for _, path in runs[len(runs):]:",
+        [T + "A5ThePreflight.test_only_the_newest_ten_runs_are_kept"],
+    ),
+    (
+        "diag label as a repr",
+        A,
+        "            f'label=\"{args.label}\" '",
+        '            f"label={args.label!r} "',
+        [A2 + ".test_the_valid_base_run_passes"],
+    ),
+    (
+        "a failed driver listing ignored",
+        F,
+        "        [[ ${_ug_rc} -le 1 ]] || exit 1",
+        "        :",
+        [
+            T
+            + "A8cTheNeutralizationCannotFailOpen.test_a_git_that_cannot_list_the_drivers_fails_closed"
+        ],
+    ),
+    # --- the plan-required cells (C) and the E1/E2 findings ---
+    (
+        "an extra resolve line tolerated",
+        A,
+        "            {found.group(1)[:80] for found in resolved if found.group(1) != model}\n        )",
+        "            {found.group(1)[:80] for found in resolved if found.group(1) != model}\n        ) if all(found.group(1) != model for found in resolved) else []",
+        [A2 + ".test_an_extra_resolve_line_beside_the_right_one_refuses"],
+    ),
+    (
+        "an extra label line tolerated",
+        A,
+        "            {found.group(1)[:80] for found in labels if found.group(1) != label}\n        )",
+        "            {found.group(1)[:80] for found in labels if found.group(1) != label}\n        ) if all(found.group(1) != label for found in labels) else []",
+        [A2 + ".test_an_extra_label_line_beside_the_right_one_refuses"],
+    ),
+    (
+        "an unrecognised keyed line skipped",
+        A,
+        "            found = compiled.fullmatch(message)\n            if found is None:\n",
+        "            found = compiled.fullmatch(message)\n            if found is None:\n                continue\n            if False:\n",
+        [
+            A2 + ".test_a_keyed_line_with_an_extra_tail_refuses",
+            A2 + ".test_an_unrecognised_project_grants_line_refuses",
+        ],
+    ),
+    (
+        "a CLI inside a reviewed tree allowed",
+        A,
+        "        if any(inside(str(candidate), str(tree)) for tree in trees):",
+        "        if False:",
+        [
+            T
+            + "A4bAPlantedCliInAReviewedTreeNeverRuns.test_an_agy_in_a_tree_reached_through_an_outside_symlink_never_runs",
+            T
+            + "A4bAPlantedCliInAReviewedTreeNeverRuns.test_an_agy_in_the_working_tree_reached_through_dot_or_its_own_path_never_runs",
+        ],
+    ),
+    (
+        "harness timeout check dropped",
+        H,
+        "if [[ ! ${TIMEOUT} =~ ^[1-9][0-9]{0,4}$ ]]; then",
+        "if false; then",
+        [
+            T
+            + "A9bTheTimeoutCannotExecute.test_the_harness_called_directly_refuses_them_and_runs_nothing"
+        ],
+    ),
+    (
+        "project grants required on the probe",
+        A,
+        "    if model is not None and not projects:",
+        "    if not projects:",
+        [A2B + ".test_a_probe_log_without_project_grants_passes"],
+    ),
+    (
+        "an unlisted command after the review (harness)",
+        H,
+        'BYTES_OUT="$(wc -c 2>/dev/null <"${OUT}" | tr -d \' \')"',
+        'BYTES_OUT="$(wc -c 2>/dev/null <"${OUT}" | awk \'{print $1}\')"',
+        [
+            T
+            + "A8bfEveryCommandAfterTheReviewIsListed.test_every_command_after_the_review_is_listed_or_absolute"
+        ],
+    ),
+    (
+        "an unlisted command after the review (fingerprint)",
+        F,
+        "    printf '\\036\\n'   # a record separator",
+        "    head -c 0 </dev/null\n    printf '\\036\\n'   # a record separator",
+        [
+            T
+            + "A8bfEveryCommandAfterTheReviewIsListed.test_every_command_after_the_review_is_listed_or_absolute"
+        ],
+    ),
+    (
+        "an unlisted command after the review (preflight)",
+        "scripts/review/preflight-antigravity.sh",
+        "\tprintf '%s\\n' \"${PING}\"\n",
+        "\tprintf '%s\\n' \"${PING}\" | cat\n",
+        [
+            T
+            + "A8bfEveryCommandAfterTheReviewIsListed.test_every_command_after_the_review_is_listed_or_absolute"
+        ],
+    ),
+    (
+        "plugin scripts not checked",
+        L,
+        '        ("the plugin\'s scripts", args.scripts),\n',
+        "",
+        [T + "A8TheHomeRoots.test_the_plugins_scripts_under_any_root_refuse"],
+    ),
+    (
+        "probe built without the sandbox flag",
+        A,
+        '        args.agy_log + ".probe",\n    )\n',
+        '        args.agy_log + ".probe",\n    )\n    probe_argv.remove("--sandbox")\n',
+        [A2B + ".test_the_probe_argv_is_the_reviews_but_three_values"],
+    ),
+    (
+        "probe effort inside the enum",
+        A,
+        '_PROBE_EFFORT = "unleashed-mail-settings-probe"',
+        '_PROBE_EFFORT = "high"',
+        [A2B + ".test_the_probe_argv_is_the_reviews_but_three_values"],
+    ),
+    (
+        "review launched despite a failed probe",
+        A,
+        "    if (\n        probe_rc == 0\n",
+        "    if False and (\n        probe_rc == 0\n",
+        [A2B + ".test_a_probe_that_succeeded_stops_the_review"],
+    ),
+    (
+        "probe posture asserted only after the review",
+        A,
+        '    probe_facts, problem = _read_log(\n        args.agy_log + ".probe", None, None, config, workspace\n    )\n    if problem:\n        return _fail(f"settings probe: {problem}")\n',
+        '    probe_facts, probe_problem = _read_log(\n        args.agy_log + ".probe", None, None, config, workspace\n    )\n',
+        [
+            A2B + ".test_a_widened_posture_in_the_probe_stops_the_review",
+            A2B + ".test_an_operator_grant_in_the_probe_stops_the_review",
+        ],
+        [
+            (
+                A,
+                "    facts, problem = _read_log(args.agy_log, args.model, args.label, config, workspace)\n",
+                '    if probe_problem:\n        return _fail(f"settings probe: {probe_problem}")\n    facts, problem = _read_log(args.agy_log, args.model, args.label, config, workspace)\n',
+            ),
+        ],
+    ),
+    (
+        "submodule key allowed",
+        L,
+        '        if lowered.startswith("submodule."):',
+        "        if False:",
+        [T + "A8cTheEnvironmentAndGitConfiguration.test_a_submodule_key_refuses"],
+    ),
+    (
+        "rename walk follows symlinks",
+        H,
+        'os.walk(tree, topdown=True, followlinks=False):\n    if top == tree and ".git" in dirs:\n        dirs.remove(".git")\n    found.extend(',
+        'os.walk(tree, topdown=True, followlinks=True):\n    if top == tree and ".git" in dirs:\n        dirs.remove(".git")\n    found.extend(',
+        [
+            T
+            + "A7InstructionFilesAreNeutralized.test_the_reviewer_sees_only_renamed_instruction_files"
+        ],
+    ),
+    (
+        "verdict grep loosened",
+        H,
+        "grep -aE '^VERDICT: (APPROVE|APPROVE_WITH_NOTES|REQUEST_CHANGES)[[:space:]]*$'",
+        "grep -aE '^VERDICT: '",
+        [
+            T
+            + "A3bTheSummaryReportsTheResponsesOwnVerdict.test_an_echoed_template_line_is_no_verdict"
+        ],
+    ),
+    (
+        "1.5.22 widening keys dropped",
+        A,
+        '    "allowagentaccessnonworkspacefiles",\n    "allowedcommands",\n    "sandboxallownetwork",\n',
+        "",
+        [
+            T
+            + "A2dStoredGrantsRefuseBeforeAnythingRuns.test_each_1_5_22_widening_setting_refuses"
+        ],
+    ),
+    (
+        "terminal sandbox off accepted",
+        A,
+        "    if normal == _SANDBOX_SWITCH:",
+        "    if False:",
+        [
+            T
+            + "A2dStoredGrantsRefuseBeforeAnythingRuns.test_each_1_5_22_widening_setting_refuses"
+        ],
+    ),
+    (
+        "false-like sandbox strings accepted",
+        A,
+        "            return value.strip().lower() in _FALSE_WORDS",
+        "            return False",
+        [
+            T
+            + "A2dStoredGrantsRefuseBeforeAnythingRuns.test_each_1_5_22_widening_setting_refuses"
+        ],
+    ),
+    (
+        "non-workspace access policy accepted",
+        A,
+        "    if normal == _ACCESS_POLICY:",
+        "    if False:",
+        [
+            T
+            + "A2dStoredGrantsRefuseBeforeAnythingRuns.test_each_1_5_22_widening_setting_refuses"
+        ],
+    ),
+    (
+        "the access policy's default refused",
+        A,
+        '        return not unset and not str(value).upper().endswith("UNSPECIFIED")',
+        "        return not unset",
+        [
+            T
+            + "A2dStoredGrantsRefuseBeforeAnythingRuns.test_the_defaults_of_the_1_5_22_settings_are_accepted"
+        ],
+    ),
+    # --- the delta review (items 1-13 of the regression pass) ---
+    (
+        "case fold runs a bare tr",
+        E,
+        "\t_re_p=\"$(printf '%s' \"${_re_p}\" | LC_ALL=C /usr/bin/tr '[:upper:]' '[:lower:]')\"",
+        "\t_re_p=\"$(printf '%s' \"${_re_p}\" | LC_ALL=C tr '[:upper:]' '[:lower:]')\"",
+        [
+            T
+            + "A8cTheEnvironmentAndGitConfiguration.test_the_case_fold_runs_no_tr_from_a_path_entry",
+            T
+            + "A8bNothingTheArmRunsComesFromAWritableRoot.test_planted_tools_in_a_temporary_path_entry_never_run",
+        ],
+        [
+            (
+                E,
+                "\t_re_r=\"$(printf '%s' \"${_re_r%/}\" | LC_ALL=C /usr/bin/tr '[:upper:]' '[:lower:]')\"",
+                "\t_re_r=\"$(printf '%s' \"${_re_r%/}\" | LC_ALL=C tr '[:upper:]' '[:lower:]')\"",
+            ),
+        ],
+    ),
+    (
+        "credits line not recognised",
+        A,
+        'r"applyUserSettings: (?:inherited useG1Credits=true|no shared config permissions|stored shared config "',
+        'r"applyUserSettings: (?:no shared config permissions|stored shared config "',
+        [A2 + ".test_a_credits_line_beside_one_permissions_line_runs"],
+    ),
+    (
+        "credits line counted",
+        A,
+        '        if not found.group(0).startswith("applyUserSettings: inherited ")',
+        "        if True",
+        [
+            A2 + ".test_a_credits_line_beside_one_permissions_line_runs",
+            A2 + ".test_a_credits_line_does_not_stand_in_for_the_permissions_line",
+        ],
+    ),
+    (
+        "workspace line selected by its old loose shape",
+        A,
+        (
+            '    opened, problem = keyed(\n        "Creating CLI server backend:",\n'
+            '        r"Creating CLI server backend: product=antigravity workspaceDirs=\\[([^\\]]*)\\] appDataDir=.+ "\n'
+            '        r"languageServer=(?:true|false) codeAssist=(?:true|false)",\n        "workspace",\n    )'
+        ),
+        '    opened, problem = every(r"Creating CLI server backend: .*?workspaceDirs=\\[([^\\]]*)\\]"), ""',
+        [A2 + ".test_a_workspace_line_with_an_extra_field_refuses"],
+    ),
+    (
+        "sandbox line selected by its whole message",
+        A,
+        (
+            '    sandboxed, problem = keyed(\n        "Print mode: enabling terminal sandbox",\n'
+            '        r"Print mode: enabling terminal sandbox for this session",\n        "terminal-sandbox",\n    )'
+        ),
+        '    sandboxed, problem = every(r"Print mode: enabling terminal sandbox for this session\\Z"), ""',
+        [A2 + ".test_a_sandbox_line_of_another_shape_refuses"],
+    ),
+    (
+        "agent-mode line selected by its whole message",
+        A,
+        (
+            '    planned, problem = keyed(\n        "Print mode: applying agent mode",\n'
+            '        r"Print mode: applying agent mode plan",\n        "agent-mode",\n    )'
+        ),
+        '    planned, problem = every(r"Print mode: applying agent mode plan\\Z"), ""',
+        [A2 + ".test_a_second_agent_mode_line_refuses"],
+    ),
+    (
+        "settings.json permissions key not a grant key",
+        A,
+        '    "permissions": "permissions",\n',
+        "",
+        [
+            T
+            + "A2dSettingsJsonPermissionsAreGrants.test_a_case_variant_of_the_permissions_key_refuses"
+        ],
+    ),
+    (
+        "xcrun cache inside the checkout accepted (shell)",
+        E,
+        '\t\t! { [[ -n ${_re_top} ]] && _re_under "${_re_real}" "${_re_top}"; } &&\n',
+        "",
+        [
+            T
+            + "A8eTheXcrunCache.test_a_state_directory_inside_the_live_checkout_switches_the_cache_off"
+        ],
+    ),
+    (
+        "xcrun chain modes not checked",
+        E,
+        (
+            "\t\t[[ -O ${_re_real} && -O ${_re_real%/*} ]] &&\n"
+            '\t\t[[ -n "$(find "${_re_real%/*}" "${_re_real}" -prune -perm 0700 2>/dev/null | sed -n \'2p\')" ]]; then'
+        ),
+        "\t\t[[ -O ${_re_real} && -O ${_re_real%/*} ]]; then",
+        [T + "A8eTheXcrunCache.test_a_chain_not_exactly_0700_switches_the_cache_off"],
+    ),
+    (
+        "xcrun state chain made under the caller's umask",
+        E,
+        '(umask 077 && mkdir -p -- "${_re_state}")',
+        '(mkdir -p -- "${_re_state}")',
+        [
+            T
+            + "A8eTheXcrunCache.test_a_fresh_state_chain_is_private_under_a_permissive_umask"
+        ],
+    ),
+    (
+        "xcrun cache inside the checkout accepted (helper)",
+        L,
+        "    if checkout and inside(real, os.path.realpath(checkout)):",
+        "    if False:",
+        [
+            T
+            + "A8eTheXcrunCache.test_the_location_helper_refuses_a_cache_inside_the_live_checkout"
+        ],
+    ),
+    (
+        "any xcrun_nocache value switches the cache off",
+        L,
+        '    if nocache == "1":\n        return ""',
+        '    if nocache:\n        return ""',
+        [T + "A8eTheXcrunCache.test_only_xcrun_nocache_1_switches_the_cache_off"],
+    ),
+    (
+        "optional prefix not stripped",
+        L,
+        "            target = value.removeprefix(optional)",
+        "            target = value",
+        [
+            T
+            + "A8cTheEnvironmentAndGitConfiguration.test_an_optional_attributes_file_under_a_temporary_root_refuses"
+        ],
+    ),
+    (
+        "status filtered in a checkout with a gitlink",
+        F,
+        '160000 "*) [[ -z ${_tf_status} ]] || printf \'%s\\n\' "${_tf_status}" ;;',
+        "160000 \"*) [[ -z ${_tf_status} ]] || printf '%s\\n' \"${_tf_status}\" | sed -e '/^ M /d' -e 's/^\\(.\\)M /\\1  /' ;;",
+        [
+            T
+            + "A8cAnIndexRefreshIsNotAMutation.test_a_change_inside_a_submodule_moves_the_fingerprint"
+        ],
+    ),
+    (
+        "a driver name holding = neutralized as written",
+        F,
+        "            [[ ${_ug_name} != *=* ]] || exit 1",
+        "            :",
+        [
+            T
+            + "A8cTheNeutralizationCannotFailOpen.test_a_driver_whose_name_holds_an_equals_sign_fails_the_probe"
+        ],
+    ),
+    (
+        "publication refusal not named after publication",
+        H,
+        (
+            "\t\tprintf 'gemini arm (%s): the harness refused publication (exit 4): see the GATE FAILED line above; see %s.diag\\n' \\\n"
+            '\t\t\t"${MODEL}" "${OUT}" >&2\n'
+        ),
+        "",
+        [
+            T
+            + "A10RefusedRoundsAreMissing.test_a_leaf_written_in_a_clean_round_refuses_publication"
+        ],
+    ),
+    (
+        "a failed rename is a traceback",
+        H,
+        'except OSError as error:\n    sys.exit(f"GATE FAILED — the verified answer could not be published: {error}")',
+        "except ArithmeticError:\n    raise",
+        [
+            T
+            + "A10RefusedRoundsAreMissing.test_a_publication_that_fails_to_rename_refuses_without_a_traceback"
+        ],
+    ),
+    (
+        "harness refusal not remembered",
+        H,
+        "\tRC=4\n\tHARNESS_REFUSED=1\n",
+        "\tRC=4\n",
+        [
+            T
+            + "A10RefusedRoundsAreMissing.test_stray_terminal_output_refuses_an_otherwise_clean_round"
+        ],
+    ),
+    (
+        "timeout and overflow endings swapped",
+        E,
+        "\tif [[ $1 -eq 124 ]]; then\n\t\tprintf 'timed out (exit 124)'\n\telif [[ $1 -eq 125 ]]; then",
+        "\tif [[ $1 -eq 125 ]]; then\n\t\tprintf 'timed out (exit 124)'\n\telif [[ $1 -eq 124 ]]; then",
+        [
+            T
+            + "A8cTheEnvironmentAndGitConfiguration.test_reviewer_ending_names_each_kind_of_ending"
+        ],
+    ),
+    (
+        "every ending read as a signal",
+        E,
+        "\telif [[ $1 -gt 128 ]]; then",
+        "\telif [[ $1 -ge 0 ]]; then",
+        [
+            T
+            + "A8cTheEnvironmentAndGitConfiguration.test_reviewer_ending_names_each_kind_of_ending",
+            T
+            + "A5ThePreflight.test_a_ping_that_ends_without_a_recorded_refusal_says_so",
+        ],
+    ),
+    (
+        "a run vanishing mid-prune fails the preflight",
+        "scripts/review/preflight-antigravity.sh",
+        "        except FileNotFoundError:\n            continue  # a concurrent preflight pruned it first (delta review)",
+        "        except NotADirectoryError:\n            continue  # a concurrent preflight pruned it first (delta review)",
+        [T + "A5ThePreflight.test_the_prune_skips_a_run_that_vanishes_while_it_lists"],
+    ),
 ]
 
 
@@ -1425,21 +2042,35 @@ def _cells(cells: list[str], root: Path) -> subprocess.CompletedProcess:
 
 
 def _run_one(root: Path, mutant: tuple) -> bool:
-    """Apply one mutant, run its cells, restore the file byte-for-byte. True when the mutant was killed."""
-    name, path, old, new, cells = mutant
-    target = root / path
-    original = target.read_text(encoding="utf-8")
-    before = _digest(target)
-    if original.count(old) != 1:
-        print(f"OPERATOR BROKEN  {name}: anchor occurs {original.count(old)} times")
-        return False
+    """Apply one mutant (its edit and any further edits it carries), run its cells, restore every file it touched
+    byte-for-byte. True when the mutant was killed."""
+    name, path, old, new, cells = mutant[:5]
+    edits = [(path, old, new), *(mutant[5] if len(mutant) > 5 else ())]
+    originals: dict[str, str] = {}
+    digests: dict[str, str] = {}
+    texts: dict[str, str] = {}
+    for edit_path, edit_old, edit_new in edits:
+        if edit_path not in originals:
+            originals[edit_path] = texts[edit_path] = (root / edit_path).read_text(
+                encoding="utf-8"
+            )
+            digests[edit_path] = _digest(root / edit_path)
+        count = texts[edit_path].count(edit_old)
+        if count != 1:
+            print(
+                f"OPERATOR BROKEN  {name}: an anchor in {edit_path} occurs {count} times"
+            )
+            return False
+        texts[edit_path] = texts[edit_path].replace(edit_old, edit_new)
     try:
-        target.write_text(original.replace(old, new), encoding="utf-8")
+        for edit_path, text in texts.items():
+            (root / edit_path).write_text(text, encoding="utf-8")
         result = _cells(cells, root)
     finally:
-        target.write_text(original, encoding="utf-8")
-        if _digest(target) != before:
-            raise SystemExit(f"{path} was NOT restored byte-for-byte")
+        for edit_path, original in originals.items():
+            (root / edit_path).write_text(original, encoding="utf-8")
+            if _digest(root / edit_path) != digests[edit_path]:
+                raise SystemExit(f"{edit_path} was NOT restored byte-for-byte")
     killed = result.returncode != 0
     print(f"{'RED (killed)' if killed else 'GREEN — SURVIVED':18} {name}")
     return killed

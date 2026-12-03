@@ -51,7 +51,10 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 # NO MODEL LITERAL LIVES HERE (plan §2.1): the harness declares the model and the label the CLI logs for it, and
 # passes both. The effort is the id's own suffix, restated so a contradiction fails inside the CLI (F10).
@@ -128,6 +131,14 @@ _DELEGATION = re.compile(r"subagent|workflow|swarm|orchestrat", re.IGNORECASE)
 # every measured stream are exactly these three types; any other type must be a `tool` step with an allowlisted name
 # (taken from `tool_name`, else `tool_info.name`), or it refuses — a type or a tool agy adds later included.
 _NAMELESS_STEPS = frozenset({"user_input", "agent_response", "system_message"})
+# NO COMPACTION (COREDEV-3527 live cell L2, agy 1.5.22). agy compacts a long conversation into a `checkpoint` summary
+# once it passes a server-chosen threshold (the binary's checkpointer configs: 50 000 tokens, a summary by the SAME
+# model in some variants and by a separate `checkpoint_model` in others); this plan's own review crossed it after 54
+# reads. The `checkpoint` step names no model, so a review continued from that summary is not shown to be Neon's — the
+# same reason a delegate refuses. The threshold is pinned to the model's whole context window (the CLI's documented
+# `AGY_CLI_AUTO_COMPACT_OVERRIDE`, 1.5.15) so a review never compacts while it fits, and a `checkpoint` step that
+# still occurs refuses the round (below).
+_COMPACT_OVERRIDE = ("AGY_CLI_AUTO_COMPACT_OVERRIDE", "100%")
 # The one tool a review uses that may COMPLETE (F29: 94 `read_file` calls in a full review).
 _READ_TOOLS = frozenset({"read_file"})
 # The tools the deny rules refuse (F29-F31). A step of one is acceptable only while ACTIVE (the request) or as ERROR
@@ -202,12 +213,13 @@ def _review(args: argparse.Namespace) -> int:  # noqa: PLR0911, PLR0912, PLR0915
         Path.cwd().resolve(),
         *(Path(root).resolve() for root in args.reviewed_root),
     ]
-    roots = _writable_roots()
-    if roots is None:
+    rule = _location_rule()
+    if rule is None:
         return _fail(
             "could not read the reviewer-writable roots from antigravity-location.py beside this adapter"
         )
-    resolved = _resolve_cli(trees, roots)
+    roots, inside = rule
+    resolved = _resolve_cli(trees, roots, inside)
     if resolved is None:
         return _fail(
             "no executable Antigravity CLI on PATH outside the reviewed trees and the reviewer-writable roots "
@@ -359,7 +371,10 @@ def _review(args: argparse.Namespace) -> int:  # noqa: PLR0911, PLR0912, PLR0915
     with contextlib.suppress(OSError):
         print(
             f"GEMINI ARM BACKEND antigravity version={facts['version']} model={args.model} "
-            f"label={args.label!r} auth={facts['auth']} hooks={facts['hooks']} presets={presets} tools={tools} "
+            # `label="<label>"`, the documented shape (diff audit F18), not a Python repr: the label is the harness's
+            # DEFAULT_MODEL_LABEL, which its pattern keeps free of a double quote, and the CLI's log matched it exactly.
+            f'label="{args.label}" '
+            f"auth={facts['auth']} hooks={facts['hooks']} presets={presets} tools={tools} "
             f"conversation={str(init.get('conversation_id') or result.get('conversation_id') or '-')[:64]}",
             file=sys.stderr,
         )
@@ -589,6 +604,13 @@ class _Stream:
         """The step rules (plan §2.2 item 6): True to go on, False (with `refusal` set) to stop the run."""
         if step_type in _NAMELESS_STEPS and not name:
             return True
+        if step_type == "checkpoint":
+            self.refusal = (
+                "the CLI compacted the conversation (a 'checkpoint' step): the rest of the review would build on a "
+                "summary whose model the stream does not name, so the run is refused (a review that outgrows the "
+                "model's context window cannot be one Neon review)"
+            )
+            return False
         if step_type != "tool" or not name:
             self.refusal = (
                 f"the CLI reported a step of type {str(step_type)[:40]!r} with tool {name[:80]!r}; only named tool "
@@ -629,7 +651,7 @@ class _Stream:
         return False
 
 
-def _read_log(  # noqa: PLR0911, PLR0912 — one return per named refusal
+def _read_log(  # noqa: PLR0911, PLR0912, PLR0915 — one return per named refusal
     path: str, model: str | None, label: str | None, config: str, workspace: str
 ) -> tuple[dict[str, Any], str]:
     """Assert the posture and version (always) and the model (for the review: `model` and `label` given).
@@ -659,8 +681,33 @@ def _read_log(  # noqa: PLR0911, PLR0912 — one return per named refusal
             if found
         ]
 
+    def keyed(prefix: str, shape: str, what: str) -> tuple[list[re.Match[str]], str]:
+        """EVERY line whose message BEGINS `prefix`, each of which must be WHOLLY `shape` (diff audit F1/F2).
+
+        Selected by the whole shape (`every`), a line of the family with an extra tail — `Resolving model X (…)` beside
+        the expected one — was never seen, so its value was never compared. Selected by the family's key instead, a
+        line that does not fullmatch the measured shape refuses: what it says is unknown.
+        """
+        compiled = re.compile(shape)
+        selected = []
+        for message in messages:
+            if not message.startswith(prefix):
+                continue
+            found = compiled.fullmatch(message)
+            if found is None:
+                return (
+                    [],
+                    f"the CLI log has an unrecognised {what} line {message[:160]!r}; what it says is unknown",
+                )
+            selected.append(found)
+        return selected, ""
+
     if model is not None and label is not None:
-        resolved = every(r"Resolving model (\S+)\Z")
+        resolved, problem = keyed(
+            "Resolving model ", r"Resolving model (\S+)", "model-resolution"
+        )
+        if problem:
+            return {}, problem
         if not resolved:
             return (
                 {},
@@ -674,9 +721,13 @@ def _read_log(  # noqa: PLR0911, PLR0912 — one return per named refusal
                 {},
                 f"the CLI resolved {wrong!r}, not {model!r}; the run is not a review by the requested model",
             )
-        labels = every(
-            r'Propagating selected model override to backend: label="([^"]*)"\Z'
+        labels, problem = keyed(
+            "Propagating selected model override to backend:",
+            r'Propagating selected model override to backend: label="([^"]*)"',
+            "model-label",
         )
+        if problem:
+            return {}, problem
         if not labels:
             return (
                 {},
@@ -694,15 +745,34 @@ def _read_log(  # noqa: PLR0911, PLR0912 — one return per named refusal
                 {},
                 "the CLI could not resolve the requested model (it logged a model-resolution failure)",
             )
-    if not every(r"Print mode: enabling terminal sandbox for this session\Z"):
+    # Keyed like the families above (delta review): a second sandbox or agent-mode line of another shape refuses.
+    sandboxed, problem = keyed(
+        "Print mode: enabling terminal sandbox",
+        r"Print mode: enabling terminal sandbox for this session",
+        "terminal-sandbox",
+    )
+    if problem:
+        return {}, problem
+    if not sandboxed:
         return {}, "the CLI log does not show the terminal sandbox enabled"
-    if not every(r"Print mode: applying agent mode plan\Z"):
+    planned, problem = keyed(
+        "Print mode: applying agent mode",
+        r"Print mode: applying agent mode plan",
+        "agent-mode",
+    )
+    if problem:
+        return {}, problem
+    if not planned:
         return {}, "the CLI log does not show plan mode applied"
     if every(r"Print mode: --mode \S+ is unavailable \(terminal sandbox unavailable\)"):
         return {}, "the CLI reported its terminal sandbox unavailable"
-    settings = every(
-        r"CLI settings initialized: permissions=(.*), toolPermission=(\S+)\Z"
+    settings, problem = keyed(
+        "CLI settings initialized:",
+        r"CLI settings initialized: permissions=(.*), toolPermission=(\S+)",
+        "permission-settings",
     )
+    if problem:
+        return {}, problem
     if not settings:
         return {}, "the CLI log does not show the session's permission settings"
     for found in settings:
@@ -722,11 +792,22 @@ def _read_log(  # noqa: PLR0911, PLR0912 — one return per named refusal
         )
     # THE SHARED SETTINGS AGY READ (pre-gate review, critic): written once in EVERY log, probe included, naming the file
     # (F27, corrected). Required present, exactly once, naming the file `_stored_grants` read — the link between the
-    # adapter's read and agy's.
-    shared = every(
-        r"applyUserSettings: (?:no shared config permissions|stored shared config permissions: "
-        r"allow=(\d+) deny=\d+ ask=(\d+)) from (.+)\Z"
+    # adapter's read and agy's. The family has a THIRD format in 1.5.22 (delta review: the binary's own strings), logged
+    # whenever the operator's global settings turn AI credits on: `inherited useG1Credits=true from %s`. It says
+    # nothing about permissions, so it is recognised and not counted — refusing it voided every such operator's round.
+    shared, problem = keyed(
+        "applyUserSettings:",
+        r"applyUserSettings: (?:inherited useG1Credits=true|no shared config permissions|stored shared config "
+        r"permissions: allow=(\d+) deny=\d+ ask=(\d+)) from (.+)",
+        "shared-settings",
     )
+    if problem:
+        return {}, problem
+    shared = [
+        found
+        for found in shared
+        if not found.group(0).startswith("applyUserSettings: inherited ")
+    ]
     if not shared:
         return (
             {},
@@ -751,7 +832,15 @@ def _read_log(  # noqa: PLR0911, PLR0912 — one return per named refusal
             )
     # THE WORKSPACE AGY OPENED (pre-gate review, critic): exactly one, and it is this run's working directory — the
     # disposable copy, or the preflight's scratch directory. The file tools read the workspace and auto-deny the rest.
-    opened = every(r"Creating CLI server backend: .*?workspaceDirs=\[([^\]]*)\]")
+    # Keyed (delta review): the measured line WHOLLY, so a field after `workspaceDirs=[…]` (another directory) refuses.
+    opened, problem = keyed(
+        "Creating CLI server backend:",
+        r"Creating CLI server backend: product=antigravity workspaceDirs=\[([^\]]*)\] appDataDir=.+ "
+        r"languageServer=(?:true|false) codeAssist=(?:true|false)",
+        "workspace",
+    )
+    if problem:
+        return {}, problem
     if not opened:
         return (
             {},
@@ -768,7 +857,18 @@ def _read_log(  # noqa: PLR0911, PLR0912 — one return per named refusal
                 {},
                 f"the CLI opened workspace(s) [{found.group(1)[:160]!r}]; exactly [{workspace!r}] was expected",
             )
-    projects = every(r"ApplyProjectPermissionGrants: (.*)\Z")
+    # THE PROJECT'S GRANTS, by the binary's two formats (agy 1.5.22: `no grants for project %q, cleared project
+    # permissions` and `stored %d allow, %d deny grants from project %q`). The rule is the stores' rule (diff audit
+    # E2): `deny` only narrows, so a deny-only project runs, and an allow count above zero refuses. (`ask` is not
+    # counted in the line; `_stored_grants` refuses it in the project's file before anything runs.)
+    projects, problem = keyed(
+        "ApplyProjectPermissionGrants:",
+        r'ApplyProjectPermissionGrants: (?:no grants for project "(?:[^"\\]|\\.)*", cleared project permissions'
+        r'|stored (\d+) allow, \d+ deny grants from project "(?:[^"\\]|\\.)*")',
+        "project-grants",
+    )
+    if problem:
+        return {}, problem
     # PRESENT IN THE REVIEW'S LOG (round 5, codex Q2): the CLI applies a project's grants after model selection, so the
     # probe never logs this line, and the review always does.
     if model is not None and not projects:
@@ -777,12 +877,17 @@ def _read_log(  # noqa: PLR0911, PLR0912 — one return per named refusal
             "the CLI log does not show the project's permission grants being applied",
         )
     for found in projects:
-        if not found.group(1).startswith("no grants for project"):
+        if found.group(1) is not None and int(found.group(1)) > 0:
             return (
                 {},
-                f"the operator's Antigravity project settings grant permissions: {found.group(1)[:160]!r}",
+                f"the operator's Antigravity project settings grant permissions: {found.group(0)[:200]!r}",
             )
-    versions = {found.group(1) for found in every(r"Language server version: (\S+)\Z")}
+    versioned, problem = keyed(
+        "Language server version:", r"Language server version: (\S+)", "version"
+    )
+    if problem:
+        return {}, problem
+    versions = {found.group(1) for found in versioned}
     if len(versions) != 1:
         return (
             {},
@@ -812,12 +917,44 @@ _GRANT_KEYS = {
     "usersettings": "userSettings",
     "globalpermissiongrants": "globalPermissionGrants",
     "permissiongrants": "permissionGrants",
+    # `settings.json`'s own grants (diff audit F28). agy looks the key up exactly (delta review: a map lookup), so a
+    # case variant grants nothing there; refusing it costs nothing and does not rest on that measurement.
+    "permissions": "permissions",
 }
 # The fields a grants object may hold (F27, measured stores): anything else is a shape the adapter cannot judge.
 _GRANT_FIELDS = frozenset({"allow", "ask", "deny", "v2Migrated"})
-# Persisted settings that WIDEN what the file tools reach (pre-gate review, critic; the binary carries both): any
-# truthy value refuses, wherever it appears in a store the adapter reads.
-_WIDENING_KEYS = ("allownonworkspaceaccess", "workspacefolders")
+# Persisted settings that WIDEN what the reviewer reaches, by normalized key, wherever they appear in a store the adapter
+# reads (pre-gate review, critic; diff audit E1: every one is a settings field of the agy 1.5.22 binary). A truthy value
+# of these refuses: non-workspace file access (two spellings of it), extra workspace folders, an allowed-commands list,
+# and network access from the terminal sandbox.
+_WIDENING_KEYS = (
+    "allownonworkspaceaccess",
+    "workspacefolders",
+    "allowagentaccessnonworkspacefiles",
+    "allowedcommands",
+    "sandboxallownetwork",
+)
+# The terminal sandbox switched OFF refuses (`false`, `0`, or a false-like string): the review's posture is the sandbox.
+_SANDBOX_SWITCH = "enableterminalsandbox"
+_FALSE_WORDS = frozenset({"false", "0", "no", "off", "disabled"})
+# The non-workspace file-access policy refuses unless empty or its proto default (an upper-case form ending
+# `UNSPECIFIED`): the values that widen are not measured, so only the default is known to grant nothing.
+_ACCESS_POLICY = "nonworkspacefileaccesspolicy"
+
+
+def _widens(normal: str, value: object) -> bool:
+    """True when the setting `normal` (a normalized key) with `value` widens what the reviewer reaches (E1)."""
+    if normal in _WIDENING_KEYS:
+        return bool(value)
+    if normal == _SANDBOX_SWITCH:
+        if isinstance(value, str):
+            return value.strip().lower() in _FALSE_WORDS
+        # `false`, or a number equal to 0 (a bool is an int, so `true` is not one).
+        return isinstance(value, (int, float)) and value == 0
+    if normal == _ACCESS_POLICY:
+        unset = value is None or (isinstance(value, (str, list, dict)) and not value)
+        return not unset and not str(value).upper().endswith("UNSPECIFIED")
+    return False
 
 
 def _stored_grants(gemini: Path) -> str:  # noqa: PLR0911, PLR0912
@@ -826,9 +963,10 @@ def _stored_grants(gemini: Path) -> str:  # noqa: PLR0911, PLR0912
     The stores, read without running the CLI: `config/config.json`'s `userSettings.globalPermissionGrants` (every run;
     the file must exist — its path is what the CLI's log must name, item 9), each `config/projects/*.json`'s
     `permissionGrants` (a project's runs; every project is read, since one bound to a parent folder would apply), and
-    `antigravity-cli/settings.json`. An `allow` or `ask` list that is not empty refuses; `deny` only narrows. A grant
-    key in a non-canonical spelling, a widening setting (`allowNonWorkspaceAccess`, `workspaceFolders`) set anywhere,
-    or a file that cannot be read as JSON refuses: what it grants is then unknown.
+    `antigravity-cli/settings.json`'s `permissions`. An `allow` or `ask` list that is not empty refuses; `deny` only narrows. A grant
+    key in a non-canonical spelling, a widening setting (`_widens`: non-workspace file access, extra workspace folders,
+    allowed commands, a networked or disabled terminal sandbox) set anywhere, or a file that cannot be read as JSON
+    refuses: what it grants is then unknown.
     """
     config = gemini / "config"
     if not (config / "config.json").is_file():
@@ -844,9 +982,12 @@ def _stored_grants(gemini: Path) -> str:  # noqa: PLR0911, PLR0912
         sources += [
             (path, ("permissionGrants",)) for path in sorted(projects.glob("*.json"))
         ]
+    # `settings.json`'s `permissions` are held to the grant rule too (diff audit, F28): the CLI's own changelog says
+    # headless runs honour the policies persisted there, permissions included, and that a project's grants take
+    # precedence over them — so they are grants like the others, whether or not the logged settings line shows them.
     settings = gemini / "antigravity-cli" / "settings.json"
     if settings.exists():
-        sources.append((settings, ()))
+        sources.append((settings, ("permissions",)))
     for path, keys in sources:
         try:
             node = json.loads(path.read_text(encoding="utf-8"))
@@ -912,10 +1053,10 @@ def _scan_store(path: Path, node: object) -> str:
             canonical = _GRANT_KEYS.get(normal)
             if canonical is not None and key != canonical:
                 return f"{str(path)!r} spells a grant field {str(key)[:60]!r}; refusing rather than guessing what it grants"
-            if normal in _WIDENING_KEYS and value:
+            if _widens(normal, value):
                 return (
-                    f"{str(path)!r} sets {str(key)[:60]!r}, which widens what the reviewer's file tools reach; remove it "
-                    "to run the gate"
+                    f"{str(path)!r} sets {str(key)[:60]!r}, which widens what the reviewer reaches (its file tools, "
+                    "commands or sandbox); remove it to run the gate"
                 )
             stack.append(value)
     return ""
@@ -946,12 +1087,22 @@ def _version(text: str) -> tuple[int, ...] | None:
 
 
 def _cli_env() -> dict[str, str] | None:
-    """The CLI's environment: the allowlist, nothing else, plus no-bytecode for the commands it runs."""
+    """The CLI's environment: the allowlist, nothing else, and two pinned values.
+
+    No-bytecode for the commands it runs, and the compaction threshold (`_COMPACT_OVERRIDE`, never inherited: the
+    allowlist drops the operator's own).
+    """
     env = {key: os.environ[key] for key in _ENV_ALLOWED if key in os.environ}
+    # AN UNSET OR EMPTY TMPDIR MEANS /tmp (codex diff review, P2), as it does for the location rule the harness applied
+    # first (`${TMPDIR:-/tmp}`): refusing it made every round fail where TMPDIR is commonly unset (Linux). (B108: the
+    # CLI's temporary directory, already a reviewer-writable root.)
+    if not env.get("TMPDIR"):
+        env["TMPDIR"] = "/tmp"  # nosec B108
     for key in ("HOME", "PATH", "TMPDIR"):
         if not Path(env.get(key, "")).is_absolute():
             return None
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env[_COMPACT_OVERRIDE[0]] = _COMPACT_OVERRIDE[1]
     return env
 
 
@@ -959,21 +1110,25 @@ def _cli_env() -> dict[str, str] | None:
 _CLI_NAME = "agy"
 
 
-def _resolve_cli(trees: list[Path], roots: list[Path]) -> tuple[str, str] | None:
+def _resolve_cli(
+    trees: list[Path], roots: list[Path], inside: Callable[[str, str], bool]
+) -> tuple[str, str] | None:
     """The CLI the review runs: an absolute PATH entry's executable whose real file is outside every reviewed tree.
 
     The same rule as the gemini-cli adapter's `_resolve_cli`: relative entries are skipped, every candidate is
-    resolved to its real file and skipped if that is inside a reviewed tree, and the real file is what runs.
+    resolved to its real file and skipped if that is inside a reviewed tree, and the real file is what runs. Inside
+    is the location rule's own predicate, which also compares by identity: a case alias of a tree or root (APFS is
+    case-insensitive by default) is inside it (codex diff review, P2).
     """
     for entry in os.environ.get("PATH", "").split(os.pathsep):
         if not entry or not Path(entry).is_absolute():
             continue
         candidate = Path(os.path.realpath(Path(entry) / _CLI_NAME))
-        if any(candidate == tree or tree in candidate.parents for tree in trees):
+        if any(inside(str(candidate), str(tree)) for tree in trees):
             continue
         # NOR FROM A REVIEWER-WRITABLE ROOT (round 2, codex Q1; revision 8): a command could write there (plan F28), so
         # a CLI resolving into one — through a symlink in a kept PATH directory, say — could be replaced between rounds.
-        if any(candidate == root or root in candidate.parents for root in roots):
+        if any(inside(str(candidate), str(root)) for root in roots):
             continue
         if candidate.is_file() and os.access(candidate, os.X_OK):
             return str(Path(entry) / _CLI_NAME), str(candidate)
@@ -999,8 +1154,12 @@ def _strip_ansi(text: str) -> str | None:
     return pattern.sub(b"", text.encode("utf-8")).decode("utf-8")
 
 
-def _writable_roots() -> list[Path] | None:
-    """The reviewer-writable roots (plan §2.3 item 1), from THE ONE LIST in `antigravity-location.py` beside this file."""
+def _location_rule() -> tuple[list[Path], Callable[[str, str], bool]] | None:
+    """The reviewer-writable roots (plan §2.3 item 1) and the containment predicate, from `antigravity-location.py`.
+
+    THE ONE LIST and THE ONE PREDICATE live in the helper beside this file; this adapter loads both rather than keep a
+    copy that could drift.
+    """
     helper = Path(__file__).resolve().with_name("antigravity-location.py")
     try:
         spec = importlib.util.spec_from_file_location("antigravity_location", helper)
@@ -1014,9 +1173,10 @@ def _writable_roots() -> list[Path] | None:
             or "/tmp",  # nosec B108 — names a root to refuse; nothing is written there
             os.environ.get("XDG_CACHE_HOME", ""),
         )
+        inside = module.inside
     except (OSError, ImportError, AttributeError, SyntaxError):
         return None
-    return [Path(root) for root in roots]
+    return [Path(root) for root in roots], inside
 
 
 def _identity(cli: str) -> tuple[int, ...] | None:

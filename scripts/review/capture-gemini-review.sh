@@ -89,6 +89,15 @@ if [[ ${UNLEASHED_GEMINI_BACKEND:-antigravity} == antigravity ]] && [[ -n ${MODE
 fi
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "$0")" && pwd)"
+# AN INHERITED `MODEL` THAT DIFFERS IS REFUSED HERE TOO (diff audit F3), before a leaf is reserved: the harness refuses it
+# in any case, and a round that cannot run must not consume one. `DEFAULT_MODEL` is read as the preflight reads it.
+if [[ ${UNLEASHED_GEMINI_BACKEND:-antigravity} == antigravity ]] && [[ -n ${MODEL:-} ]]; then
+	_default_model="$(sed -nE 's/^DEFAULT_MODEL="([A-Za-z0-9][A-Za-z0-9._-]*)"$/\1/p' "${SCRIPT_DIR}/isolated-gemini-review.sh")"
+	if [[ ${MODEL} != "${_default_model}" ]]; then
+		printf -v _shown_model '%q' "${MODEL:0:80}"
+		die "the environment sets MODEL (${_shown_model}); the antigravity backend runs only ${_default_model:-its DEFAULT_MODEL} and refuses it — unset MODEL"
+	fi
+fi
 
 # RETRIES MUST RE-ALLOCATE, and must never delete the reserved leaf. The allocator creates it 0-byte
 # and `pty-capture.py --allocated` opens it WITHOUT O_CREAT, so removing it makes the final write fail

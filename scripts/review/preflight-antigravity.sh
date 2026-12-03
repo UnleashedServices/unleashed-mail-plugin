@@ -24,6 +24,9 @@ SCRIPTS_DIR="$(cd -- "${SCRIPT_DIR}/.." && pwd)" || exit 1
 # resolved below is the caller's, not one a variable points elsewhere.
 . "${SCRIPT_DIR}/tree-fingerprint.sh"
 HARNESS="${SCRIPT_DIR}/isolated-gemini-review.sh"
+# AN INHERITED `MODEL` IS WHAT EVERY ROUND WOULD BE REFUSED FOR (diff audit F3): the harness adopts it as an override and
+# this backend refuses any that differs, so the preflight refuses it too rather than report a healthy arm no round can use.
+INHERITED_MODEL="${MODEL:-}"
 # THE GATE'S MODEL AND ITS LABEL, from the harness — one authority (plan §2.1). The label has its own pattern: the
 # model's admits no space or parenthesis (round 2, gemini).
 MODEL="$(sed -nE 's/^DEFAULT_MODEL="([A-Za-z0-9][A-Za-z0-9._-]*)"$/\1/p' "${HARNESS}")"
@@ -36,6 +39,10 @@ die() {
 
 [[ -n ${MODEL} ]] || die "could not read DEFAULT_MODEL from isolated-gemini-review.sh — the ping did not run"
 [[ -n ${LABEL} ]] || die "could not read DEFAULT_MODEL_LABEL from isolated-gemini-review.sh — the ping did not run"
+if [[ -n ${INHERITED_MODEL} && ${INHERITED_MODEL} != "${MODEL}" ]]; then
+	printf -v INHERITED_MODEL '%q' "${INHERITED_MODEL:0:80}"
+	die "the environment sets MODEL (${INHERITED_MODEL}), which every round on this backend refuses; unset it — nothing was pinged"
+fi
 
 REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || REPO_ROOT=""
 if [[ -n ${REPO_ROOT} ]] && TMP_PHYSICAL="$(reviewer_tmp_inside "${REPO_ROOT}")"; then
@@ -46,6 +53,22 @@ STORE="${XDG_STATE_HOME:-${HOME}/.local/state}/unleashed-mail/preflight"
 python3 "${SCRIPT_DIR}/antigravity-location.py" --home "${HOME:-}" --tmpdir "${TMPDIR:-/tmp}" --store "${STORE}" \
 	--checkout "${REPO_ROOT}" --scripts "${SCRIPT_DIR}" || die "the location rule refused (above); nothing was pinged"
 
+# ONE DIRECTORY PER RUN, THE NEWEST TEN KEPT (diff audit F17): a failed ping's evidence stays to be read, and the store
+# does not grow without bound. Older runs are removed before this one is made; a stray entry that is not a run directory
+# is left alone.
+python3 -c 'import os, shutil, sys
+store = sys.argv[1]
+runs = []
+for entry in os.scandir(store):
+    if entry.name.startswith("run.") and entry.is_dir(follow_symlinks=False):
+        try:
+            runs.append((entry.stat(follow_symlinks=False).st_mtime, entry.path))
+        except FileNotFoundError:
+            continue  # a concurrent preflight pruned it first (delta review)
+runs.sort(reverse=True)
+for _, path in runs[9:]:
+    shutil.rmtree(path, ignore_errors=True)' "${STORE}" || die "could not prune ${STORE}"
+RUN_DIR="$(umask 077 && mktemp -d "${STORE}/run.XXXXXX")" || die "could not create a per-run evidence directory under ${STORE}"
 SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/antigravity-preflight.XXXXXX")" || die "could not allocate a scratch dir"
 # shellcheck disable=SC2329 # invoked by the EXIT trap on the next line
 cleanup_scratch() { rm -rf "${SCRATCH}"; }
@@ -67,7 +90,7 @@ PROMPT="This is a connectivity check, not a planning task: do not create a plan,
 ATTEMPT=0
 while :; do
 	ATTEMPT=$((ATTEMPT + 1))
-	PING="$(mktemp "${STORE}/antigravity-ping.XXXXXX")" || die "could not allocate a ping path"
+	PING="$(mktemp "${RUN_DIR}/antigravity-ping.XXXXXX")" || die "could not allocate a ping path"
 	printf '%s\n' "${PING}"
 	CAPTURE_RC=0
 	(cd "${SCRATCH}" && python3 "${SCRIPTS_DIR}/pty-capture.py" --timeout 300 "${PING}" -- \
@@ -103,7 +126,8 @@ fi
 
 if [[ ${CAPTURE_RC} -ne 0 ]]; then
 	REFUSAL="$(grep -a '^GEMINI ARM FAILED' "${PING}.diag" 2>/dev/null | tail -1)"
-	die "the capture exited ${CAPTURE_RC} — ${REFUSAL:-no adapter refusal was recorded (timed out or killed); see ${PING}.diag}. The gate is FAIL-CLOSED; do not self-waive."
+	[[ -n ${REFUSAL} ]] || REFUSAL="the ping $(reviewer_ending "${CAPTURE_RC}"); see ${PING}.diag"
+	die "the capture exited ${CAPTURE_RC} — ${REFUSAL}. The gate is FAIL-CLOSED; do not self-waive."
 fi
 if python3 -c 'import re, sys; sys.exit(0 if re.fullmatch(r"(?i)pong[.!]?", open(sys.argv[1], encoding="utf-8", errors="replace").read().strip()) else 1)' "${PING}"; then
 	printf 'gemini preflight: healthy (antigravity, %s, attempt %s)\n' "${MODEL}" "${ATTEMPT}"

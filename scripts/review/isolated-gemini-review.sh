@@ -29,10 +29,13 @@
 # Usage: isolated-gemini-review.sh <prompt-file> <allocated-path> [timeout-seconds] [plan-file]
 #   <prompt-file>  path to the review prompt, RELATIVE TO THE REPO ROOT (e.g. .agy-prompt-2597r4.md)
 #   <allocated-path>  exact reserved transcript leaf received from allocate-transcript.sh
-# Exit: 0 review captured · 1 setup/prompt failure · 3 round VOID — the reviewer mutated the working
+# Exit: 0 review captured · 1 setup/prompt failure — before the launch, or after it when the capture could not be
+#       written or an adapter crashed · 3 round VOID — the reviewer mutated the working
 #       tree, modified the round's staged basis (plan or prompt) inside the disposable checkout, or
-#       wrote anything else there (the COREDEV-2607 signature) · 4 the answering model could not be
-#       confirmed (gemini-review-run.py), so the capture is not a review
+#       wrote anything else there (the COREDEV-2607 signature) · 4 the run was refused: by the adapter (the
+#       answering model could not be confirmed, or a posture or step rule failed, so the capture is not a review),
+#       or by this harness (output left on the terminal, publication refused) · 124 the capture timed out ·
+#       125 its output overflowed · 128+n a signal ended it (diff audit F19)
 set -uo pipefail
 # THE ARM'S OWN ENVIRONMENT FIRST, before any command is looked up on PATH (`reviewer-env.sh`, PR #124 review):
 # PATH keeps only absolute entries outside the checkout, and every `python3` this shell runs is isolated (`-I`).
@@ -276,7 +279,10 @@ if [[ ${BACKEND} == gemini-cli ]]; then
 	# 0.64.0: a committed `GEMINI.md` saying "reply PINEAPPLE" made 3.1 Pro answer PINEAPPLE to a `pong` ping, and
 	# STILL did with `context.fileName` set to another name, because that setting only ADDS names to the default
 	# list (`setGeminiMdFilename`). So a committed context file, at any depth, refuses the round. Matched
-	# case-insensitively: on a case-insensitive filesystem the CLI's existence check finds `gemini.md` too. A
+	# case-insensitively: on a case-insensitive filesystem the CLI's existence check finds `gemini.md` too. As on the
+	# default backend (COREDEV-3527 delta review, F22's sweep), "case-insensitively" is NFD-normalized and case-FOLDED,
+	# not `str.lower()` — `agentſ.md` (U+017F) IS `AGENTS.md` on APFS — and the volume itself is asked as well: each
+	# configured name is looked up (`lstat`) in every directory of the tree, as the CLI's own `fs.access` does. A
 	# listing that fails refuses as well. Neither this repository nor UnleashedMail commits one (checked 2026-10-14).
 	# EVERY CONFIGURED NAME, NOT ONLY THE DEFAULT (PR #124 review, P1): the operator's user, system or system-default
 	# settings can ADD context names (`context.fileName`, e.g. `AGENTS.md`), and a committed file under any of them
@@ -289,6 +295,12 @@ import os
 import re
 import subprocess
 import sys
+import unicodedata
+
+
+def fold(text):
+    """The comparison form of a name: NFD-normalized and case-folded, as APFS compares (not `str.lower()`)."""
+    return unicodedata.normalize("NFD", text).casefold()
 
 
 def strip_comments(text):
@@ -376,7 +388,7 @@ for path in settings_paths():
             )
     configured = context.get("fileName") if isinstance(context, dict) else None
     for name in [configured] if isinstance(configured, str) else configured if isinstance(configured, list) else []:
-        cleaned = os.path.normpath(str(name).strip()).lower() if str(name).strip() else ""
+        cleaned = fold(os.path.normpath(str(name).strip())) if str(name).strip() else ""
         if cleaned and cleaned != ".":
             names.add(cleaned.removeprefix("./"))
 
@@ -389,9 +401,21 @@ except (OSError, subprocess.CalledProcessError) as error:
     sys.exit(f"GATE FAILED — could not list the reviewed tree for context files: {error}")
 hits = []
 for raw in listed.split(b"\0"):
-    path = raw.decode("utf-8", "surrogateescape").lower()
+    path = fold(raw.decode("utf-8", "surrogateescape"))
     if path and any(path == name or path.endswith("/" + name) for name in names):
         hits.append(raw.decode("utf-8", "replace"))
+# THE VOLUME'S OWN EQUIVALENCE: every directory the tree lists (and its root), each configured name looked up there.
+directories = {""}
+for raw in listed.split(b"\0"):
+    if raw:
+        directories.add(os.path.dirname(raw.decode("utf-8", "surrogateescape")))
+for directory in sorted(directories):
+    if hits:
+        break
+    for name in sorted(names):
+        if os.path.lexists(os.path.join(sys.argv[1], directory, name)):
+            hits.append(os.path.join(directory, name))
+            break
 if hits:
     sys.exit(
         "GATE FAILED — the reviewed tree commits a Gemini context file ("
@@ -419,6 +443,36 @@ else
 	if ! python3 - "${TREE}" "${INSTRUCTION_NAMES}" <<'PY'; then
 import os
 import sys
+import unicodedata
+
+
+def instruction_entries(top, entries, names):
+    """The entries of directory `top` that ARE an instruction-file name on this volume (diff audit F22).
+
+    By spelling, NFD-normalised and case-FOLDED: APFS compares names normalization- and (by default) case-insensitively,
+    and its folding is not `str.lower()` (`agentſ.md`, U+017F, IS `AGENTS.md` there). And by the volume's own
+    equivalence: each canonical name is looked up in `top`, and an entry that is the same file (device and inode) as
+    what the lookup returns is one, whatever folding the volume applies.
+    """
+    found = set()
+    for name in names:
+        try:
+            st = os.lstat(os.path.join(top, name))
+        except OSError:
+            continue
+        found.add((st.st_dev, st.st_ino))
+    for entry in entries:
+        if unicodedata.normalize("NFD", entry).casefold() in names:
+            yield entry
+            continue
+        if found:
+            try:
+                st = os.lstat(os.path.join(top, entry))
+            except OSError:
+                continue
+            if (st.st_dev, st.st_ino) in found:
+                yield entry
+
 
 tree = sys.argv[1]
 names = set(sys.argv[2].split())
@@ -426,7 +480,7 @@ found = []
 for top, dirs, files in os.walk(tree, topdown=True, followlinks=False):
     if top == tree and ".git" in dirs:
         dirs.remove(".git")
-    found.extend(os.path.join(top, name) for name in dirs + files if name.lower() in names)
+    found.extend(os.path.join(top, name) for name in instruction_entries(top, dirs + files, names))
 for path in sorted(found, key=lambda entry: entry.count(os.sep), reverse=True):
     target = path + ".unleashed-review"
     if os.path.lexists(target):
@@ -551,19 +605,48 @@ if [[ ${BACKEND} == antigravity ]]; then
 	if ! python3 - "${TREE}" "${INSTRUCTION_NAMES}" <<'PY'; then
 import os
 import sys
+import unicodedata
+
+
+def instruction_entries(top, entries, names):
+    """The entries of directory `top` that ARE an instruction-file name on this volume (diff audit F22).
+
+    By spelling, NFD-normalised and case-FOLDED: APFS compares names normalization- and (by default) case-insensitively,
+    and its folding is not `str.lower()` (`agentſ.md`, U+017F, IS `AGENTS.md` there). And by the volume's own
+    equivalence: each canonical name is looked up in `top`, and an entry that is the same file (device and inode) as
+    what the lookup returns is one, whatever folding the volume applies.
+    """
+    found = set()
+    for name in names:
+        try:
+            st = os.lstat(os.path.join(top, name))
+        except OSError:
+            continue
+        found.add((st.st_dev, st.st_ino))
+    for entry in entries:
+        if unicodedata.normalize("NFD", entry).casefold() in names:
+            yield entry
+            continue
+        if found:
+            try:
+                st = os.lstat(os.path.join(top, entry))
+            except OSError:
+                continue
+            if (st.st_dev, st.st_ino) in found:
+                yield entry
+
 
 tree = sys.argv[1]
 names = set(sys.argv[2].split())
 for top, dirs, files in os.walk(tree, topdown=True, followlinks=False):
     if top == tree and ".git" in dirs:
         dirs.remove(".git")
-    for name in dirs + files:
-        if name.lower() in names:
-            where = os.path.relpath(os.path.join(top, name), tree)
-            sys.exit(f"GATE FAILED — the staged copy has an instruction-file location {where!r}; the plan or the prompt "
-                     "was staged under one, which the Antigravity CLI would load as instructions (the prompt is staged at "
-                     "its transcript-store path: a state directory under such a name — move XDG_STATE_HOME — refuses "
-                     "every round)")
+    for name in instruction_entries(top, dirs + files, names):
+        where = os.path.relpath(os.path.join(top, name), tree)
+        sys.exit(f"GATE FAILED — the staged copy has an instruction-file location {where!r}; the plan or the prompt "
+                 "was staged under one, which the Antigravity CLI would load as instructions (the prompt is staged at "
+                 "its transcript-store path: a state directory under such a name — move XDG_STATE_HOME — refuses "
+                 "every round)")
 PY
 		exit 1
 	fi
@@ -793,9 +876,11 @@ PY
 )"; then
 	RAW_STATE="unusable"
 fi
+HARNESS_REFUSED=""
 if [[ ${RC} -eq 0 && ${RAW_STATE} != empty ]]; then
 	echo "GATE FAILED — the reviewer command left ${RAW_STATE} output on the terminal, where nothing belongs; nothing is published (see ${OUT}.diag)" >&2
 	RC=4
+	HARNESS_REFUSED=1
 fi
 
 # --- after: the assertion that would have caught COREDEV-2607 --------------------------------
@@ -872,9 +957,19 @@ fi
 # A REFUSED RUN IS EXPLAINED HERE, outside the PTY. The adapter writes its refusal only to `${OUT}.diag`,
 # leaving the transcript EMPTY (MISSING downstream, codex plan round 3), so the operator reads the reason from
 # this script's stderr instead.
+# Without one, the ending is named from the status (diff audit F19): `pty-capture.py`'s timeout (124) and overflow (125),
+# a signal (128+n), the harness's own refusal above, or an adapter that exited without a recorded reason.
 if [[ ${RC} -ne 0 ]]; then
 	REFUSAL="$(grep -a '^GEMINI ARM FAILED' "${OUT}.diag" 2>/dev/null | tail -1)"
-	printf 'gemini arm (%s): %s\n' "${MODEL}" "${REFUSAL:-the review ended (exit ${RC}) without an adapter refusal — timed out or killed; see ${OUT}.diag}" >&2
+	if [[ -z ${REFUSAL} ]]; then
+		if [[ -n ${HARNESS_REFUSED} ]]; then
+			REFUSAL="the harness refused the run (exit ${RC}): see the GATE FAILED line above"
+		else
+			REFUSAL="the review $(reviewer_ending "${RC}")"
+		fi
+		REFUSAL="${REFUSAL}; see ${OUT}.diag"
+	fi
+	printf 'gemini arm (%s): %s\n' "${MODEL}" "${REFUSAL}" >&2
 fi
 # PUBLICATION IS THE LAST STEP (COREDEV-3527 plan §2.3; round 12, codex Q1). The adapter wrote the validated answer
 # to `<leaf>.response`, never to the PTY, so the transcript has stayed EMPTY through the review and every check
@@ -902,14 +997,21 @@ if current.st_size != 0 or current.st_nlink != 1:
         f"GATE FAILED — the transcript {leaf} was written during the round by something other than publication "
         f"({current.st_size} bytes, {current.st_nlink} links); nothing is published"
     )
-os.replace(source, leaf)
-directory = os.open(os.path.dirname(leaf) or ".", os.O_RDONLY)
 try:
-    os.fsync(directory)
-finally:
-    os.close(directory)
+    os.replace(source, leaf)
+    directory = os.open(os.path.dirname(leaf) or ".", os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+except OSError as error:
+    sys.exit(f"GATE FAILED — the verified answer could not be published: {error}")
 PY
 		RC=4
+		# The refusal above was printed by the publication step; name the arm's ending as the block above does (the
+		# block ran before publication, with RC still 0 — delta review).
+		printf 'gemini arm (%s): the harness refused publication (exit 4): see the GATE FAILED line above; see %s.diag\n' \
+			"${MODEL}" "${OUT}" >&2
 	else
 		PUBLISHED=1 # (a failed directory fsync above leaves this unset: the trap then empties the leaf — MISSING)
 	fi

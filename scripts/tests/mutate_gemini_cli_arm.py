@@ -25,7 +25,7 @@ W = "scripts/review/capture-gemini-review.sh"
 E = "scripts/review/reviewer-env.sh"
 S = "scripts/review/gemini-review-settings.json"
 T = "scripts.tests.test_gemini_cli_arm."
-MUTANTS = [
+MUTANTS: list[tuple] = [
     (
         "stderr reaches the PTY",
         A,
@@ -506,7 +506,7 @@ MUTANTS = [
     (
         "TMPDIR containment never matches",
         E,
-        '\t[[ ${tmp} == "${top}" || ${tmp} == "${top}"/* ]]\n',
+        '\t_re_under "${tmp}" "${top}"\n',
         "\tfalse\n",
         [T + "G8bTheArmRunsNothingFromTheCheckout", T + "G5Preflight"],
     ),
@@ -596,8 +596,7 @@ MUTANTS = [
     (
         "in-checkout PATH entries kept",
         E,
-        # Re-anchored (COREDEV-3527 §3 item 11): the in-checkout test is now one line, joined with `-n ${_re_top}`.
-        '\tif [[ -n ${_re_top} ]] && [[ ${_re_real} == "${_re_top}" || ${_re_real} == "${_re_top}"/* ]]; then',
+        '\tif [[ -n ${_re_top} ]] && _re_under "${_re_real}" "${_re_top}"; then',
         "\tif false; then",
         [T + "G8bTheArmRunsNothingFromTheCheckout"],
     ),
@@ -608,6 +607,36 @@ MUTANTS = [
         'python3() { command python3 -B "$@"; }',
         [T + "G8bTheArmRunsNothingFromTheCheckout"],
     ),
+    # --- COREDEV-3527 delta review: the context-file scan compares names as the volume does ---
+    (
+        "context names compared with lower()",
+        H,
+        '        cleaned = fold(os.path.normpath(str(name).strip())) if str(name).strip() else ""',
+        '        cleaned = os.path.normpath(str(name).strip()).lower() if str(name).strip() else ""',
+        [
+            T
+            + "G7AReviewedTreeCannotConfigureItsReviewer.test_a_folded_alias_of_a_configured_name_is_refused",
+            T
+            + "G7AReviewedTreeCannotConfigureItsReviewer.test_the_folded_spelling_refuses_where_the_volume_lookup_cannot",
+        ],
+        [
+            (
+                H,
+                '    path = fold(raw.decode("utf-8", "surrogateescape"))',
+                '    path = raw.decode("utf-8", "surrogateescape").lower()',
+            ),
+        ],
+    ),
+    (
+        "context names not looked up on the volume",
+        H,
+        "        if os.path.lexists(os.path.join(sys.argv[1], directory, name)):",
+        "        if False:",
+        [
+            T
+            + "G7AReviewedTreeCannotConfigureItsReviewer.test_an_entry_the_volume_lookup_finds_is_refused_though_git_lists_no_such_file"
+        ],
+    ),
 ]
 
 
@@ -615,17 +644,31 @@ def _digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _run_one(root: Path, mutant: tuple[str, str, str, str, list[str]]) -> bool:
-    """Apply one mutant, run its cells, restore the file byte-for-byte. True when the mutant was killed."""
-    name, path, old, new, cells = mutant
-    target = root / path
-    original = target.read_text(encoding="utf-8")
-    before = _digest(target)
-    if original.count(old) != 1:
-        print(f"OPERATOR BROKEN  {name}: anchor occurs {original.count(old)} times")
-        return False
+def _run_one(root: Path, mutant: tuple) -> bool:
+    """Apply one mutant (its edit and any further `(path, old, new)` edits it carries as a sixth element, for a control
+    spelled in two places), run its cells, restore every file it touched byte-for-byte. True when it was killed.
+    """
+    name, path, old, new, cells = mutant[:5]
+    edits = [(path, old, new), *(mutant[5] if len(mutant) > 5 else ())]
+    originals: dict[str, str] = {}
+    digests: dict[str, str] = {}
+    texts: dict[str, str] = {}
+    for edit_path, edit_old, edit_new in edits:
+        if edit_path not in originals:
+            originals[edit_path] = texts[edit_path] = (root / edit_path).read_text(
+                encoding="utf-8"
+            )
+            digests[edit_path] = _digest(root / edit_path)
+        count = texts[edit_path].count(edit_old)
+        if count != 1:
+            print(
+                f"OPERATOR BROKEN  {name}: an anchor in {edit_path} occurs {count} times"
+            )
+            return False
+        texts[edit_path] = texts[edit_path].replace(edit_old, edit_new)
     try:
-        target.write_text(original.replace(old, new), encoding="utf-8")
+        for edit_path, text in texts.items():
+            (root / edit_path).write_text(text, encoding="utf-8")
         result = subprocess.run(  # nosec B603 — this interpreter, fixed arguments
             [sys.executable, "-m", "unittest", *cells],
             cwd=root,
@@ -636,9 +679,10 @@ def _run_one(root: Path, mutant: tuple[str, str, str, str, list[str]]) -> bool:
             check=False,
         )
     finally:
-        target.write_text(original, encoding="utf-8")
-        if _digest(target) != before:
-            raise SystemExit(f"{path} was NOT restored byte-for-byte")
+        for edit_path, original in originals.items():
+            (root / edit_path).write_text(original, encoding="utf-8")
+            if _digest(root / edit_path) != digests[edit_path]:
+                raise SystemExit(f"{edit_path} was NOT restored byte-for-byte")
     killed = result.returncode != 0
     print(f"{'RED (killed)' if killed else 'GREEN — SURVIVED':18} {name}")
     return killed

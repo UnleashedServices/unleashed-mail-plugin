@@ -161,8 +161,8 @@ fi
 # (never in the ping transcript, which a refused run leaves empty), and is repeated here.
 if [[ ${CAPTURE_RC} -ne 0 ]]; then
 	REFUSAL="$(grep -a '^GEMINI ARM FAILED' "${PING}.diag" 2>/dev/null | tail -1)"
-	printf 'gemini preflight (%s): the capture exited %s — %s\n' "${MODEL:-<no model>}" "${CAPTURE_RC}" \
-		"${REFUSAL:-no adapter refusal was recorded (timed out or killed); see ${PING}.diag}" >&2
+	[[ -n ${REFUSAL} ]] || REFUSAL="the ping $(reviewer_ending "${CAPTURE_RC}"); see ${PING}.diag"
+	printf 'gemini preflight (%s): the capture exited %s — %s\n' "${MODEL:-<no model>}" "${CAPTURE_RC}" "${REFUSAL}" >&2
 	printf 'Treating the Gemini arm as UNAVAILABLE regardless of what landed in %s. The gate is FAIL-CLOSED; do not self-waive.\n' "${PING}" >&2
 	exit 1
 fi

@@ -108,8 +108,8 @@ changes *and* recover the missing reviewer. Neither alone passes the gate.
 
 First **rule out a bad invocation**: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/review/preflight-gemini.sh"` reporting **`healthy`** (a whole-answer `pong` from the model the gate runs) means the CLI is healthy
 and the round failed for a reason of its own — read the harness's `gemini arm (<model>): GEMINI ARM FAILED`
-line and `<transcript>.diag` before anything else. A capacity error (`429`, exit 173) means retry later as a
-new round, not an unavailable reviewer; anything else in that line is a **you** problem — fix it and re-run.
+line and `<transcript>.diag` before anything else. On the `gemini-cli` fallback a capacity error (`429`, exit 173) means retry later as a new round, not an unavailable reviewer. On the default backend, Neon unavailable, a quota stop
+or a review too large for the model's context makes the Gemini arm MISSING for that round, and the recovery is the user's to choose (`AGENT_CONTRACTS.md` §2) — do not loop on it; a refusal you caused (an operand, a prompt under the floor, a location or grant refusal) is a **you** problem — fix it and re-run.
 
 > **The preflight matches the WHOLE answer** — `pong`, case-insensitive, optionally ending in one `.` or
 > `!` — so `not pong` or `pong unavailable` cannot read as healthy, and every failure line names the

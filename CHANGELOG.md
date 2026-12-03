@@ -62,6 +62,62 @@ from the host app's `MAJOR.MINORRELEASE.YYMMBB` scheme in `docs/VERSIONING.md`).
 - **`capture-gemini-review.sh`** refuses, before allocating, an unknown backend, a timeout that is not
   `^[1-9][0-9]{0,4}$` (at least 120 s on the default backend) and any sixth operand on the default
   backend.
+- **From the pre-PR diff review and audit, with the live cells:**
+  - **The xcrun cache.** On macOS `/usr/bin/git` and `/usr/bin/python3` are `xcode-select` shims that
+    execute whatever tool their lookup cache names, and that cache normally lies in the user temporary
+    directory, which a reviewer command can write. On the default backend `reviewer-env.sh` points them at a
+    private cache under the plugin's state directory (or at none), and the location rule verifies it.
+  - **Containment by identity.** On case-insensitive APFS, `~/LIBRARY/caches` is `~/Library/Caches`;
+    `antigravity-location.py`'s `inside`, `reviewer-env.sh`'s `_re_under` and the adapter's CLI resolution
+    compare device and inode up the ancestors, not only spelling.
+  - **Folded instruction-file names.** Both instruction-file walks match NFD-normalised, case-folded names,
+    and any entry the volume returns for a canonical name: `agentſ.md` (a long s) IS `AGENTS.md` on APFS.
+  - **Compaction refuses.** A `checkpoint` step (the CLI summarizing a full context with a model the stream
+    does not name) refuses the round; the adapter sets `AGY_CLI_AUTO_COMPACT_OVERRIDE=100%` so that only a
+    genuinely full context compacts. Live, this plan's own review (213 KB) compacted once its context
+    reached about 460k tokens without the override and about 770k with it, so a plan that large is MISSING
+    on this backend (owner's recovery).
+  - **`settings.json`'s `permissions`** are held to the grant rule; the CLI's changelog says headless runs
+    honour them.
+  - **More widening settings refuse:** `allowAgentAccessNonWorkspaceFiles`, a `nonWorkspaceFileAccessPolicy`
+    other than its default, `allowedCommands`, `sandboxAllowNetwork`, and `enableTerminalSandbox` switched off.
+  - **The CLI log is read by shape.** Each line the adapter relies on is picked by its prefix and must match
+    its measured shape in full, or the round refuses. The project-grants line is parsed in both formats
+    1.5.22 writes: a deny-only project runs, and any allow grant refuses.
+  - **`_u_git` cannot fail open.** The filter neutralization is `-c` options built with `set --`: no
+    here-document (which zsh cannot create when its temporary directory is unwritable, so the loop never
+    ran) and no `GIT_CONFIG_COUNT` (ignored before git 2.31).
+  - **An index refresh is not a mutation.** With filters neutralized, `status` re-hashed a stat-dirty
+    filtered file's raw bytes, so its worktree-modified (`M`) column came and went with the live index's stat
+    cache, and an honest round of any arm could be voided. `tree_fingerprint` drops that column; the content
+    half already hashes every tracked file's raw bytes.
+  - **An inherited `MODEL`** that differs from `DEFAULT_MODEL` is refused by the capture wrapper before a
+    leaf is reserved, and fails the preflight. The preflight keeps one directory per run, the newest ten.
+  - The adapter passes `TMPDIR=/tmp` when it is unset or empty; the `.diag` summary prints
+    `label="<label>"` as documented; the harness names a run's ending from its status (124, 125, 128+n, or
+    its own refusal) when the adapter recorded no reason.
+- **From an independent review of those fixes** (five reviewers, each finding then checked by an adversarial
+  verifier):
+  - **No PATH lookup before PATH is safe.** `reviewer-env.sh`'s Darwin case fold ran a bare `tr` inside the PATH
+    filter, so a `tr` committed in the checkout's `bin/` ran as the arm whenever a reviewer-writable root did not
+    exist yet (reproduced in bash and zsh). It runs `/usr/bin/tr`.
+  - **A genuine log line no longer voids the round.** agy 1.5.22 writes a third shared-settings line,
+    `inherited useG1Credits=true`, when the operator's global settings turn AI credits on; the line-shape check
+    refused it. It is recognised and not counted. The workspace, terminal-sandbox and agent-mode lines are now
+    keyed and matched in full like the other families, and `settings.json`'s `permissions` must be spelled
+    canonically.
+  - **The xcrun cache directory** must also lie outside the live checkout and be the user's own at mode 0700; its
+    parent chain is created under umask 077 (umask 002 left `~/.local/state` group-writable, and the transcript
+    allocator then refused every round). The location rule refuses a cache inside the checkout, and an
+    `xcrun_nocache` other than `1`.
+  - **`tree_fingerprint` keeps the whole status in a checkout with a submodule:** the submodule's worktree-modified
+    (`M`) line is the only record of a change inside one, and dropping it certified an edited submodule clean.
+    `_u_git` fails closed on a filter driver whose name holds `=`, which a `-c` option cannot address.
+  - `core.attributesFile = :(optional)<path>` is checked at the path git reads. The `gemini-cli` backend's
+    context-file scan folds names as the default backend's walks do, and asks the volume.
+  - A refused publication prints its `gemini arm (<model>)` line, and a publication I/O error is a `GATE FAILED`
+    line, not a traceback. Both preflights name a ping's ending with the harness's wording (one function). The
+    preflight's prune tolerates a concurrent one.
 - **Docs:** `gemini-review` (backends, setup, permission posture, publication, diagnostics), `review-synthesis`
   (quotes each Gemini transcript's `.model`; a transcript with no review is MISSING; the Gemini
   transcript's LAST anchored `VERDICT:` line is the round's), `AGENT_CONTRACTS.md` §2, `CLAUDE.md`,
@@ -76,12 +132,13 @@ from the host app's `MAJOR.MINORRELEASE.YYMMBB` scheme in `docs/VERSIONING.md`).
 
 - **New `scripts/tests/test_antigravity_arm.py`** (stub-driven, hermetic: its HOME is the fixture and the
   harness cells run a copy of the plugin's `scripts/` inside it) and **`mutate_antigravity_arm.py`**
-  (157 rows, each killed). `mutate_gemini_cli_arm.py` grows to 76 rows; both tables start with a
+  (218 rows, each killed). `mutate_gemini_cli_arm.py` grows to 78 rows; both tables start with a
   BASELINE step.
 - Seven existing suites pin `UNLEASHED_GEMINI_BACKEND=gemini-cli`, read `FALLBACK_MODEL`, follow the
   adapters' `--response` channel and the two `pty-capture.py` passes, and place a fail-loud decoy `agy`
   outside every reviewer-writable root. `test_agy_recipe_gate` exempts exactly the adapter's CLI-name
   line; `test_doc_gates` widens its model-id and label patterns.
+- **Live cells** L1–L10 (plan §4) are recorded in `docs/planning/evidence/COREDEV-3527-live-cells.md`.
 
 ## [2.8.36] — 2026-10-14
 
