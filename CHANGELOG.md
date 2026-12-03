@@ -42,7 +42,9 @@ from the host app's `MAJOR.MINORRELEASE.YYMMBB` scheme in `docs/VERSIONING.md`).
     state directory, never `$TMPDIR`.
   - **Instruction files are renamed in the disposable copy** (`AGENTS.md`, `GEMINI.md`, `CLAUDE.md`,
     `.agents`/`.agent`/`_agents`/`_agent`, any depth, to `<name>.unleashed-review`), and a copy that
-    still holds one after staging refuses. `stage-prompt.py` gains `--guard-note`.
+    still holds one after staging refuses. `stage-prompt.py` gains `--guard-note`. The 1000-byte floor does
+    not count the note, so the prompt itself still needs about 620 bytes, as on the fallback. Counted, the
+    note's ~600 bytes let a stub that only names the plan clear the floor (local Codex review of the PR).
 - **Only a clean round publishes, on both backends.** Each adapter writes its validated answer to
   `<leaf>.response` and prints nothing. The harness reserves the leaf with
   `pty-capture.py --allocated <leaf> -- true`, captures the review to a scratch file (whose bytes, if any,
@@ -157,7 +159,7 @@ from the host app's `MAJOR.MINORRELEASE.YYMMBB` scheme in `docs/VERSIONING.md`).
 
 - **New `scripts/tests/test_antigravity_arm.py`** (stub-driven, hermetic: its HOME is the fixture and the
   harness cells run a copy of the plugin's `scripts/` inside it) and **`mutate_antigravity_arm.py`**
-  (239 rows, each killed). `mutate_gemini_cli_arm.py` grows to 78 rows; both tables start with a
+  (241 rows, each killed). `mutate_gemini_cli_arm.py` grows to 78 rows; both tables start with a
   BASELINE step. A row whose code is loaded on one platform only (the kqueue and `waitid` waits) is reported
   NOT RUN where it cannot be killed, and fails the table: every row is killable on macOS with Python 3.13 or later.
 - Seven existing suites pin `UNLEASHED_GEMINI_BACKEND=gemini-cli`, read `FALLBACK_MODEL`, follow the

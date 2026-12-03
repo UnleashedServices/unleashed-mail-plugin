@@ -2234,6 +2234,28 @@ MUTANTS: list[tuple] = [
             + "A11cTheGroupIsSignalledOnlyBeforeTheReap.test_an_ignored_sigchld_cannot_reap_the_fallback_cli_first"
         ],
     ),
+    (
+        "guard note counted toward the floor",
+        G,
+        "    if arguments.min_bytes and len(payload) - uncounted < arguments.min_bytes:\n",
+        "    if arguments.min_bytes and len(payload) < arguments.min_bytes:\n",
+        [
+            T
+            + "A7dTheGuardNoteIsNotCountedTowardTheFloor.test_the_task_needs_the_same_bytes_with_and_without_the_note",
+            T
+            + "A7dTheGuardNoteIsNotCountedTowardTheFloor.test_a_stub_that_only_names_the_plan_is_refused_on_the_default_backend",
+        ],
+    ),
+    (
+        "floor discounts the whole guard",
+        G,
+        '        uncounted = len(guard.encode("utf-8")) - len(READ_ONLY_GUARD.encode("utf-8"))\n',
+        '        uncounted = len(guard.encode("utf-8"))\n',
+        [
+            T
+            + "A7dTheGuardNoteIsNotCountedTowardTheFloor.test_the_task_needs_the_same_bytes_with_and_without_the_note"
+        ],
+    ),
 ]
 
 # ROWS ONLY ONE PLATFORM CAN KILL (PR #127 review). `_wait_unreaped` is defined per platform at import: the kqueue

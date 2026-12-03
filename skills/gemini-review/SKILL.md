@@ -60,10 +60,10 @@ Every round records its backend in `<transcript>.model` (`<model>\t<source>\t<ba
   `.agy-*.md`, `.codex-*.md`, `.kimi-*.md`, `.gate-*-prompt.md` (see README → Installation).
   (2026-08-17 audit, AF-5.)
 - **The assembled prompt has a 1000-byte floor.** The wrapper passes `--min-bytes 1000` to
-  `stage-prompt.py`; the read-only guard it prepends is ~381 bytes (more on the default backend, which
-  appends a note about the renamed instruction files), so your prompt file itself must carry a real review
-  specification (roughly 620+ bytes — the schematic example under "Invocation patterns" is illustrative, not
-  sufficient). A refusal naming the floor means the prompt was too thin or truncated, not that the CLI
+  `stage-prompt.py`; the read-only guard it prepends is ~381 bytes (on the default backend the guard also
+  carries a note about the renamed instruction files, which the floor does not count), so your prompt file
+  itself must carry a real review specification (roughly 620+ bytes — the schematic example under
+  "Invocation patterns" is illustrative, not sufficient). A refusal naming the floor means the prompt was too thin or truncated, not that the CLI
   failed. (2026-08-17 audit, AF-9.)
 - **A NON-ZERO CAPTURE IS `MISSING`, whatever its transcript says.** Exit 3 is a VOID (the reviewer
   changed the tree or the staged basis), 4 is a REFUSED run — by the adapter (another model answered, the

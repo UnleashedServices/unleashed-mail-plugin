@@ -276,6 +276,7 @@ def main(argv=None) -> int:
         if boundary.search(payload.replace(tree, b"")):
             _refuse("the prompt still references the real worktree after rewriting")
 
+    uncounted = 0  # bytes the floor does not count: a guard note, below
     if arguments.guard:
         # Read-then-write: the body is already in memory, so there is no truncating open to evaluate
         # before the read — the bug that once produced a guard-only prompt and wasted two rounds.
@@ -290,12 +291,18 @@ def main(argv=None) -> int:
             else READ_ONLY_GUARD[: -len(_GUARD_TAIL)] + note + "\n" + _GUARD_TAIL
         )
         payload = guard.encode("utf-8") + payload
+        # THE NOTE IS NOT COUNTED TOWARD THE FLOOR (PR #127, local Codex review, P2). The floor was set for the guard
+        # plus a real task. The Antigravity backend's note is about 600 bytes, so counting it let a 24-byte stub that
+        # only names the plan clear a floor that needs about 620 bytes of task without it. The cap below still counts
+        # every byte, since it guards an argv limit.
+        uncounted = len(guard.encode("utf-8")) - len(READ_ONLY_GUARD.encode("utf-8"))
     elif arguments.guard_note:
         _refuse("--guard-note requires --guard")
 
-    if arguments.min_bytes and len(payload) < arguments.min_bytes:
+    if arguments.min_bytes and len(payload) - uncounted < arguments.min_bytes:
         _refuse(
-            f"assembled prompt is only {len(payload)} bytes — below the {arguments.min_bytes}-byte "
+            f"assembled prompt is only {len(payload) - uncounted} bytes"
+            f"{' (the guard note is not counted)' if uncounted else ''} — below the {arguments.min_bytes}-byte "
             "floor. A real gate prompt plus the read-only guard exceeds it; a short assembly usually "
             "means the prompt file is a stub (see the skill's documented floor) or was truncated"
         )

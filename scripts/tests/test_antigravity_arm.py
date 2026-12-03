@@ -16,6 +16,7 @@ agy's state directory (plan §2.3 item 1); each is removed afterwards.
 from __future__ import annotations
 
 import atexit
+import hashlib
 import importlib.util
 import json
 import os
@@ -7091,6 +7092,88 @@ print(json.dumps({"rc": rc, "calls": calls, "active": len(adapter._ACTIVE)}), fi
                     f"the group was signalled after its leader was reaped: {out}",
                 )
                 self.assertEqual(0, out["active"], out)
+
+
+class A7dTheGuardNoteIsNotCountedTowardTheFloor(_ReviewRepo):
+    """PR #127, local Codex review (P2): the 1000-byte floor was set for the read-only guard plus a real task, so the
+    task had to carry about 620 bytes. The default backend's guard note is about 600 bytes more, and counting it let a
+    stub that only names the plan clear the floor with 24 bytes of task. The note is not counted, so the task needs
+    the same bytes on both backends.
+    """
+
+    def shipped_note(self) -> str:
+        text = (REVIEW / "isolated-gemini-review.sh").read_text(encoding="utf-8")
+        found = re.search(r'^\tGUARD_NOTE="([^"]+)"$', text, re.MULTILINE)
+        self.assertIsNotNone(
+            found, "the antigravity backend's guard note was not found"
+        )
+        return found.group(1) if found else ""
+
+    def guard_bytes(self) -> int:
+        spec = importlib.util.spec_from_file_location(
+            "stage_prompt", REVIEW / "stage-prompt.py"
+        )
+        self.assertIsNotNone(spec)
+        module = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
+        spec.loader.exec_module(module)  # type: ignore[union-attr]
+        return len(module.READ_ONLY_GUARD.encode("utf-8"))
+
+    def stage(self, task: bytes, note: str) -> subprocess.CompletedProcess:
+        work = Path(tempfile.mkdtemp(prefix="floor-", dir=self.root))
+        snapshot = work / "prompt.md"
+        snapshot.write_bytes(task)
+        record = work / "prompt.sha256"
+        record.write_text(
+            hashlib.sha256(task).hexdigest() + "  prompt.md\n", encoding="utf-8"
+        )
+        tree = work / "tree"
+        tree.mkdir()
+        argv = [
+            sys.executable,
+            str(REVIEW / "stage-prompt.py"),
+            "--snapshot",
+            str(snapshot),
+            "--record",
+            str(record),
+            "--tree",
+            str(tree),
+            "--rel",
+            "prompt.md",
+            "--repo",
+            str(work / "repo"),
+            "--guard",
+            "--min-bytes",
+            "1000",
+        ]
+        if note:
+            argv += ["--guard-note", note]
+        return subprocess.run(argv, capture_output=True, text=True, check=False)
+
+    def test_the_task_needs_the_same_bytes_with_and_without_the_note(self) -> None:
+        """Two-sided, at the floor: one byte short refuses and exactly enough stages, with the note or without it."""
+        need = 1000 - self.guard_bytes()
+        for note in ("", self.shipped_note()):
+            for size, staged in ((need - 1, False), (need, True)):
+                with self.subTest(note=bool(note), task_bytes=size):
+                    result = self.stage(b"x" * (size - 1) + b"\n", note)
+                    self.assertEqual(
+                        0 if staged else 1, result.returncode, result.stderr
+                    )
+                    if not staged:
+                        self.assertIn("below the 1000-byte floor", result.stderr)
+
+    def test_a_stub_that_only_names_the_plan_is_refused_on_the_default_backend(
+        self,
+    ) -> None:
+        """Codex's reproduction, through the shipped capture wrapper: a prompt that only names the plan is refused at
+        staging, before any CLI runs."""
+        self.prompt.write_text(
+            "REVIEW TARGET: docs/planning/FEATURE_PLAN.md\n", encoding="utf-8"
+        )
+        result, _leaf = self.capture()
+        self.assertNotEqual(0, result.returncode, result.stderr)
+        self.assertIn("below the 1000-byte floor", result.stderr)
+        self.assertEqual([], self.calls())
 
 
 if __name__ == "__main__":  # pragma: no cover
