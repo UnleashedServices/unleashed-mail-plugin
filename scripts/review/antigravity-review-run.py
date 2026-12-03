@@ -1260,10 +1260,12 @@ _GROUP_LOCK = threading.RLock()
 def _reap_only_here() -> None:
     """Make `_reap` the only thing that can reap the CLI: SIGCHLD back to its default before the launch.
 
-    An ignored SIGCHLD is inherited across exec, and with it the kernel reaps every child the moment it exits (PR #127
-    review). The leader's pid would be free before its group is signalled, its exit unknowable (waitid: ECHILD, read as
-    "still running", so the reader waited out the descendant holding its stdout; kqueue: ESRCH, read as an exit), and
-    its status lost (Popen reads ECHILD as 0). The default keeps an exited leader a zombie until `_reap`.
+    On Linux an ignored SIGCHLD survives exec, and with it the kernel reaps every child the moment it exits (PR #127
+    review). The leader's pid is then free before its group is signalled, `waitid` fails with ECHILD (read as "still
+    running", so the reader waited out a descendant holding its stdout), and Popen reads the lost status as 0. macOS
+    keeps an inherited SIG_IGN but not the reaping (measured: only a process that ignores SIGCHLD itself gets it, and
+    this one never does), so there the reset is defence in depth. The default keeps an exited leader a zombie until
+    `_reap`.
     """
     signal.signal(signal.SIGCHLD, signal.SIG_DFL)
 

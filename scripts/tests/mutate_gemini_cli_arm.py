@@ -9,7 +9,9 @@ Not a unittest module (it is not named `test_*`): it re-runs suites once per mut
 before a change to the arm ships, and its output is recorded in the PR.
 
 Usage: PYTHONDONTWRITEBYTECODE=1 python3 scripts/tests/mutate_gemini_cli_arm.py <repo root> [mutant name ...]
-Exit:  0 every mutant was killed · 1 a mutant survived or an anchor was broken
+Exit:  0 every mutant was killed · 1 a mutant survived, an anchor was broken, the baseline was red, or a row cannot
+       run on this platform (NOT RUN: declared in NEEDS, or every cell skipped here; see `mutation_platform`) · 2 a
+       selected name names no row, or NEEDS is wrong
 """
 
 import hashlib
@@ -17,6 +19,16 @@ import os
 import subprocess  # nosec B404 — re-runs this interpreter's unittest with fixed arguments
 import sys
 from pathlib import Path
+
+sys.path.insert(
+    0, str(Path(__file__).resolve().parent)
+)  # `mutation_platform` sits beside this file
+from mutation_platform import (  # after the path entry it needs
+    baseline,
+    declaration_errors,
+    unknown,
+    unmet,
+)
 
 A = "scripts/review/gemini-review-run.py"
 H = "scripts/review/isolated-gemini-review.sh"
@@ -688,39 +700,57 @@ def _run_one(root: Path, mutant: tuple) -> bool:
     return killed
 
 
+# ROWS SOME PLATFORMS CANNOT KILL (PR #127 review; `mutation_platform`). None in this table is declared: the sweep of
+# both tables found every row here killable on Linux and on macOS. A row whose every cell the platform skips is still
+# found by the baseline and reported NOT RUN.
+NEEDS: dict[str, str] = {}
+
+
 def main() -> int:
-    """Run every mutant (or the named ones) and report survivors and broken anchors."""
+    """Run every mutant (or the named ones) and report survivors, broken anchors and rows not run."""
     if len(sys.argv) < 2:
         print(__doc__, file=sys.stderr)
         return 2
     root = Path(sys.argv[1])
+    names = [mutant[0] for mutant in MUTANTS]
+    refusals = declaration_errors(NEEDS, names)
+    refusals += [f"no row is named {name!r}" for name in unknown(sys.argv[2:], names)]
+    if refusals:
+        for refusal in refusals:
+            print(f"TABLE REFUSED — {refusal}", file=sys.stderr)
+        return 2
     only = set(sys.argv[2:])
     selected = [mutant for mutant in MUTANTS if not only or mutant[0] in only]
+    blocked = {mutant[0]: unmet(NEEDS, mutant[0]) for mutant in selected}
+    blocked = {name: why for name, why in blocked.items() if why}
+    runnable = [mutant for mutant in selected if mutant[0] not in blocked]
     # BASELINE FIRST (COREDEV-3527 §3 item 11; round 2, codex Q2): every cell the table names, UNMUTATED, must
     # pass — otherwise a broken fixture would be scored as a killed mutant.
-    cells = sorted({cell for mutant in selected for cell in mutant[4]})
-    baseline = subprocess.run(  # nosec B603 — this interpreter, fixed arguments
-        [sys.executable, "-m", "unittest", *cells],
-        cwd=root,
-        env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"),
-        capture_output=True,
-        text=True,
-        timeout=1800,
-        check=False,
-    )
-    if baseline.returncode != 0:
+    cells = sorted({cell for mutant in runnable for cell in mutant[4]})
+    if cells:
+        run, green, skipped = baseline(cells, root, 1800)
+        if not green:
+            print(
+                f"BASELINE RED — {len(cells)} unmutated cells did not pass; no mutant was scored",
+                file=sys.stderr,
+            )
+            print(run.stderr[-4000:], file=sys.stderr)
+            return 1
         print(
-            f"BASELINE RED — {len(cells)} unmutated cells did not pass; no mutant was scored",
-            file=sys.stderr,
+            f"BASELINE GREEN   {len(cells)} cells, unmutated, {len(skipped)} skipped here"
         )
-        print(baseline.stderr[-4000:], file=sys.stderr)
-        return 1
-    print(f"BASELINE GREEN   {len(cells)} cells, unmutated")
-    bad = 0
-    for mutant in selected:
-        if not _run_one(root, mutant):
+        for mutant in runnable:
+            if all(cell in skipped for cell in mutant[4]):
+                blocked[mutant[0]] = (
+                    f"every cell is skipped here ({skipped[mutant[4][0]]})"
+                )
+    for name, why in blocked.items():
+        print(f"{'NOT RUN':18} {name}: {why}")
+    bad = len(blocked)
+    for mutant in runnable:
+        if mutant[0] not in blocked and not _run_one(root, mutant):
             bad += 1
-    print(f"survivors/broken: {bad}")
+    print(f"survivors/broken/not run: {bad}")
     return 1 if bad else 0
 
 

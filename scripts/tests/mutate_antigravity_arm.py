@@ -15,8 +15,8 @@ change to the arm ships, and its output is recorded in the PR.
 
 Usage: PYTHONDONTWRITEBYTECODE=1 python3 scripts/tests/mutate_antigravity_arm.py <repo root> [mutant name ...]
 Exit:  0 every mutant was killed · 1 a mutant survived, an anchor was broken, or a row cannot run on this platform
-       (NOT RUN: see KQUEUE_ROWS and WAITID_ROWS; the whole table runs on macOS with Python 3.13 or later) · 2 the
-       baseline failed, or the platform list names no row
+       (NOT RUN: declared in NEEDS, or every cell skipped here; see `mutation_platform`) · 2 the baseline failed, a
+       selected name names no row, or NEEDS is wrong
 """
 
 from __future__ import annotations
@@ -26,6 +26,16 @@ import os
 import subprocess  # nosec B404 — re-runs this interpreter's unittest with fixed arguments
 import sys
 from pathlib import Path
+
+sys.path.insert(
+    0, str(Path(__file__).resolve().parent)
+)  # `mutation_platform` sits beside this file
+from mutation_platform import (  # after the path entry it needs
+    baseline,
+    declaration_errors,
+    unknown,
+    unmet,
+)
 
 A = "scripts/review/antigravity-review-run.py"
 H = "scripts/review/isolated-gemini-review.sh"
@@ -2258,38 +2268,36 @@ MUTANTS: list[tuple] = [
     ),
 ]
 
-# ROWS ONLY ONE PLATFORM CAN KILL (PR #127 review). `_wait_unreaped` is defined per platform at import: the kqueue
-# definition is loaded on macOS only, and the cells load the waitid one only where this Python has `os.waitid` (Linux,
-# or 3.13 and later on macOS; not macOS's stock 3.9). Anywhere else such a row's code never runs, its cells pass, and it
-# would read as a survivor with no reason given. It is reported NOT RUN instead, and the table fails: every row is
-# killable only on macOS with Python 3.13 or later.
-KQUEUE_ROWS = frozenset(
-    {
-        "agy kqueue ESRCH taken as running",
-        "agy kqueue waits for the wrong event",
-        "agy kqueue ignores the timeout",
-        "fallback kqueue ESRCH taken as running",
-        "fallback kqueue waits for the wrong event",
-        "fallback kqueue ignores the timeout",
-    }
-)
-WAITID_ROWS = frozenset(
-    {
-        "agy waitid reaps",
-        "agy waitid ignores the timeout",
-        "fallback waitid reaps",
-        "fallback waitid ignores the timeout",
-    }
-)
-
-
-def _not_runnable(name: str) -> str:
-    """Why this interpreter cannot kill the named row, or "" when it can."""
-    if name in KQUEUE_ROWS and sys.platform != "darwin":
-        return "its kqueue code is loaded on macOS only"
-    if name in WAITID_ROWS and not hasattr(os, "waitid"):
-        return "its waitid code needs os.waitid (Linux, or Python 3.13+ on macOS)"
-    return ""
+# ROWS SOME PLATFORMS CANNOT KILL (PR #127 review): where a row's code never runs its cells pass, and it would read as a
+# survivor with no reason given. A row whose code runs on one platform only is DECLARED here, and an unmet declaration
+# reports it NOT RUN and fails the table (`mutation_platform`). `_wait_unreaped` is defined per platform at import: the
+# kqueue definition is loaded on macOS only, and the cells load the waitid one only where this Python has `os.waitid`.
+# `_re_under`'s case fold runs on Darwin only. A row whose every cell the platform SKIPS (a case-sensitive volume, no
+# zsh) is found by the baseline instead. Every row runs on macOS with Python 3.13 or later and HOME on a
+# case-insensitive volume (the APFS default).
+NEEDS: dict[str, str] = {
+    **dict.fromkeys(
+        (
+            "agy kqueue ESRCH taken as running",
+            "agy kqueue waits for the wrong event",
+            "agy kqueue ignores the timeout",
+            "fallback kqueue ESRCH taken as running",
+            "fallback kqueue waits for the wrong event",
+            "fallback kqueue ignores the timeout",
+            "case fold runs a bare tr",
+        ),
+        "darwin",
+    ),
+    **dict.fromkeys(
+        (
+            "agy waitid reaps",
+            "agy waitid ignores the timeout",
+            "fallback waitid reaps",
+            "fallback waitid ignores the timeout",
+        ),
+        "waitid",
+    ),
+}
 
 
 def _digest(path: Path) -> str:
@@ -2344,33 +2352,45 @@ def _run_one(root: Path, mutant: tuple) -> bool:
 
 
 def main() -> int:
-    """Run the baseline, then every mutant (or the named ones); report survivors and broken anchors."""
+    """Run the baseline, then every mutant (or the named ones); report survivors, broken anchors and rows not run."""
     if len(sys.argv) < 2:
         print(__doc__, file=sys.stderr)
         return 2
     root = Path(sys.argv[1])
-    only = set(sys.argv[2:])
-    stray = sorted((KQUEUE_ROWS | WAITID_ROWS) - {mutant[0] for mutant in MUTANTS})
-    if stray:
-        print(f"PLATFORM LIST BROKEN — it names no row: {stray}")
+    names = [mutant[0] for mutant in MUTANTS]
+    refusals = declaration_errors(NEEDS, names)
+    refusals += [f"no row is named {name!r}" for name in unknown(sys.argv[2:], names)]
+    if refusals:
+        for refusal in refusals:
+            print(f"TABLE REFUSED — {refusal}")
         return 2
+    only = set(sys.argv[2:])
     selected = [mutant for mutant in MUTANTS if not only or mutant[0] in only]
-    blocked = [(mutant[0], _not_runnable(mutant[0])) for mutant in selected]
-    blocked = [(name, why) for name, why in blocked if why]
-    runnable = [mutant for mutant in selected if not _not_runnable(mutant[0])]
+    blocked = {mutant[0]: unmet(NEEDS, mutant[0]) for mutant in selected}
+    blocked = {name: why for name, why in blocked.items() if why}
+    runnable = [mutant for mutant in selected if mutant[0] not in blocked]
     cells = sorted({cell for mutant in runnable for cell in mutant[4]})
     if cells:
-        baseline = _cells(cells, root)
-        if baseline.returncode != 0:
+        run, green, skipped = baseline(cells, root, 900)
+        if not green:
             print(
                 "BASELINE FAILED — the unmutated cells are red, so no mutant can be scored:"
             )
-            print(baseline.stderr[-4000:])
+            print(run.stderr[-4000:])
             return 2
-        print(f"baseline green ({len(cells)} cell ids)")
-    for name, why in blocked:
+        print(f"baseline green ({len(cells)} cell ids, {len(skipped)} skipped here)")
+        for mutant in runnable:
+            if all(cell in skipped for cell in mutant[4]):
+                blocked[mutant[0]] = (
+                    f"every cell is skipped here ({skipped[mutant[4][0]]})"
+                )
+    for name, why in blocked.items():
         print(f"{'NOT RUN':18} {name}: {why}")
-    bad = len(blocked) + sum(0 if _run_one(root, mutant) else 1 for mutant in runnable)
+    bad = len(blocked) + sum(
+        0 if _run_one(root, mutant) else 1
+        for mutant in runnable
+        if mutant[0] not in blocked
+    )
     print(f"survivors/broken/not run: {bad} of {len(selected)}")
     return 1 if bad else 0
 

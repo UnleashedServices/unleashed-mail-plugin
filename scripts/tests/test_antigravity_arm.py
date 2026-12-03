@@ -22,6 +22,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -6824,7 +6825,7 @@ def bounded(argv):
                             stderr=subprocess.DEVNULL)
 """
 
-    def probe(
+    def probe(  # noqa: PLR0913 — the launch's own knobs (cwd, env, the inherited SIGCHLD) are keyword-only
         self,
         body: str,
         adapter: str,
@@ -6832,6 +6833,7 @@ def bounded(argv):
         *argv: str,
         cwd: Path | None = None,
         env: dict | None = None,
+        inherit_ignored_sigchld: bool = False,
     ) -> dict:
         run = subprocess.run(
             [
@@ -6846,6 +6848,12 @@ def bounded(argv):
             ],
             cwd=cwd,
             env=env,
+            # Set between fork and exec, so the probe INHERITS the ignored SIGCHLD, as a launched adapter would.
+            preexec_fn=(
+                (lambda: signal.signal(signal.SIGCHLD, signal.SIG_IGN))
+                if inherit_ignored_sigchld
+                else None
+            ),
             capture_output=True,
             text=True,
             check=False,
@@ -6859,6 +6867,26 @@ def bounded(argv):
     def variants(self) -> tuple:
         # The non-kqueue branch also runs on macOS wherever this Python has `os.waitid` (3.13 and later).
         return ("native", "waitid") if hasattr(os, "waitid") else ("native",)
+
+    # HOW THE PROBE COMES TO IGNORE SIGCHLD (delta review of b6390d4). "inherited" is the production case: the
+    # adapter's parent ignored it, and the disposition survived exec. On Linux that keeps the kernel's auto-reap; on
+    # macOS it does not (measured: XNU keeps SIG_IGN across exec but drops the reaping). "in-process" sets it in the
+    # probe itself, which on macOS is the only way to reach the auto-reap state that an inherited SIG_IGN reaches on
+    # Linux. Both must keep the status and signal only an unreaped leader, with the reset in place.
+    SIGCHLD_MODES = ("inherited", "in-process")
+
+    def ignore_sigchld(self, mode: str) -> str:
+        """The probe-body prefix for `mode`; it records whether SIGCHLD was ignored when the adapter started."""
+        set_here = (
+            "signal.signal(signal.SIGCHLD, signal.SIG_IGN)\n"
+            if mode == "in-process"
+            else ""
+        )
+        return (
+            "import signal\n"
+            + set_here
+            + "ignored = signal.getsignal(signal.SIGCHLD) == signal.SIG_IGN\n"
+        )
 
     def test_the_agy_run_signals_its_group_while_the_leader_is_unreaped(self) -> None:
         """The leader exits at once and a descendant holds stdout, so the reader sees the exit before EOF: neither the
@@ -7012,36 +7040,81 @@ print(json.dumps(out))
                     self.assertTrue(out["zombie"], out)
                     self.assertEqual(3, out["status"], out)
 
-    def test_an_ignored_sigchld_cannot_reap_the_agy_cli_first(self) -> None:
-        """PR #127 review (four-lens check, upheld): an ignored SIGCHLD is inherited across exec, and with it the kernel
-        reaps the leader the moment it exits. Then waitid fails with ECHILD and the reader, reading that as "still
-        running", waited out the descendant holding its stdout (8 s here, not ~1); kqueue reads ESRCH as an exit, so the
-        group is signalled with its leader already reaped; and Popen reads ECHILD as status 0, losing the CLI's 3.
+    @unittest.skipUnless(
+        sys.platform == "darwin" or sys.platform.startswith("linux"),
+        "the premise is stated for Linux and macOS only",
+    )
+    def test_the_premise_an_inherited_ignored_sigchld_reaps_on_linux_only(
+        self,
+    ) -> None:
+        """The platform fact `_reap_only_here` rests on, measured wherever this suite runs (CI runs it on ubuntu and on
+        macOS): with SIG_IGN inherited across exec, Linux reaps an exited child itself (ECHILD), and macOS leaves it a
+        zombie whose status is still there. The two modes of the cells below depend on it.
         """
         body = """
-import signal
-signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+child = subprocess.Popen(["sh", "-c", "exit 3"])
+time.sleep(0.5)
+try:
+    _pid, raw = os.waitpid(child.pid, 0)
+    out = {"reaped_by_kernel": False, "status": os.waitstatus_to_exitcode(raw)}
+except ChildProcessError:
+    out = {"reaped_by_kernel": True}
+out["ignored"] = ignored
+print(json.dumps(out))
+"""
+        out = self.probe(
+            self.ignore_sigchld("inherited") + body,
+            "antigravity-review-run.py",
+            inherit_ignored_sigchld=True,
+        )
+        self.assertTrue(out["ignored"], f"SIGCHLD was not inherited as ignored: {out}")
+        if sys.platform == "darwin":
+            self.assertEqual(
+                {"reaped_by_kernel": False, "status": 3, "ignored": True}, out
+            )
+        else:
+            self.assertEqual({"reaped_by_kernel": True, "ignored": True}, out)
+
+    def test_an_ignored_sigchld_cannot_reap_the_agy_cli_first(self) -> None:
+        """PR #127 review (four-lens check, upheld): where the kernel auto-reaps (an inherited SIG_IGN on Linux), the
+        leader is reaped the moment it exits. Then waitid fails with ECHILD and the reader, reading that as "still
+        running", waited out the descendant holding its stdout (8 s here, not ~1); the group is signalled with its leader
+        already reaped; and Popen reads ECHILD as status 0, losing the CLI's 3. On macOS only the "in-process" mode
+        reaches that state, and there kqueue's ESRCH reads as an exit, with the same signal and status losses.
+        """
+        body = """
 started = time.monotonic()
 stream, status, problem = adapter._run(["sh", "-c", "sleep 8 & exit 3"], "/bin/sh", dict(os.environ))
 took = time.monotonic() - started
-print(json.dumps({"status": status, "calls": calls, "took": took, "active": len(adapter._ACTIVE)}))
+print(json.dumps({"ignored": ignored, "status": status, "calls": calls, "took": took, "active": len(adapter._ACTIVE)}))
 """
-        for variant in self.variants():
-            with self.subTest(variant=variant):
-                out = self.probe(body, "antigravity-review-run.py", variant)
-                self.assertEqual(3, out["status"], f"the CLI's status was lost: {out}")
-                self.assertTrue(out["calls"], f"the group was never signalled: {out}")
-                self.assertTrue(
-                    all(out["calls"]),
-                    f"the group was signalled after its leader was reaped: {out}",
-                )
-                self.assertLess(
-                    out["took"], 6, f"the reader waited out the descendant: {out}"
-                )
-                self.assertEqual(0, out["active"], out)
+        for mode in self.SIGCHLD_MODES:
+            for variant in self.variants():
+                with self.subTest(mode=mode, variant=variant):
+                    out = self.probe(
+                        self.ignore_sigchld(mode) + body,
+                        "antigravity-review-run.py",
+                        variant,
+                        inherit_ignored_sigchld=mode == "inherited",
+                    )
+                    self.assertTrue(out["ignored"], f"SIGCHLD was not ignored: {out}")
+                    self.assertEqual(
+                        3, out["status"], f"the CLI's status was lost: {out}"
+                    )
+                    self.assertTrue(
+                        out["calls"], f"the group was never signalled: {out}"
+                    )
+                    self.assertTrue(
+                        all(out["calls"]),
+                        f"the group was signalled after its leader was reaped: {out}",
+                    )
+                    self.assertLess(
+                        out["took"], 6, f"the reader waited out the descendant: {out}"
+                    )
+                    self.assertEqual(0, out["active"], out)
 
     def test_an_ignored_sigchld_cannot_reap_the_fallback_cli_first(self) -> None:
-        """The same inheritance through the `gemini` CLI's real launch path: the group is signalled while the leader is
+        """The same states through the `gemini` CLI's real launch path: the group is signalled while the leader is
         unreaped, and the CLI's failing status reaches the exit-status refusal instead of reading as 0.
         """
         stubs = self.root / "gemini-bin"
@@ -7057,41 +7130,46 @@ print(json.dumps({"status": status, "calls": calls, "took": took, "active": len(
         (self.root / ".env").write_text("", encoding="utf-8")
         diag = self.root / "fallback.diag"
         body = """
-import signal
-signal.signal(signal.SIGCHLD, signal.SIG_IGN)
 sys.argv = ["gemini-review-run.py", "--model", "m", "--policy", sys.argv[3], "--diagnostics", sys.argv[4],
             "--response", sys.argv[4] + ".response", "--", "Read and follow x"]
 rc = adapter.main()
-print(json.dumps({"rc": rc, "calls": calls, "active": len(adapter._ACTIVE)}), file=sys.__stdout__, flush=True)
+print(json.dumps({"ignored": ignored, "rc": rc, "calls": calls, "active": len(adapter._ACTIVE)}), file=sys.__stdout__,
+      flush=True)
 """
-        for variant in self.variants():
-            with self.subTest(variant=variant):
-                diag.unlink(missing_ok=True)
-                out = self.probe(
-                    body,
-                    "gemini-review-run.py",
-                    variant,
-                    str(REVIEW / "gemini-review-policy.toml"),
-                    str(diag),
-                    cwd=tree,
-                    env=dict(self.env(), PATH=f"{stubs}:{self.path}"),
-                )
-                why = (
-                    diag.read_text(encoding="utf-8", errors="replace")
-                    if diag.exists()
-                    else ""
-                )
-                self.assertIn(
-                    "the gemini CLI exited 3", why, f"the CLI's status was lost: {out}"
-                )
-                self.assertTrue(
-                    out["calls"], f"the group was never signalled: {out} {why[-600:]}"
-                )
-                self.assertTrue(
-                    all(out["calls"]),
-                    f"the group was signalled after its leader was reaped: {out}",
-                )
-                self.assertEqual(0, out["active"], out)
+        for mode in self.SIGCHLD_MODES:
+            for variant in self.variants():
+                with self.subTest(mode=mode, variant=variant):
+                    diag.unlink(missing_ok=True)
+                    out = self.probe(
+                        self.ignore_sigchld(mode) + body,
+                        "gemini-review-run.py",
+                        variant,
+                        str(REVIEW / "gemini-review-policy.toml"),
+                        str(diag),
+                        cwd=tree,
+                        env=dict(self.env(), PATH=f"{stubs}:{self.path}"),
+                        inherit_ignored_sigchld=mode == "inherited",
+                    )
+                    why = (
+                        diag.read_text(encoding="utf-8", errors="replace")
+                        if diag.exists()
+                        else ""
+                    )
+                    self.assertTrue(out["ignored"], f"SIGCHLD was not ignored: {out}")
+                    self.assertIn(
+                        "the gemini CLI exited 3",
+                        why,
+                        f"the CLI's status was lost: {out}",
+                    )
+                    self.assertTrue(
+                        out["calls"],
+                        f"the group was never signalled: {out} {why[-600:]}",
+                    )
+                    self.assertTrue(
+                        all(out["calls"]),
+                        f"the group was signalled after its leader was reaped: {out}",
+                    )
+                    self.assertEqual(0, out["active"], out)
 
 
 class A7dTheGuardNoteIsNotCountedTowardTheFloor(_ReviewRepo):

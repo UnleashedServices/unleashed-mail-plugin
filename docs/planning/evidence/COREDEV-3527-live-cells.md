@@ -277,8 +277,8 @@ was available throughout.
 
 ## R5–R6 — after the SIGCHLD reset (b6390d4)
 
-A review of the kill-order fix found that an ignored SIGCHLD, inherited across exec, lets the kernel reap the CLI's
-leader before the adapter does (CHANGELOG 2.8.37). Both adapters now set SIGCHLD back to its default before the
+A review of the kill-order fix found that on Linux an ignored SIGCHLD, inherited across exec, lets the kernel reap
+the CLI's leader before the adapter does (CHANGELOG 2.8.37); macOS keeps the disposition but not the reaping. Both adapters now set SIGCHLD back to its default before the
 launch. Nothing in the harness ignores SIGCHLD, so under it the reset changes nothing, and one preflight and one round
 were enough to show that the commit runs live. They ran from a scratch clone of b6390d4 itself, with agy
 1.5.22 and `gemini-4-neon-xhigh`; Neon was available throughout.
@@ -289,5 +289,8 @@ were enough to show that the commit runs live. They ran from a scratch clone of 
 | R6 agy round, L4 tree, L10's placeholder prompt | PASS: `EXIT=0`, 639 bytes, 3 reads, 1 command refused, anchored verdict, 82 s |
 
 - **Both runs:** `TREE=clean`, and no `agy` CLI or language-server process outlived either run.
-- **The inherited case is covered by cells, not live:** A11c's two `ignored_sigchld` cells run each adapter's real
-  launch with SIGCHLD ignored, and rows `agy/fallback SIGCHLD left as inherited` kill them.
+- **The ignored-SIGCHLD case is covered by cells, not live.** A11c's two `ignored_sigchld` cells run each adapter's
+  real launch with SIGCHLD ignored in two ways: inherited across exec, the production case, and set in the probe
+  itself. On macOS only the second reaches the kernel's auto-reap, so there the rows `agy/fallback SIGCHLD left as
+inherited` are killed through it; on Linux both reach it. A premise cell measures that platform difference
+  wherever the suite runs.
