@@ -135,6 +135,17 @@ from the host app's `MAJOR.MINORRELEASE.YYMMBB` scheme in `docs/VERSIONING.md`).
 - **mypy on Linux:** `antigravity-location.py` and `test_antigravity_arm.py` read the platform from a module-level
   bool. mypy evaluates an inline `sys.platform` comparison for the platform it runs on, so CI's Linux pass marked the
   macOS-only code unreachable.
+- **`py39-smoke` runs on the macOS stock runtime itself (COREDEV-3594).** The required check failed at setup on
+  every PR into `alpha`: `ubuntu-latest` became Ubuntu 26.04, and setup-python has no 3.9 build for it (3.9 is past
+  end of life upstream). The job now runs on `macos-latest` with the stock `/usr/bin/python3`, which is 3.9.6 and is
+  the interpreter the review harnesses run. Nothing is provisioned any more.
+  - The job asserts that `python3` resolves to the stock interpreter and that it is 3.9, so a runner image that
+    ships another version fails the job and says why, instead of passing on a floor nobody runs.
+  - The pty-capture step uses BSD `stat`. Its 0600 check could never fail, because `mktemp` already creates its
+    file with mode 0600. It now widens the file first and checks the capture-id sidecar too, which its comment
+    always promised.
+  - The job name is unchanged: the required checks on `alpha` and `main` match it. `test_python39_floor` re-pins
+    the job's digest.
 - **Both adapters signal the CLI's process group only before reaping its leader** (PR #127 review). Previously,
   each adapter reaped the leader and then sent `killpg`. Once the leader is reaped its pid is free. With nothing
   left in its session, that number can go to a new process that leads its own group, and a late `killpg` would then

@@ -375,11 +375,13 @@ _JOB_DIGESTS = {
     # COREDEV-2882: Dependabot bumped actions/setup-node 7.0.0 -> 7.1.0; validate and load-check use it and are re-frozen.
     # COREDEV-3527: both py_compile lists gain the Antigravity adapter and its location helper; validate and
     # py39-smoke are re-frozen. Then validate's timeout-minutes moved 15 -> 25 (its suite outgrew 15 on ubuntu).
+    # COREDEV-3594: py39-smoke moved to macos-latest and the stock /usr/bin/python3, because setup-python has no
+    # 3.9 for Ubuntu 26.04; its pty-capture step now uses BSD `stat` and checks both files' mode for real.
     ("plugin-ci.yml", "validate"): (
         "3733f3aaeade541fe587bfa3528a0dc60b0c134d4f051d4626048aab86086f26"
     ),
     ("plugin-ci.yml", "py39-smoke"): (
-        "e1410355f03ad6587f0d71aab4036d3c1ac8837a16c7cad0df03f3c2d962853b"
+        "8702bf765b057925008e42d8012b3693673e23940860723e908674b84149af27"
     ),
     ("plugin-ci.yml", "linux-primitive-probe"): (
         "9364cf91c8d53c02b357618450f37ecf61aa320657983615bd9361e96bb3e904"
@@ -442,6 +444,20 @@ _PINNED_MYPY_STEP_DIGEST = (
     "52a0c0147dbb58a74984e8c7ecdbbb8f5071a1f29307b1e46353d4adfaf5e8e9"
 )
 _PUBLISHED_DIRECTORY = "${RUNNER_TEMP}/pinned-mypy-bin"
+
+# The `python3` link py39-smoke publishes (COREDEV-3594): a directory holding only a link to the macOS stock
+# interpreter, so every later step of that job runs 3.9.6. Replacing `python3` is that step's purpose, and the job
+# runs no suite. It is a second shape beside the pinned-mypy step, so it gets its own frozen digest.
+_STOCK_PYTHON3_STEP_DIGEST = (
+    "1701199b5bcab2738efc55dccb71f2b5710474ebe3dbaa908b5034fc5596934c"
+)
+
+# EVERY step that writes `$GITHUB_PATH`, by job, with the digest its body is frozen at.
+_GITHUB_PATH_STEP_DIGESTS = {
+    ("plugin-ci.yml", "validate"): _PINNED_MYPY_STEP_DIGEST,
+    ("plugin-ci.yml", "py39-smoke"): _STOCK_PYTHON3_STEP_DIGEST,
+    ("plugin-ci.yml", "darwin-suite"): _PINNED_MYPY_STEP_DIGEST,
+}
 
 _JOBS_ALLOWED_TO_CONTINUE_ON_ERROR = {
     ("plugin-ci.yml", "linux-primitive-probe"),
@@ -952,25 +968,60 @@ class EveryJobIsFrozenAndClassified(unittest.TestCase):
 class TheStepsThatChangePathAreFrozen(unittest.TestCase):
     """`$GITHUB_PATH` PREPENDS: publishing a venv's `bin` replaces `python3` for every later step,
     which is how the scripts suite lost PyYAML. The step body is frozen; the job around it is too.
+    py39-smoke's step replaces `python3` on purpose (COREDEV-3594), and is frozen the same way.
     """
 
     def test_every_github_path_step_is_frozen(self):
         offenders = [
             f"{filename}::{name}: touches $GITHUB_PATH with an unfrozen body"
             for filename, name, step in _github_path_steps()
-            if _digest(step.get("run") or "") != _PINNED_MYPY_STEP_DIGEST
+            if _digest(step.get("run") or "")
+            != _GITHUB_PATH_STEP_DIGESTS.get((filename, name))
         ]
         self.assertEqual([], offenders)
 
-    def test_the_freeze_covers_exactly_the_two_known_steps(self):
+    def test_the_freeze_covers_exactly_the_known_steps(self):
+        """In workflow order, one step per job: a second PATH step in a declared job reads as a duplicate."""
         self.assertEqual(
-            [("plugin-ci.yml", "validate"), ("plugin-ci.yml", "darwin-suite")],
+            list(_GITHUB_PATH_STEP_DIGESTS),
             [(f, n) for f, n, _ in _github_path_steps()],
         )
 
+    def test_the_py39_link_is_the_stock_python3_and_the_next_step_checks_it(self):
+        """THE PROPERTY behind `_STOCK_PYTHON3_STEP_DIGEST` (COREDEV-3594). The step links one name, `python3`, to
+        /usr/bin/python3, and the step after it fails the job unless `python3` resolves to that link and is 3.9: a
+        runner image whose stock interpreter is another version is reported, not tested as if it were 3.9.
+        """
+        steps = yaml.safe_load(CI.read_text(encoding="utf-8"))["jobs"][PY39_JOB][
+            "steps"
+        ]
+        index = next(
+            i
+            for i, step in enumerate(steps)
+            if "GITHUB_PATH" in (step.get("run") or "")
+        )
+        self.assertEqual(
+            [("/usr/bin/python3", '"$stock/python3"')],
+            re.findall(r"ln -s (\S+) (\S+)", steps[index]["run"]),
+        )
+        check = steps[index + 1].get("run") or ""
+        self.assertIn(
+            'test "$(command -v python3)" = "$RUNNER_TEMP/stock-python3/python3"', check
+        )
+        self.assertIn("assert sys.version_info[:2] == (3, 9)", check)
+
     def test_the_published_directory_is_not_inside_a_venv_created_by_that_step(self):
-        """THE PROPERTY THE P1 VIOLATED, stated over bytes that cannot move silently."""
+        """THE PROPERTY THE P1 VIOLATED, stated over bytes that cannot move silently. It is a property of the
+        pinned-mypy step, so it is checked on each job that freezes that step, and never on none of them.
+        """
+        checked = 0
         for filename, name, step in _github_path_steps():
+            if (
+                _GITHUB_PATH_STEP_DIGESTS.get((filename, name))
+                != _PINNED_MYPY_STEP_DIGEST
+            ):
+                continue
+            checked += 1
             body = step.get("run") or ""
             targets = re.findall(r"-m venv\s+(\S+)", body)
             with self.subTest(job=f"{filename}::{name}"):
@@ -982,6 +1033,9 @@ class TheStepsThatChangePathAreFrozen(unittest.TestCase):
                         _PUBLISHED_DIRECTORY.startswith(clean + "/"),
                         f"{_PUBLISHED_DIRECTORY} is inside the venv {clean}",
                     )
+        self.assertEqual(
+            2, checked, "the pinned-mypy step is frozen in validate and darwin-suite"
+        )
 
     def test_no_pin_installing_job_is_advisory_or_conditional(self):
         offenders = []

@@ -403,15 +403,38 @@ jobs:
     # position is legal — so it did NOT catch pty-capture.py crashing on 3.9.6 (COREDEV-2494). This job
     # byte-compiles the load-bearing scripts on 3.9 (which is exactly what fails on such a syntax error)
     # and runs the pty-capture smoke test, so the target-runtime regression cannot recur unseen.
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    #
+    # COREDEV-3594: it runs ON that runtime now, not on a stand-in for it. It was `ubuntu-latest` plus
+    # setup-python 3.9, and it failed at setup once `ubuntu-latest` became Ubuntu 26.04, for which
+    # setup-python has no 3.9 build (3.9 is past end of life upstream). A macOS runner's
+    # /usr/bin/python3 needs nothing provisioned, and it is the interpreter the review harnesses run.
+    # The job name stays `py39-smoke`: the required status check on `alpha` and `main` matches it.
+    runs-on: macos-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up Python 3.9 (the macOS stock runtime)
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: "3.9"
+      - name: Put the stock /usr/bin/python3 first on PATH
+        # The runner's PATH finds a Homebrew python3 first, so every later step's `python3` would be
+        # that one. A directory holding only a `python3` link to the stock interpreter, prepended through
+        # GITHUB_PATH, moves that one name and leaves every other tool where the runner put it.
+        run: |
+          set -euo pipefail
+          stock="$RUNNER_TEMP/stock-python3"
+          mkdir -p "$stock"
+          ln -s /usr/bin/python3 "$stock/python3"
+          echo "$stock" >> "$GITHUB_PATH"
+      - name: Assert the interpreter under test is the stock 3.9
+        # GITHUB_PATH applies from the NEXT step, so this is the first step that sees the link. If the
+        # runner image ever ships a stock python3 other than 3.9, fail here and say so: a silent pass
+        # on another version would test a floor nobody runs.
+        run: |
+          set -euo pipefail
+          test "$(command -v python3)" = "$RUNNER_TEMP/stock-python3/python3" || {
+            echo "python3 resolves to $(command -v python3), not the stock link" >&2
+            exit 1
+          }
+          python3 -c 'import sys; print(sys.version); print(sys.executable); assert sys.version_info[:2] == (3, 9), "the stock python3 on this runner is not 3.9: re-derive the floor this job and test_python39_floor enforce"'
       - name: Byte-compile load-bearing scripts on 3.9 (catches PEP-604 / match / walrus regressions)
         run: python3 -m py_compile mcp/review-synthesizer/*.py scripts/lib/bash-write-scan.py scripts/pty-capture.py scripts/review-verdict.py scripts/review/antigravity-location.py scripts/review/antigravity-review-run.py scripts/review/bind-prompt.py scripts/review/callers_scan.py scripts/review/cleanup_coredev_2619_leaks.py scripts/review/containment.py scripts/review/gemini-review-run.py scripts/review/generate-callers-exemptions.py scripts/review/snapshot-operands.py scripts/review/stage-bound-plan.py scripts/review/stage-prompt.py scripts/validate-hooks.py scripts/validate-plan-citations.py scripts/validate-plugin-assembly.py
       - name: bind-prompt.py real invocation on 3.9
@@ -491,12 +514,19 @@ jobs:
         run: |
           set -euo pipefail
           out="$(mktemp)"
+          # mktemp already creates its file 0600, so widen it first: the mode check below then shows that
+          # pty-capture tightened it, not that mktemp made it (COREDEV-3594).
+          chmod 644 "$out"
           python3 scripts/pty-capture.py "$out" -- echo ok
           grep -q "ok" "$out" || { echo "3.9 capture missing"; exit 1; }
           test -s "$out.captureid" || { echo "3.9 capture-id sidecar missing"; exit 1; }
           # Session-safety (#44 review §4): the transcript + sidecar must be 0600, and a pre-existing
-          # symlink at the output path must be REFUSED (not written through).
-          test "$(stat -c '%a' "$out")" = "600" || { echo "capture not 0600"; stat -c '%a' "$out"; exit 1; }
+          # symlink at the output path must be REFUSED (not written through). BSD `stat -f`: this job
+          # runs on macOS, where GNU's `stat -c` does not exist. `%Mp%Lp` is all twelve mode bits, as
+          # GNU's `%a` was: `%Lp` alone drops setuid, setgid and sticky, and would read 4600 as 600.
+          for f in "$out" "$out.captureid"; do
+            test "$(stat -f '%Mp%Lp' "$f")" = "0600" || { echo "$f is not 0600"; stat -f '%Mp%Lp' "$f"; exit 1; }
+          done
           victim="$(mktemp)"; link="$(mktemp -u)"; ln -s "$victim" "$link"
           python3 scripts/pty-capture.py "$link" -- echo pwned || true
           test ! -s "$victim" || { echo "capture wrote THROUGH a symlink"; exit 1; }
