@@ -175,7 +175,8 @@ from the host app's `MAJOR.MINORRELEASE.YYMMBB` scheme in `docs/VERSIONING.md`).
   outside every reviewer-writable root. `test_agy_recipe_gate` exempts exactly the adapter's CLI-name
   line; `test_doc_gates` widens its model-id and label patterns.
 - **Live cells** L1–L10 (plan §4) are recorded in `docs/planning/evidence/COREDEV-3527-live-cells.md`, with R1–R4
-  repeating the CLI-lifecycle runs on the kill-order fix, and R5–R6 on the commit that adds the SIGCHLD reset.
+  repeating the CLI-lifecycle runs on the kill-order fix, R5–R6 on the commit that adds the SIGCHLD reset, and R7–R8
+  on the final runtime code.
 
 ## [2.8.36] — 2026-10-14
 

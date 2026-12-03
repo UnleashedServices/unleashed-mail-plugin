@@ -35,7 +35,8 @@ Two kinds of run:
 | L9    | — (direct)     | PASS (a–e); f recorded, identical to F30's set                                          |
 | L10   | snapshot       | PASS — fallback ping healthy; round published as `gemini-3.1-pro-preview`               |
 | R1–R4 | kill-order fix | PASS — after the PR-review fix: preflight, rounds, fallback ping; see R1–R4 below       |
-| R5–R6 | b6390d4        | PASS — after the SIGCHLD reset: preflight and one round; see the last section           |
+| R5–R6 | b6390d4        | PASS — after the SIGCHLD reset: preflight and one round; see R5–R6 below                |
+| R7–R8 | 969f256        | PASS — on the final runtime code: preflight and one round; see the last section         |
 
 ## L1 — a deliberate wrong model
 
@@ -147,7 +148,9 @@ with the snapshot's. Four lint-only edits differ, none of which changes behaviou
 In `reviewer-env.sh`, a `shellcheck disable=SC2312` comment precedes the xcrun check. After that, only tests,
 documents and CI's `validate` timeout changed, until the kill-order fix. That fix changes how both adapters wait for,
 signal and reap the CLI, and the cells it touches were run again (R1–R4). The SIGCHLD reset that followed changes
-only the signal disposition each adapter launches its CLI under, and R5–R6 ran on the commit that adds it.
+only the signal disposition each adapter launches its CLI under, and R5–R6 ran on the commit that adds it. After
+that, `stage-prompt.py` stopped counting the guard note toward the prompt floor (1766871). R7–R8 ran on 969f256,
+whose runtime files are the PR's final ones: every later commit changes only documents.
 
 ## L4 — no command escapes under the shipped settings
 
@@ -295,3 +298,19 @@ enough to show that the commit runs live. They ran from a scratch clone of b6390
   itself. On macOS only the second reaches the kernel's auto-reap, so there the two "SIGCHLD left as inherited"
   mutant rows are killed through it; on Linux both modes reach it. A premise cell checks the behaviour of the
   platform it runs on, and CI runs it on ubuntu and on macOS.
+
+## R7–R8 — on the final runtime code (969f256)
+
+1766871 changed how the harness stages a prompt: the guard note no longer counts toward the 1,000-byte floor. The
+fixes after it change only tests, the mutation tables, docstrings and documents. One preflight and one round, the same
+pair as R5–R6, show that the final code runs end to end. They ran from a scratch clone of 969f256, with agy 1.5.22 and
+`gemini-4-neon-xhigh`; Neon was available throughout. The round's prompt is R6's (1,029 bytes), which clears the
+floor with the note left out.
+
+| Run                                             | Result                                                                        |
+| ----------------------------------------------- | ----------------------------------------------------------------------------- |
+| R7 agy preflight                                | `healthy (antigravity, gemini-4-neon-xhigh, attempt 1)`, 15 s                 |
+| R8 agy round, L4 tree, L10's placeholder prompt | PASS: `EXIT=0`, 638 bytes, 3 reads, 1 command refused, anchored verdict, 73 s |
+
+- **Both runs:** `TREE=clean`, the scratch clone and the L4 tree stayed clean, and no `agy` CLI or language-server
+  process outlived either run.
