@@ -8,7 +8,8 @@ the row would read as a survivor with no reason given. So a table:
 - DECLARES, per row, a requirement the platform must meet (`REQUIREMENTS`): a row whose code runs on one platform
   only. A declaration fails closed: an unmet one reports the row NOT RUN, and the table fails.
 - runs its BASELINE through `baseline()`, which also reports the cells this platform SKIPPED. A row whose every cell
-  was skipped is reported NOT RUN with the skip's own reason, whatever caused it (a case-sensitive volume, no zsh).
+  was skipped is reported NOT RUN with the skip's own reason, whatever caused it (a case-sensitive volume, no zsh). A
+  cell that names no test turns the baseline red.
 - refuses a selected name that names no row, so a typo cannot pass as "0 of 0".
 
 Not a unittest module (not named `test_*`); the tables import it from their own directory.
@@ -37,10 +38,15 @@ REQUIREMENTS: dict[str, tuple[Callable[[], bool], str]] = {
 }
 
 # The baseline's driver: the cells' unittest run, plus a report of every cell this platform skipped as a whole. A
-# cell names a test or a whole class; it counts as skipped when every test under it was skipped (a subtest's skip
-# does not count).
+# cell names a test, a class or a module; it counts as skipped when every test under it was skipped: by a decorator, a
+# `skipTest`, or a SkipTest raised in its class's `setUpClass` or its module's `setUpModule` (unittest reports those as
+# one skip named after the class or module). A subtest's skip does not count: the test itself still ran.
+#
+# A CELL THAT NAMES NO TEST IS RED (PR #127 delta review). Zero tests run is a successful unittest result, so such a
+# cell would pass every baseline, and on Python 3.12+ `-m unittest` exits 5 under the mutation, which a table scores as
+# a kill: a row whose cells run nothing would read as killed.
 _DRIVER = """
-import json, sys, unittest
+import json, re, sys, unittest
 report, names = sys.argv[1], sys.argv[2:]
 loader = unittest.defaultTestLoader
 members = {}
@@ -55,12 +61,30 @@ for name in names:
     suite = loader.loadTestsFromName(name)
     members[name] = list(ids(suite))
     suites.append(suite)
+empty = sorted(name for name, ids_ in members.items() if not ids_)
+for name in empty:
+    print(f"cell names no test: {name}", file=sys.stderr)
 result = unittest.TextTestRunner(stream=sys.stderr, verbosity=1).run(unittest.TestSuite(suites))
-whole = {test.id(): str(why) for test, why in result.skipped}
-skipped = {name: whole[ids_[0]] for name, ids_ in members.items() if ids_ and all(i in whole for i in ids_)}
+whole, scopes = {}, {}
+for test, why in result.skipped:
+    fixture = re.fullmatch(r"(?:setUpClass|setUpModule) \\((.+)\\)", test.id())
+    if fixture:
+        scopes[fixture.group(1) + "."] = str(why)
+    else:
+        whole[test.id()] = str(why)
+def reason(test_id):
+    if test_id in whole:
+        return whole[test_id]
+    return next((why for scope, why in scopes.items() if test_id.startswith(scope)), None)
+skipped = {}
+for name, ids_ in members.items():
+    reasons = [reason(i) for i in ids_]
+    if ids_ and None not in reasons:
+        skipped[name] = reasons[0]
+ok = result.wasSuccessful() and not empty
 with open(report, "w", encoding="utf-8") as handle:
-    json.dump({"ok": result.wasSuccessful(), "skipped": skipped}, handle)
-sys.exit(0 if result.wasSuccessful() else 1)
+    json.dump({"ok": ok, "skipped": skipped}, handle)
+sys.exit(0 if ok else 1)
 """
 
 

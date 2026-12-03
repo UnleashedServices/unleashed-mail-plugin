@@ -155,21 +155,21 @@ from the host app's `MAJOR.MINORRELEASE.YYMMBB` scheme in `docs/VERSIONING.md`).
   - Popen read the lost status as 0, so a failing `gemini` CLI passed the fallback's exit-status check.
   - Both adapters now set SIGCHLD back to its default before the launch (`_reap_only_here`).
   - macOS keeps an inherited SIG_IGN but not the reaping, so there the reset is defence in depth. A premise cell
-    measures both platforms' behaviour wherever the suite runs, and CI runs it on ubuntu and on macOS.
+    checks the behaviour of the platform it runs on; CI runs it on ubuntu and on macOS, so both are measured.
 
 ### Tests
 
-- **New `scripts/tests/test_antigravity_arm.py`** (stub-driven, hermetic: its HOME is the fixture and the
-  harness cells run a copy of the plugin's `scripts/` inside it) and **`mutate_antigravity_arm.py`**
-  (241 rows, each killed). `mutate_gemini_cli_arm.py` grows to 78 rows. Both tables start with a BASELINE step
-  that also reports the cells this platform skips (new `scripts/tests/mutation_platform.py`, tested by
-  `test_mutation_platform.py`). A row this platform cannot kill is reported NOT RUN and fails the table: one
-  declared in the table's `NEEDS` (the kqueue waits and the case fold run on macOS only, the `waitid` waits need
-  `os.waitid`), or one whose every cell was skipped (the case-alias cell needs HOME on a case-insensitive
-  volume). A selected name that names no row is refused. Every row of both tables runs on macOS with Python 3.13
-  or later and HOME on a case-insensitive volume (the APFS default). There the `waitid` rows and the two SIGCHLD
-  rows are killed through a stand-in for Linux (a forced Linux load, a SIG_IGN set in the process); the code they
-  guard runs in production on Linux.
+- **New `scripts/tests/test_antigravity_arm.py`** (stub-driven, hermetic: its HOME is the fixture and the harness
+  cells run a copy of the plugin's `scripts/` inside it) and **`mutate_antigravity_arm.py`** (241 rows, each killed).
+  `mutate_gemini_cli_arm.py` grows to 78 rows. Both tables start with a BASELINE step that also reports the cells this
+  platform skips (new `scripts/tests/mutation_platform.py`, tested by `test_mutation_platform.py`). A row this
+  platform cannot kill is reported NOT RUN and fails the table: one declared in the table's `NEEDS` (the kqueue waits
+  and the case fold run on macOS only, the `waitid` waits need `os.waitid`), or one whose every cell was skipped (the
+  case-alias cell needs HOME on a case-insensitive volume). A cell that names no test turns the baseline red, and a
+  selected name that names no row is refused. Every row of both tables runs on macOS with Python 3.13 or later and
+  HOME on a case-insensitive volume (the APFS default). There the `waitid` rows and the two SIGCHLD rows are killed
+  through a stand-in for Linux (a forced Linux load, a SIG_IGN set in the process); the code they guard runs in
+  production on Linux.
 - Seven existing suites pin `UNLEASHED_GEMINI_BACKEND=gemini-cli`, read `FALLBACK_MODEL`, follow the
   adapters' `--response` channel and the two `pty-capture.py` passes, and place a fail-loud decoy `agy`
   outside every reviewer-writable root. `test_agy_recipe_gate` exempts exactly the adapter's CLI-name
