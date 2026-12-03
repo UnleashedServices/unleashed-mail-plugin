@@ -7011,6 +7011,87 @@ print(json.dumps(out))
                     self.assertTrue(out["zombie"], out)
                     self.assertEqual(3, out["status"], out)
 
+    def test_an_ignored_sigchld_cannot_reap_the_agy_cli_first(self) -> None:
+        """PR #127 review (four-lens check, upheld): an ignored SIGCHLD is inherited across exec, and with it the kernel
+        reaps the leader the moment it exits. Then waitid fails with ECHILD and the reader, reading that as "still
+        running", waited out the descendant holding its stdout (8 s here, not ~1); kqueue reads ESRCH as an exit, so the
+        group is signalled with its leader already reaped; and Popen reads ECHILD as status 0, losing the CLI's 3.
+        """
+        body = """
+import signal
+signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+started = time.monotonic()
+stream, status, problem = adapter._run(["sh", "-c", "sleep 8 & exit 3"], "/bin/sh", dict(os.environ))
+took = time.monotonic() - started
+print(json.dumps({"status": status, "calls": calls, "took": took, "active": len(adapter._ACTIVE)}))
+"""
+        for variant in self.variants():
+            with self.subTest(variant=variant):
+                out = self.probe(body, "antigravity-review-run.py", variant)
+                self.assertEqual(3, out["status"], f"the CLI's status was lost: {out}")
+                self.assertTrue(out["calls"], f"the group was never signalled: {out}")
+                self.assertTrue(
+                    all(out["calls"]),
+                    f"the group was signalled after its leader was reaped: {out}",
+                )
+                self.assertLess(
+                    out["took"], 6, f"the reader waited out the descendant: {out}"
+                )
+                self.assertEqual(0, out["active"], out)
+
+    def test_an_ignored_sigchld_cannot_reap_the_fallback_cli_first(self) -> None:
+        """The same inheritance through the `gemini` CLI's real launch path: the group is signalled while the leader is
+        unreaped, and the CLI's failing status reaches the exit-status refusal instead of reading as 0.
+        """
+        stubs = self.root / "gemini-bin"
+        stubs.mkdir()
+        gemini = stubs / "gemini"
+        gemini.write_text(
+            "#!/bin/sh\nsleep 3 </dev/null >/dev/null 2>&1 &\nexit 3\n",
+            encoding="utf-8",
+        )
+        gemini.chmod(0o755)
+        tree = self.root / "probe-tree"
+        tree.mkdir()
+        (self.root / ".env").write_text("", encoding="utf-8")
+        diag = self.root / "fallback.diag"
+        body = """
+import signal
+signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+sys.argv = ["gemini-review-run.py", "--model", "m", "--policy", sys.argv[3], "--diagnostics", sys.argv[4],
+            "--response", sys.argv[4] + ".response", "--", "Read and follow x"]
+rc = adapter.main()
+print(json.dumps({"rc": rc, "calls": calls, "active": len(adapter._ACTIVE)}), file=sys.__stdout__, flush=True)
+"""
+        for variant in self.variants():
+            with self.subTest(variant=variant):
+                diag.unlink(missing_ok=True)
+                out = self.probe(
+                    body,
+                    "gemini-review-run.py",
+                    variant,
+                    str(REVIEW / "gemini-review-policy.toml"),
+                    str(diag),
+                    cwd=tree,
+                    env=dict(self.env(), PATH=f"{stubs}:{self.path}"),
+                )
+                why = (
+                    diag.read_text(encoding="utf-8", errors="replace")
+                    if diag.exists()
+                    else ""
+                )
+                self.assertIn(
+                    "the gemini CLI exited 3", why, f"the CLI's status was lost: {out}"
+                )
+                self.assertTrue(
+                    out["calls"], f"the group was never signalled: {out} {why[-600:]}"
+                )
+                self.assertTrue(
+                    all(out["calls"]),
+                    f"the group was signalled after its leader was reaped: {out}",
+                )
+                self.assertEqual(0, out["active"], out)
+
 
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

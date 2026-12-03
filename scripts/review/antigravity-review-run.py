@@ -414,6 +414,7 @@ def _argv(  # noqa: PLR0913, PLR0917 — the fixed argv's six variable parts
 
 def _run(argv: list[str], cli: str, env: dict[str, str]) -> tuple[_Stream, int, str]:
     """Run the CLI once, in its own process group, reading its stream; (stream, status, "" or a refusal)."""
+    _reap_only_here()
     try:
         _begin_launch()
         proc = subprocess.Popen(  # nosec B603 — fixed argv, no shell
@@ -1256,6 +1257,17 @@ def _end_launch() -> None:
 _GROUP_LOCK = threading.RLock()
 
 
+def _reap_only_here() -> None:
+    """Make `_reap` the only thing that can reap the CLI: SIGCHLD back to its default before the launch.
+
+    An ignored SIGCHLD is inherited across exec, and with it the kernel reaps every child the moment it exits (PR #127
+    review). The leader's pid would be free before its group is signalled, its exit unknowable (waitid: ECHILD, read as
+    "still running", so the reader waited out the descendant holding its stdout; kqueue: ESRCH, read as an exit), and
+    its status lost (Popen reads ECHILD as 0). The default keeps an exited leader a zombie until `_reap`.
+    """
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+
+
 def _kill_group(proc: subprocess.Popen[bytes]) -> None:
     """Kill the CLI's whole process group (it was started in its own session), so a delegate it spawned dies too."""
     with _GROUP_LOCK:
@@ -1282,7 +1294,7 @@ def _exited(proc: subprocess.Popen[bytes], timeout: float | None) -> bool:
     try:
         return _wait_unreaped(proc.pid, timeout)
     except OSError:
-        return False  # unknown: the caller kills the group, which is safe while nothing has reaped the leader
+        return False  # unknown: the caller kills the group, safe because only `_reap` reaps (`_reap_only_here`)
 
 
 # macOS's stock Python 3.9 has no `os.waitid`. Its kqueue reports the exit (NOTE_EXIT, or ESRCH on registering for a

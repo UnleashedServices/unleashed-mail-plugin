@@ -184,6 +184,7 @@ def main() -> int:  # noqa: PLR0911, PLR0912, PLR0915 — one per named refusal
         "-p",
         prompt,
     ]
+    _reap_only_here()
     try:
         # stderr is DRAINED into this process's stderr — the diagnostics file — under its own cap, so a runaway
         # CLI cannot fill the disk through it either (PR #124 review, P2).
@@ -421,6 +422,17 @@ _ACTIVE: list[subprocess.Popen[bytes]] = []
 _GROUP_LOCK = threading.RLock()
 
 
+def _reap_only_here() -> None:
+    """Make `_reap` the only thing that can reap the CLI: SIGCHLD back to its default before the launch.
+
+    An ignored SIGCHLD is inherited across exec, and with it the kernel reaps every child the moment it exits (PR #127
+    review). The leader's pid would be free before its group is signalled, its exit unknowable (waitid: ECHILD, read as
+    "still running"; kqueue: ESRCH, read as an exit), and its status lost (Popen reads ECHILD as 0, so a failed CLI
+    passed this adapter's exit-status check). The default keeps an exited leader a zombie until `_reap`.
+    """
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+
+
 def _kill_group(proc: subprocess.Popen[bytes]) -> None:
     """Kill the CLI's whole process group (it was started in its own session), so a descendant dies with it."""
     with _GROUP_LOCK:
@@ -447,7 +459,7 @@ def _exited(proc: subprocess.Popen[bytes], timeout: float | None) -> bool:
     try:
         return _wait_unreaped(proc.pid, timeout)
     except OSError:
-        return False  # unknown: the caller kills the group, which is safe while nothing has reaped the leader
+        return False  # unknown: the caller kills the group, safe because only `_reap` reaps (`_reap_only_here`)
 
 
 # macOS's stock Python 3.9 has no `os.waitid`. Its kqueue reports the exit (NOTE_EXIT, or ESRCH on registering for a
