@@ -46,7 +46,13 @@ path: do not split it again, trim it, resolve it independently, or reconstruct i
 2. From each transcript, extract the reviewer's verdict token. Each review skill asks the reviewer to end
    with an explicit `VERDICT:` / `Verdict:` line — prefer that. If it is absent, infer the verdict from
    the prose **conservatively**: when ambiguous, pick the **more conservative** verdict and lower the
-   confidence.
+   confidence. For a **Gemini** transcript the LAST anchored `VERDICT:` line is the round's (the
+   harness's summary line takes it); when its first and last anchored verdict lines differ, read the
+   more conservative of the two and lower the confidence.
+3. For each Gemini transcript, read the one line of `<transcript>.model` beside it —
+   `<model>\t<source>\t<backend>` (COREDEV-3527) — and quote it in the output block, so a round answered by
+   the owner-selected `gemini-cli` fallback, or by an override, is visible in the record a human reads. A
+   missing `.model` file is noted as such; it does not by itself change the verdict.
 
 ## Verdict normalization
 
@@ -58,9 +64,12 @@ Map each reviewer's raw verdict to one canonical token:
 | `APPROVE_WITH_NOTES`, `APPROVE_WITH_NITS`, "approve with a couple of nits/notes" | `APPROVE_WITH_NOTES` |
 | `REQUEST_CHANGES`, `REQUEST CHANGES`, "needs changes", "blocking" | `REQUEST_CHANGES` |
 | missing / empty / unparseable transcript | `MISSING` |
+| a transcript that holds NO REVIEW — a provider block notice ("This request was blocked by …"), a refusal, an error message, a bare template | `MISSING` |
 
-> The `agy`/gemini CLI emits `APPROVE_WITH_NITS`; the project's canonical gate term (CLAUDE.md,
-> `AGENT_CONTRACTS.md`) is `APPROVE_WITH_NOTES`. **Normalize `NITS → NOTES`.**
+> The Gemini arm's CLIs (the Antigravity CLI and the `gemini` CLI) may emit `APPROVE_WITH_NITS`; the
+> project's canonical gate term (CLAUDE.md, `AGENT_CONTRACTS.md`) is `APPROVE_WITH_NOTES`. **Normalize
+> `NITS → NOTES`.** A transcript that holds no review is `MISSING` whatever prose surrounds it; otherwise
+> step 2's conservative inference from prose is unchanged, for both reviewers.
 
 ## Combined-verdict rule (apply in priority order — first match wins)
 
@@ -81,6 +90,8 @@ Map each reviewer's raw verdict to one canonical token:
 ## Plan-Review Synthesis
 
 **Combined verdict:** APPROVE | APPROVE_WITH_NOTES | REQUEST_CHANGES | DISAGREEMENT
+
+**Gemini backend (`.model`):** `<model>\t<source>\t<backend>` — quoted verbatim from each Gemini transcript's `.model`
 
 ### Agreement
 - [points BOTH reviewers raised or endorsed]

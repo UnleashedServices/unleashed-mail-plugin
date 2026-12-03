@@ -110,25 +110,32 @@ Before any implementation begins:
 
 ### Preflight & unavailable-reviewer recovery
 
-The gate depends on the `gemini` and `codex` CLIs being installed and authenticated. On a fresh
-machine or in CI they may be absent — the gate must NOT silently pass, and must NOT hard-wedge the dev
-loop with no escape.
+The gate depends on the Gemini arm's CLI — the Antigravity CLI (`agy`, Gemini 4 Neon at xhigh) by default, or
+the `gemini` CLI on the owner-selected fallback (COREDEV-3527) — and the `codex` CLI being installed and
+authenticated. On a fresh machine or in CI they may be absent — the gate must NOT silently pass, and must NOT
+hard-wedge the dev loop with no escape.
 
 - **Preflight (run first):** `bash "${CLAUDE_PLUGIN_ROOT}/scripts/review/preflight-gemini.sh"` — the one
   granted form. It allocates the ping path PER RUN (a shared one lets a preflight that died before writing
   leave the previous `pong` for the next reader, so a dead CLI reads as healthy), pings through the SAME
   adapter a review runs through — so the answering model is asserted — from a scratch directory with the
   checkout fingerprinted before and after, and is healthy only on a WHOLE-answer `pong` from the gate's
-  model. Every failure line names the model. Do not hand-roll an inline ping: the earlier inline recipe
+  model. Every failure line names the model. It pings whichever backend `UNLEASHED_GEMINI_BACKEND` selects
+  (unset: the Antigravity default, whose ping also runs the settings probe, so a stored permission grant fails
+  it before any review is spent). Do not hand-roll an inline ping: the earlier inline recipe
   polluted the caller's cwd — which under AF-5's freeze rule can VOID a round — and checked no exit status.
   For codex, `command -v codex && codex --version` (note: this only proves the binary is on PATH, not that
   it is authenticated). If either is missing/unauthenticated, do NOT proceed as if the gate passed.
   A **healthy ping but a failed review** needs its reason read before anything else: the harness prints
   the adapter's refusal (`gemini arm (<model>): GEMINI ARM FAILED [...] — <reason>`), and the CLI's own
-  stderr is in `<transcript>.diag`. A capacity error (`429`, exit 173) is not an unavailable CLI — retry
-  later as a new round.
+  stderr is in `<transcript>.diag` (on the Antigravity default, its logs are `<transcript>.agylog` and
+  `.agylog.probe`). A capacity error (`429`, exit 173) is not an unavailable CLI — retry later as a new round.
+  Neon unavailable (a 404, "not recognized", a quota stop) makes the Gemini arm MISSING for that round, with
+  the reason in `.diag`, and so does a review that outgrows the model's context (the CLI compacts it, and
+  a compacted round is refused); the harness NEVER falls back on its own.
 - **A non-zero capture is `MISSING` for that reviewer**, whatever its transcript holds: 3 is a VOID (the
-  reviewer changed the tree or the staged basis), 4 a refused run, anything else the CLI's own failure.
+  reviewer changed the tree or the staged basis), 4 a refused run (by the adapter or the harness), 124 a
+  timeout, 125 an output overflow, 128+n a signal, anything else a setup failure or the CLI's own.
   Nothing downstream reads the capture status — `review-synthesis` reads only the transcript and
   `persist-verdict.sh` refuses only an empty or absent one — so never pass a non-zero capture's transcript
   to synthesis. (Persistence requiring proof of a clean round is COREDEV-2888.)
@@ -137,7 +144,9 @@ loop with no escape.
 - **Recovery — the user chooses; there is no scripted waiver (COREDEV-2493).** If either reviewer is
   unavailable or unauthenticated, **stop**: a missing or empty transcript never counts as approval, and
   **no scripted waiver is recognized**. The **user** chooses the recovery — install/authenticate the CLI,
-  obtain and capture the review on another machine, or explicitly direct work outside `/implement`. That
+  run the Gemini round on the owner-selected `gemini` CLI fallback (`UNLEASHED_GEMINI_BACKEND=gemini-cli`, set
+  by the owner; the round's `<transcript>.model` records the backend), obtain and capture the review on another
+  machine, or explicitly direct work outside `/implement`. That
   last choice is a **workflow exception, not a passed Plan Review Gate**: record it as such in the plan's
   progress log and do **not** emit an approving Combined verdict. An agent may present these choices but
   must **never select or infer the exception**, and must never self-waive.

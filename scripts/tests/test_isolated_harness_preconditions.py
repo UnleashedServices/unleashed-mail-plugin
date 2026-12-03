@@ -58,6 +58,42 @@ def harnesses_with(marker: str) -> list[Path]:
     )
 
 
+# A FAIL-LOUD STAND-IN FOR THE ANTIGRAVITY CLI (COREDEV-3527 §3 item 11), AHEAD of the inherited PATH: a dropped
+# backend pin fails here instead of reaching the operator's real one. It lives OUTSIDE every reviewer-writable root,
+# under `$HOME/.local/state/unleashed-mail-tests/`: a suite that lost its pin runs the antigravity PATH rule, which
+# drops a `mkdtemp()` directory — the decoy with it (round 10, codex note).
+_DECOY_BASE = Path.home() / ".local" / "state" / "unleashed-mail-tests"
+
+
+def _decoy_agy_dir(case) -> Path:
+    _DECOY_BASE.mkdir(parents=True, exist_ok=True)
+    decoy = Path(tempfile.mkdtemp(prefix="decoy-agy-", dir=_DECOY_BASE))
+    case.addCleanup(shutil.rmtree, decoy, ignore_errors=True)
+    (decoy / "agy").write_text("#!/bin/sh\necho DECOY\nexit 99\n", encoding="utf-8")
+    (decoy / "agy").chmod(0o755)
+    return decoy
+
+
+def _assert_decoy_survives_the_antigravity_path_rule(
+    case, env: dict, cwd: Path, decoy: Path
+) -> None:
+    """With the pin DROPPED, `reviewer-env.sh`'s antigravity PATH rule still resolves `agy` to the decoy."""
+    env = dict(env)
+    env.pop("UNLEASHED_GEMINI_BACKEND", None)
+    env_script = (
+        Path(__file__).resolve().parents[2] / "scripts" / "review" / "reviewer-env.sh"
+    )
+    result = subprocess.run(
+        ["bash", "-c", '. "$1" && type -P agy', "decoy-check", str(env_script)],
+        cwd=str(cwd),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    case.assertEqual(str(decoy / "agy"), result.stdout.strip(), result.stderr)
+
+
 def reviewer_binary(harness: Path) -> str:
     """`isolated-codex-review.sh` -> `codex`. The binary the harness puts on the wire."""
     match = re.fullmatch(r"isolated-(.+)-review\.sh", harness.name)
@@ -95,6 +131,7 @@ class IsolatedHarnessPreconditions(unittest.TestCase):
             stub = stubs / reviewer_binary(harness)
             stub.write_text(REVIEWER_STUB, encoding="utf-8")
             stub.chmod(0o755)
+        self.decoy = _decoy_agy_dir(self)
 
         # THE ENVIRONMENT IS BUILT BEFORE THE FIXTURE'S OWN GIT CALLS, AND SANITISED.
         # An inherited `GIT_DIR`/`GIT_WORK_TREE` silently redirects which repository git operates on —
@@ -108,7 +145,9 @@ class IsolatedHarnessPreconditions(unittest.TestCase):
         # unset, so the child gets the same search path the skip decision was made against. Falling
         # back to an EMPTY string would hand the child a PATH containing only the stub directory and
         # fail later with the wrong cause — see `test_changeset.py`'s scratch-allocation cell.
-        self.env["PATH"] = f"{stubs}{os.pathsep}{self.env.get('PATH', os.defpath)}"
+        self.env["PATH"] = (
+            f"{stubs}{os.pathsep}{self.decoy}{os.pathsep}{self.env.get('PATH', os.defpath)}"
+        )
         self.env["HOME"] = str(self.home)
         self.env["XDG_STATE_HOME"] = str(self.root / "state")
         # `/etc/gitconfig` is the THIRD way in, after HOME and XDG_CONFIG_HOME: it can set
@@ -121,6 +160,9 @@ class IsolatedHarnessPreconditions(unittest.TestCase):
         # An explicit gemini-arm model: this fixture tests the pre-run refusals, not model selection
         # (test_gemini_cli_arm covers the default and the overrides).
         self.env["MODEL"] = "gemini-fixture-flash-high"
+        # The gemini-cli backend, pinned (COREDEV-3527 §3 item 11): the pre-run refusals are backend-agnostic
+        # machinery, re-asserted on the antigravity backend by §4.
+        self.env["UNLEASHED_GEMINI_BACKEND"] = "gemini-cli"
 
         self.build_repo(self.repo)
 
@@ -221,6 +263,11 @@ class IsolatedHarnessPreconditions(unittest.TestCase):
             input="",
         )
         return result, result.stdout + result.stderr
+
+    def test_the_decoy_survives_the_antigravity_path_rule(self):
+        _assert_decoy_survives_the_antigravity_path_rule(
+            self, self.env, self.repo, self.decoy
+        )
 
     def assertReviewerNeverRan(self, output: str):
         self.assertFalse(

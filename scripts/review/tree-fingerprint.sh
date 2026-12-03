@@ -52,7 +52,25 @@ tree_fingerprint() {
     # rule the harnesses print. The resolved commit is part of the checkout's identity (codex, PR #67
     # pass 8 — reproduced).
     _u_git -C "$1" rev-parse HEAD 2>/dev/null || return 1
-    _u_git -C "$1" status --porcelain 2>/dev/null || return 1
+    # THE STATUS WITHOUT ITS WORKTREE-MODIFIED COLUMN (COREDEV-3527 diff audit, F25). With every filter neutralized
+    # (`_u_git`), `status` re-hashes a stat-dirty or racily-clean tracked file's RAW bytes, which differ from a
+    # content-changing filter's blob (git-lfs, git-crypt) — so ` M path` appeared or vanished with the live index's stat
+    # cache, which any outside `git status` refreshes mid-round, and an honest round of every arm was voided as a
+    # reviewer mutation (reproduced through the Codex harness; alpha published it clean). That column says nothing
+    # the content half below does not: it hashes every tracked file's raw bytes, mode and type whatever the index
+    # says. So a ` M` line is dropped and an `XM` line keeps its index column; untracked, deleted, renamed, type-
+    # changed and staged entries are kept as `status` prints them. EXCEPT IN A CHECKOUT WITH A SUBMODULE (COREDEV-3527
+    # delta review): the content half records a gitlink only as a directory, so ` M sub` — the submodule's content
+    # changed, or its HEAD moved — is the only record of that change (reproduced: dropped, the fingerprints were equal).
+    # A checkout whose index holds any gitlink keeps the whole status, as before F25: a spurious void, never a miss.
+    _tf_status="$(_u_git -C "$1" status --porcelain 2>/dev/null)" || return 1
+    _tf_links="$(_u_git -C "$1" ls-files --stage 2>/dev/null)" || return 1
+    case "
+${_tf_links}" in
+    *"
+160000 "*) [[ -z ${_tf_status} ]] || printf '%s\n' "${_tf_status}" ;;
+    *) [[ -z ${_tf_status} ]] || printf '%s\n' "${_tf_status}" | sed -e '/^ M /d' -e 's/^\(.\)M /\1  /' ;;
+    esac
     printf '\036\n'   # a record separator so the halves cannot alias across the boundary
     # THE CONTENT OF EVERY TRACKED FILE, HASHED — NOT `git diff HEAD`. Both `status` and `diff` consult
     # the live INDEX, and a reviewer that can address the live checkout can switch that index off for a
@@ -258,7 +276,40 @@ PY
 # the live index, and `core.fsmonitor=false` so a reviewer-planted fsmonitor hook is not EXECUTED by our
 # own AFTER take — it would run as us, inside the tree being measured (codex sweep, PR #67 pass 14).
 _u_git() {
-    git --no-optional-locks -c core.fsmonitor=false "$@"
+    # NO CONFIGURED FILTER RUNS (COREDEV-3527, round 4 — both review arms). `status` hashes a stat-dirty tracked file
+    # through its filter driver's `clean` (or `process`) command, and a driver's command can name a script the
+    # Antigravity reviewer could rewrite under a temporary root (`/bin/sh /private/tmp/f.sh` passes any check of the
+    # command's first word). So every driver the effective configuration defines is neutralized for these probes —
+    # empty `clean`, `smudge` and `process`, `required=false` — as `-c` options prepended to the probe's own arguments
+    # (`set --`, which bash and zsh share: no array, no here-document, no `GIT_CONFIG_COUNT`). The diff audit found the
+    # earlier form failing OPEN twice: its name list was fed through a here-document, which zsh cannot create when
+    # its temporary directory is unwritable — the loop never ran and every driver did (F23, reproduced); and the
+    # environment form of `-c` is ignored before git 2.31 (F24). A failed READ of the names (anything but exit 1,
+    # "no match") fails the probe rather than run with drivers it could not see. Reading the names runs nothing.
+    # A driver whose NAME holds `=` fails the probe too (delta review): git splits a `-c` option at its first `=`, so
+    # `-c filter.a=b.clean=` sets `filter.a` and leaves the `a=b` driver live (reproduced). Every caller passes
+    # `-C <dir>` first; the names are read from that repository.
+    (
+        _ug_rc=0
+        _ug_names="$(git --no-optional-locks -c core.fsmonitor=false "$1" "$2" config --name-only \
+            --get-regexp '^filter\..*\.(clean|smudge|process|required)$' 2>/dev/null)" || _ug_rc=$?
+        [[ ${_ug_rc} -le 1 ]] || exit 1
+        _ug_rest="${_ug_names}
+"
+        while [[ -n ${_ug_rest} ]]; do
+            _ug_key="${_ug_rest%%
+*}"
+            _ug_rest="${_ug_rest#*
+}"
+            [[ -n ${_ug_key} ]] || continue
+            _ug_name="${_ug_key#filter.}"
+            _ug_name="${_ug_name%.*}"
+            [[ ${_ug_name} != *=* ]] || exit 1
+            set -- -c "filter.${_ug_name}.clean=" -c "filter.${_ug_name}.smudge=" -c "filter.${_ug_name}.process=" \
+                -c "filter.${_ug_name}.required=false" "$@"
+        done
+        exec git --no-optional-locks -c core.fsmonitor=false "$@"
+    )
 }
 
 # THE GIT METADATA THAT GOVERNS THIS CHECKOUT, resolved THROUGH GIT rather than by assuming `$1/.git` is

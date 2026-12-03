@@ -48,6 +48,9 @@ READ_ONLY_GUARD = (
     "yourself editing a file, stop — that is a failed review.\n"
     "The full task follows immediately below; read on.\n\n"
 )
+# The guard's closing line. A `--guard-note` is inserted before it, so the note is part of the guard and the task
+# still begins right after "read on".
+_GUARD_TAIL = "The full task follows immediately below; read on.\n\n"
 
 
 #: `<64 hex digits><two spaces><prompt identity><newline>` — what `bind-prompt.py` writes and what
@@ -92,7 +95,9 @@ def _stage_no_follow(tree_root: str, rel: str, payload: bytes) -> None:
                 os.mkdir(component, 0o755, dir_fd=dir_fd)
             except FileExistsError:
                 pass
-            next_fd = os.open(component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
+            next_fd = os.open(
+                component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd
+            )
             os.close(dir_fd)
             dir_fd = next_fd
         leaf = components[-1]
@@ -100,7 +105,12 @@ def _stage_no_follow(tree_root: str, rel: str, payload: bytes) -> None:
             os.unlink(leaf, dir_fd=dir_fd)
         except FileNotFoundError:
             pass
-        fd = os.open(leaf, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dir_fd)
+        fd = os.open(
+            leaf,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+            0o600,
+            dir_fd=dir_fd,
+        )
         try:
             written = 0
             while written < len(payload):
@@ -113,19 +123,42 @@ def _stage_no_follow(tree_root: str, rel: str, payload: bytes) -> None:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--snapshot", required=True, help="the bound <transcript>.prompt snapshot")
+    parser.add_argument(
+        "--snapshot", required=True, help="the bound <transcript>.prompt snapshot"
+    )
     # REQUIRED. The comment below claimed a missing record was refused; the code merely skipped the
     # check, so the caller could authenticate or not by omitting a flag — and both harnesses did
     # exactly that when the sidecar was absent (PR #63 recheck, P1).
-    parser.add_argument("--record", required=True,
-                        help="<transcript>.promptsha256 to authenticate the snapshot against")
+    parser.add_argument(
+        "--record",
+        required=True,
+        help="<transcript>.promptsha256 to authenticate the snapshot against",
+    )
     parser.add_argument("--tree", required=True, help="the disposable checkout root")
-    parser.add_argument("--rel", required=True, help="path under the tree to stage the prompt at")
-    parser.add_argument("--repo", required=True, help="repository path to replace (literal bytes)")
-    parser.add_argument("--guard", action="store_true", help="prepend the read-only guard")
-    parser.add_argument("--min-bytes", type=int, default=0, help="refuse an assembled prompt below this")
-    parser.add_argument("--max-bytes", type=int, default=0,
-                        help="refuse an assembled prompt above this (the codex arm's argv cap)")
+    parser.add_argument(
+        "--rel", required=True, help="path under the tree to stage the prompt at"
+    )
+    parser.add_argument(
+        "--repo", required=True, help="repository path to replace (literal bytes)"
+    )
+    parser.add_argument(
+        "--guard", action="store_true", help="prepend the read-only guard"
+    )
+    parser.add_argument(
+        "--guard-note",
+        default="",
+        help="one more paragraph appended to the guard (requires --guard; COREDEV-3527: the Antigravity backend "
+        "names the instruction files it renamed in the copy)",
+    )
+    parser.add_argument(
+        "--min-bytes", type=int, default=0, help="refuse an assembled prompt below this"
+    )
+    parser.add_argument(
+        "--max-bytes",
+        type=int,
+        default=0,
+        help="refuse an assembled prompt above this (the codex arm's argv cap)",
+    )
     arguments = parser.parse_args(argv)
 
     payload = _read_nofollow(arguments.snapshot, "bound prompt snapshot")
@@ -243,16 +276,33 @@ def main(argv=None) -> int:
         if boundary.search(payload.replace(tree, b"")):
             _refuse("the prompt still references the real worktree after rewriting")
 
+    uncounted = 0  # bytes the floor does not count: a guard note, below
     if arguments.guard:
         # Read-then-write: the body is already in memory, so there is no truncating open to evaluate
         # before the read — the bug that once produced a guard-only prompt and wasted two rounds.
         if not payload.strip():
-            _refuse(f"refusing to write a guard-only prompt: {arguments.snapshot} is empty")
-        payload = READ_ONLY_GUARD.encode("utf-8") + payload
+            _refuse(
+                f"refusing to write a guard-only prompt: {arguments.snapshot} is empty"
+            )
+        note = arguments.guard_note.strip()
+        guard = (
+            READ_ONLY_GUARD
+            if not note
+            else READ_ONLY_GUARD[: -len(_GUARD_TAIL)] + note + "\n" + _GUARD_TAIL
+        )
+        payload = guard.encode("utf-8") + payload
+        # THE NOTE IS NOT COUNTED TOWARD THE FLOOR (PR #127, local Codex review, P2). The floor was set for the guard
+        # plus a real task. The Antigravity backend's note is about 600 bytes, so counting it let a 24-byte stub that
+        # only names the plan clear a floor that needs about 620 bytes of task without it. The cap below still counts
+        # every byte, since it guards an argv limit.
+        uncounted = len(guard.encode("utf-8")) - len(READ_ONLY_GUARD.encode("utf-8"))
+    elif arguments.guard_note:
+        _refuse("--guard-note requires --guard")
 
-    if arguments.min_bytes and len(payload) < arguments.min_bytes:
+    if arguments.min_bytes and len(payload) - uncounted < arguments.min_bytes:
         _refuse(
-            f"assembled prompt is only {len(payload)} bytes — below the {arguments.min_bytes}-byte "
+            f"assembled prompt is only {len(payload) - uncounted} bytes"
+            f"{' (the guard note is not counted)' if uncounted else ''} — below the {arguments.min_bytes}-byte "
             "floor. A real gate prompt plus the read-only guard exceeds it; a short assembly usually "
             "means the prompt file is a stub (see the skill's documented floor) or was truncated"
         )

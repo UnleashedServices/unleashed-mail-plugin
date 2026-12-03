@@ -64,13 +64,50 @@ REVIEWER_STUB = (
 # PRODUCTION path: the shim answers as whatever `-m` the adapter passes, so the adapter's model assertion runs.
 GEMINI_SHIM = REPO / "scripts" / "tests" / "fixtures" / "gemini-cli-shim.py"
 # The harness's own literal, never a second copy: the `.model` record must name exactly what it runs.
+# The gemini-cli backend runs the harness's `FALLBACK_MODEL` (COREDEV-3527 §3 item 11); this suite pins it.
 _DEFAULT_MODEL = re.search(
-    r'^DEFAULT_MODEL="([^"]+)"$',
+    r'^FALLBACK_MODEL="([^"]+)"$',
     (REVIEW / "isolated-gemini-review.sh").read_text(encoding="utf-8"),
     re.MULTILINE,
 )
-assert _DEFAULT_MODEL, "isolated-gemini-review.sh no longer declares DEFAULT_MODEL"
+assert _DEFAULT_MODEL, "isolated-gemini-review.sh no longer declares FALLBACK_MODEL"
 DEFAULT_MODEL = _DEFAULT_MODEL.group(1)
+
+
+# A FAIL-LOUD STAND-IN FOR THE ANTIGRAVITY CLI (COREDEV-3527 §3 item 11), AHEAD of the inherited PATH: a dropped
+# backend pin fails here instead of reaching the operator's real one. It lives OUTSIDE every reviewer-writable root,
+# under `$HOME/.local/state/unleashed-mail-tests/`: a suite that lost its pin runs the antigravity PATH rule, which
+# drops a `mkdtemp()` directory — the decoy with it (round 10, codex note).
+_DECOY_BASE = Path.home() / ".local" / "state" / "unleashed-mail-tests"
+
+
+def _decoy_agy_dir(case) -> Path:
+    _DECOY_BASE.mkdir(parents=True, exist_ok=True)
+    decoy = Path(tempfile.mkdtemp(prefix="decoy-agy-", dir=_DECOY_BASE))
+    case.addCleanup(shutil.rmtree, decoy, ignore_errors=True)
+    (decoy / "agy").write_text("#!/bin/sh\necho DECOY\nexit 99\n", encoding="utf-8")
+    (decoy / "agy").chmod(0o755)
+    return decoy
+
+
+def _assert_decoy_survives_the_antigravity_path_rule(
+    case, env: dict, cwd: Path, decoy: Path
+) -> None:
+    """With the pin DROPPED, `reviewer-env.sh`'s antigravity PATH rule still resolves `agy` to the decoy."""
+    env = dict(env)
+    env.pop("UNLEASHED_GEMINI_BACKEND", None)
+    env_script = (
+        Path(__file__).resolve().parents[2] / "scripts" / "review" / "reviewer-env.sh"
+    )
+    result = subprocess.run(
+        ["bash", "-c", '. "$1" && type -P agy', "decoy-check", str(env_script)],
+        cwd=str(cwd),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    case.assertEqual(str(decoy / "agy"), result.stdout.strip(), result.stderr)
 
 
 def _sha256(path: Path) -> str:
@@ -128,7 +165,16 @@ class EndToEndGate(unittest.TestCase):
         self.env.pop("MODEL", None)
         self.env["GEMINI_SHIM_BODY"] = str(gemini_body)
         self.env["XDG_STATE_HOME"] = str(self.root / "state")
-        self.env["PATH"] = f"{stubs}{os.pathsep}{self.env['PATH']}"
+        self.decoy = _decoy_agy_dir(self)
+        self.env["PATH"] = (
+            f"{stubs}{os.pathsep}{self.decoy}{os.pathsep}{self.env['PATH']}"
+        )
+        self.env["UNLEASHED_GEMINI_BACKEND"] = "gemini-cli"
+
+    def test_the_decoy_survives_the_antigravity_path_rule(self):
+        _assert_decoy_survives_the_antigravity_path_rule(
+            self, self.env, self.root, self.decoy
+        )
 
     # ---- the chain -----------------------------------------------------------------------------
 
@@ -218,7 +264,7 @@ class EndToEndGate(unittest.TestCase):
             )
         # The gemini arm recorded the model it RAN beside its transcript, never in it (COREDEV-2875, -2887).
         self.assertEqual(
-            f"{DEFAULT_MODEL}\tdefault\n",
+            f"{DEFAULT_MODEL}\tdefault\tgemini-cli\n",
             gemini.with_name(gemini.name + ".model").read_text(encoding="utf-8"),
         )
         for transcript in (codex, gemini):
