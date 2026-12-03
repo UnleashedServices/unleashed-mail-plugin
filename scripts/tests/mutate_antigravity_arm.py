@@ -1085,10 +1085,10 @@ MUTANTS: list[tuple] = [
         [A2 + ".test_a_subagent_step"],
     ),
     (
-        "only the leader killed",
+        "the group never signalled",
         A,
-        "        os.killpg(proc.pid, signal.SIGKILL)",
-        "        pass",
+        "            os.killpg(proc.pid, signal.SIGKILL)",
+        "            pass",
         [
             A2 + ".test_the_subagent_kill_reaches_the_process_group",
             T + "A11NoCliOutlivesTheAdapter",
@@ -1315,8 +1315,8 @@ MUTANTS: list[tuple] = [
     (
         "drain deadline only when idle",
         A,
-        "            if proc.poll() is not None:\n                exited_at = time.monotonic() if exited_at is None else exited_at\n                if time.monotonic() - exited_at > 1.0:\n                    break\n            ready, _, _ = select.select([descriptor], [], [], 0.25)\n",
-        "            ready, _, _ = select.select([descriptor], [], [], 0.25)\n            if not ready and proc.poll() is not None:\n                exited_at = time.monotonic() if exited_at is None else exited_at\n                if time.monotonic() - exited_at > 1.0:\n                    break\n",
+        "            if _exited(proc, 0):\n                exited_at = time.monotonic() if exited_at is None else exited_at\n                if time.monotonic() - exited_at > 1.0:\n                    break\n            ready, _, _ = select.select([descriptor], [], [], 0.25)\n",
+        "            ready, _, _ = select.select([descriptor], [], [], 0.25)\n            if not ready and _exited(proc, 0):\n                exited_at = time.monotonic() if exited_at is None else exited_at\n                if time.monotonic() - exited_at > 1.0:\n                    break\n",
         [
             T
             + "A11bTheLeaderExitSweep.test_a_descendant_that_keeps_writing_cannot_hold_the_adapter"
@@ -2021,6 +2021,196 @@ MUTANTS: list[tuple] = [
         "        except FileNotFoundError:\n            continue  # a concurrent preflight pruned it first (delta review)",
         "        except NotADirectoryError:\n            continue  # a concurrent preflight pruned it first (delta review)",
         [T + "A5ThePreflight.test_the_prune_skips_a_run_that_vanishes_while_it_lists"],
+    ),
+    (
+        "agy kill lock dropped",
+        A,
+        "_GROUP_LOCK = threading.RLock()\n",
+        "_GROUP_LOCK = contextlib.nullcontext()\n",
+        [
+            T
+            + "A11cTheGroupIsSignalledOnlyBeforeTheReap.test_a_reap_waits_for_a_kill_already_in_progress"
+        ],
+    ),
+    (
+        "agy late killer allowed",
+        A,
+        "        if proc not in _ACTIVE:\n            return  # reaped, or being reaped: its pid may already name a stranger's group\n",
+        "",
+        [
+            T
+            + "A11cTheGroupIsSignalledOnlyBeforeTheReap.test_no_group_is_signalled_once_its_reap_has_begun"
+        ],
+    ),
+    (
+        "agy reap leaves the CLI killable",
+        A,
+        "        if proc in _ACTIVE:\n            _ACTIVE.remove(proc)\n",
+        "        pass\n",
+        [
+            T
+            + "A11cTheGroupIsSignalledOnlyBeforeTheReap.test_no_group_is_signalled_once_its_reap_has_begun"
+        ],
+    ),
+    (
+        "agy kqueue ESRCH taken as running",
+        A,
+        "            not (each.flags & select.KQ_EV_ERROR) or each.data == errno.ESRCH\n",
+        "            not (each.flags & select.KQ_EV_ERROR)\n",
+        [
+            T
+            + "A11cTheGroupIsSignalledOnlyBeforeTheReap.test_the_exit_is_learned_without_reaping"
+        ],
+    ),
+    (
+        "agy kqueue waits for the wrong event",
+        A,
+        "                fflags=select.KQ_NOTE_EXIT,\n",
+        "                fflags=select.KQ_NOTE_FORK,\n",
+        [
+            T
+            + "A11cTheGroupIsSignalledOnlyBeforeTheReap.test_the_exit_is_learned_without_reaping"
+        ],
+    ),
+    (
+        "agy kqueue ignores the timeout",
+        A,
+        "            fired = queue.control([event], 1, timeout)\n",
+        "            fired = queue.control([event], 1, 0)\n",
+        [
+            T
+            + "A11cTheGroupIsSignalledOnlyBeforeTheReap.test_the_exit_is_learned_without_reaping"
+        ],
+    ),
+    (
+        "agy waitid reaps",
+        A,
+        "        while os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:\n",
+        "        while os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG) is None:\n",
+        [
+            T
+            + "A11cTheGroupIsSignalledOnlyBeforeTheReap.test_the_exit_is_learned_without_reaping"
+        ],
+    ),
+    (
+        "agy waitid ignores the timeout",
+        A,
+        "            if deadline is not None and time.monotonic() >= deadline:\n",
+        "            if False:\n",
+        [
+            T
+            + "A11cTheGroupIsSignalledOnlyBeforeTheReap.test_the_exit_is_learned_without_reaping"
+        ],
+    ),
+    (
+        "fallback kill lock dropped",
+        "scripts/review/gemini-review-run.py",
+        "_GROUP_LOCK = threading.RLock()\n",
+        "_GROUP_LOCK = contextlib.nullcontext()\n",
+        [
+            T
+            + "A11cTheGroupIsSignalledOnlyBeforeTheReap.test_a_reap_waits_for_a_kill_already_in_progress"
+        ],
+    ),
+    (
+        "fallback late killer allowed",
+        "scripts/review/gemini-review-run.py",
+        "        if proc not in _ACTIVE:\n            return  # reaped, or being reaped: its pid may already name a stranger's group\n",
+        "",
+        [
+            T
+            + "A11cTheGroupIsSignalledOnlyBeforeTheReap.test_no_group_is_signalled_once_its_reap_has_begun"
+        ],
+    ),
+    (
+        "fallback reap leaves the CLI killable",
+        "scripts/review/gemini-review-run.py",
+        "        if proc in _ACTIVE:\n            _ACTIVE.remove(proc)\n",
+        "        pass\n",
+        [
+            T
+            + "A11cTheGroupIsSignalledOnlyBeforeTheReap.test_no_group_is_signalled_once_its_reap_has_begun"
+        ],
+    ),
+    (
+        "fallback kqueue ESRCH taken as running",
+        "scripts/review/gemini-review-run.py",
+        "            not (each.flags & select.KQ_EV_ERROR) or each.data == errno.ESRCH\n",
+        "            not (each.flags & select.KQ_EV_ERROR)\n",
+        [
+            T
+            + "A11cTheGroupIsSignalledOnlyBeforeTheReap.test_the_exit_is_learned_without_reaping"
+        ],
+    ),
+    (
+        "fallback kqueue waits for the wrong event",
+        "scripts/review/gemini-review-run.py",
+        "                fflags=select.KQ_NOTE_EXIT,\n",
+        "                fflags=select.KQ_NOTE_FORK,\n",
+        [
+            T
+            + "A11cTheGroupIsSignalledOnlyBeforeTheReap.test_the_exit_is_learned_without_reaping"
+        ],
+    ),
+    (
+        "fallback kqueue ignores the timeout",
+        "scripts/review/gemini-review-run.py",
+        "            fired = queue.control([event], 1, timeout)\n",
+        "            fired = queue.control([event], 1, 0)\n",
+        [
+            T
+            + "A11cTheGroupIsSignalledOnlyBeforeTheReap.test_the_exit_is_learned_without_reaping"
+        ],
+    ),
+    (
+        "fallback waitid reaps",
+        "scripts/review/gemini-review-run.py",
+        "        while os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:\n",
+        "        while os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG) is None:\n",
+        [
+            T
+            + "A11cTheGroupIsSignalledOnlyBeforeTheReap.test_the_exit_is_learned_without_reaping"
+        ],
+    ),
+    (
+        "fallback waitid ignores the timeout",
+        "scripts/review/gemini-review-run.py",
+        "            if deadline is not None and time.monotonic() >= deadline:\n",
+        "            if False:\n",
+        [
+            T
+            + "A11cTheGroupIsSignalledOnlyBeforeTheReap.test_the_exit_is_learned_without_reaping"
+        ],
+    ),
+    (
+        "agy reader reaps the leader",
+        A,
+        "            if _exited(proc, 0):\n",
+        "            if proc.poll() is not None:\n",
+        [
+            T
+            + "A11cTheGroupIsSignalledOnlyBeforeTheReap.test_the_agy_run_signals_its_group_while_the_leader_is_unreaped"
+        ],
+    ),
+    (
+        "agy leader reaped before its group is signalled",
+        A,
+        "    _exited(proc, 10)\n",
+        "    with contextlib.suppress(subprocess.TimeoutExpired):\n        proc.wait(timeout=10)\n",
+        [
+            T
+            + "A11cTheGroupIsSignalledOnlyBeforeTheReap.test_the_agy_run_signals_its_group_while_the_leader_is_unreaped"
+        ],
+    ),
+    (
+        "fallback leader reaped before its group is signalled",
+        "scripts/review/gemini-review-run.py",
+        "    _exited(proc, None)\n",
+        "    proc.wait()\n",
+        [
+            T
+            + "A11cTheGroupIsSignalledOnlyBeforeTheReap.test_the_fallback_run_signals_its_group_while_the_leader_is_unreaped"
+        ],
     ),
 ]
 

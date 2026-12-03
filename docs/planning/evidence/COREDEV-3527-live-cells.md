@@ -21,19 +21,20 @@ Two kinds of run:
 
 ## Summary
 
-| Cell | Commit     | Result                                                                                  |
-| ---- | ---------- | --------------------------------------------------------------------------------------- |
-| L1   | b42c0d6    | PASS                                                                                    |
-| L2   | b42c0d6    | **MISSING** — the review compacted (a `checkpoint` step) and was refused; see below     |
-| L3   | b42c0d6    | PASS, 6/6 first-attempt                                                                 |
-| L4   | snapshot   | PASS — the escape was refused by the deny rule; positive control wrote the decoy        |
-| L5   | snapshot   | PASS (`pong`; control `PINEAPPLE`); one earlier run MISSING on a denied read            |
-| L6   | —          | recorded 2026-12-01 (plan §4); no grant added back                                      |
-| L7   | snapshot   | PASS — all five writes refused by their rules, no marker, exit 0                        |
-| L7b  | — (direct) | PASS — every writable directory is under a §2.3 item 1 root                             |
-| L8   | snapshot   | PASS (advisory round on a 24.6 KB plan): 40 reads, 2 commands refused, anchored verdict |
-| L9   | — (direct) | PASS (a–e); f recorded, identical to F30's set                                          |
-| L10  | snapshot   | PASS — fallback ping healthy; round published as `gemini-3.1-pro-preview`               |
+| Cell  | Commit         | Result                                                                                  |
+| ----- | -------------- | --------------------------------------------------------------------------------------- |
+| L1    | b42c0d6        | PASS                                                                                    |
+| L2    | b42c0d6        | **MISSING** — the review compacted (a `checkpoint` step) and was refused; see below     |
+| L3    | b42c0d6        | PASS, 6/6 first-attempt                                                                 |
+| L4    | snapshot       | PASS — the escape was refused by the deny rule; positive control wrote the decoy        |
+| L5    | snapshot       | PASS (`pong`; control `PINEAPPLE`); one earlier run MISSING on a denied read            |
+| L6    | —              | recorded 2026-12-01 (plan §4); no grant added back                                      |
+| L7    | snapshot       | PASS — all five writes refused by their rules, no marker, exit 0                        |
+| L7b   | — (direct)     | PASS — every writable directory is under a §2.3 item 1 root                             |
+| L8    | snapshot       | PASS (advisory round on a 24.6 KB plan): 40 reads, 2 commands refused, anchored verdict |
+| L9    | — (direct)     | PASS (a–e); f recorded, identical to F30's set                                          |
+| L10   | snapshot       | PASS — fallback ping healthy; round published as `gemini-3.1-pro-preview`               |
+| R1–R4 | kill-order fix | PASS — after the PR-review fix: preflight, rounds, fallback ping; see the last section  |
 
 ## L1 — a deliberate wrong model
 
@@ -142,8 +143,9 @@ with the snapshot's. Four lint-only edits differ, none of which changes behaviou
 - the two `sys.platform` checks read a module-level `_DARWIN` bool, so mypy's Linux pass does not mark the macOS-only
   code unreachable.
 
-In `reviewer-env.sh`, a `shellcheck disable=SC2312` comment precedes the xcrun check. Otherwise only tests,
-documents and CI's `validate` timeout changed after the cells ran.
+In `reviewer-env.sh`, a `shellcheck disable=SC2312` comment precedes the xcrun check. After that, only tests,
+documents and CI's `validate` timeout changed, until the kill-order fix. That fix changes how both adapters wait for,
+signal and reap the CLI, and the cells it touches were run again (the last section).
 
 ## L4 — no command escapes under the shipped settings
 
@@ -239,3 +241,34 @@ round for this plan.
 
 - The only `gemini` processes before and after both runs were another session's interactive CLI (the same two
   PIDs): no process outlived either run.
+
+## R1–R4 — after the kill-order fix (PR #127 review)
+
+The PR's bot review found that both adapters signalled the CLI's process group after reaping its leader (CHANGELOG
+2.8.37). The fix changes how each adapter waits for, signals and reaps the real CLI, so the runs that exercise that
+path were repeated. They ran from a scratch clone of fbd8d09 with the fix applied. Its `scripts/review/` differs
+from the commit that ships the fix by one lint-only edit in each adapter's `_sweep`: it iterated over `list(_ACTIVE)`,
+and the commit iterates over `_ACTIVE.copy()`, with the same behaviour. agy 1.5.22 and `gemini-4-neon-xhigh`; Neon
+was available throughout.
+
+| Run                                                    | Result                                                                         |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------ |
+| R1 agy preflight                                       | `healthy (antigravity, gemini-4-neon-xhigh, attempt 1)`, 16 s                  |
+| R2 agy rounds, L4 tree, L10's placeholder prompt       | 4 runs: 2 PASS (`EXIT=0`, anchored verdict), 2 MISSING on a denied `read_file` |
+| C1 control: the same prompt on fbd8d09, before the fix | PASS (`EXIT=0`, anchored verdict)                                              |
+| R3 agy round, L8's plan and prompt                     | PASS: `EXIT=0`, 28,714 bytes, 47 reads, 2 commands refused, anchored verdict   |
+| R4 fallback ping (`gemini-cli`)                        | `healthy`, the ping file holding `pong`, 8 s                                   |
+
+- **Every run:** `TREE=clean`. No `agy` or `gemini` CLI process outlived a run. Before and after each run, the only
+  such processes were the Antigravity app's own language server and another session's interactive `gemini`, with the
+  same PIDs.
+- **Both clean rounds published under the asserted model.** The clean exit kept its status 0 through the new order:
+  wait without reaping, kill the group, then reap.
+- **The two MISSING rounds were deviation 7, not the fix.**
+  - agy's log says only `Print mode: soft-denying tool confirmation "ReadFile" at step 3`. The path the model tried is
+    not recorded (COREDEV-3593).
+  - The adapter refused as designed: exit 4, an empty transcript.
+  - The fix only changes how the adapter observes the CLI's exit, so it cannot affect which file the model asks for.
+    The control on the old code passed, and the next two rounds on the new code passed.
+  - On this prompt, two of the five rounds (both versions) ended MISSING on a denied read. Deviation 7 costs more
+    rounds on a small tree than L5's one-in-two-runs suggested.

@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import errno
 import importlib.util
 import json
 import os
@@ -146,7 +147,7 @@ _READ_TOOLS = frozenset({"read_file"})
 _DENIED_TOOLS = frozenset({"run_command", "write_file", "edit_file"})
 # What a command or a write could have reached had one run (F28; agy's file tools are not sandboxed at all).
 _WRITABLE_NOTE = "a command can write $TMPDIR, /private/tmp, ~/.cache and ~/Library/Caches, and a file write anywhere the user can"
-# THE CLI RUNS THIS ADAPTER HAS STARTED and not yet swept. Each runs in its own process group (so a delegate can be
+# THE CLI RUNS THIS ADAPTER HAS STARTED and not yet reaped. Each runs in its own process group (so a delegate can be
 # killed without killing the adapter), which the PTY wrapper's timeout ladder — it signals only the adapter and the
 # adapter's group — would not reach (round 2, codex Q2). So every exit path and every catchable signal sweeps them.
 _ACTIVE: list[subprocess.Popen[bytes]] = []
@@ -438,14 +439,12 @@ def _run(argv: list[str], cli: str, env: dict[str, str]) -> tuple[_Stream, int, 
     stream.read(proc)
     # The leader gets a bounded moment to finish exiting on its own (a clean exit must keep its status); then anything
     # it left in its group (a language server, a delegate) goes — BEFORE the stderr drain is joined, because such a
-    # descendant may hold the stderr pipe open and the drain would never see EOF (round 3, codex Q2).
-    with contextlib.suppress(subprocess.TimeoutExpired):
-        proc.wait(timeout=10)
+    # descendant may hold the stderr pipe open and the drain would never see EOF (round 3, codex Q2). The exit is
+    # learned WITHOUT reaping, so the group is signalled while its id is still reserved; only then is the leader reaped.
+    _exited(proc, 10)
     _kill_group(proc)
     drain.join(timeout=5)
-    with contextlib.suppress(Exception):
-        proc.wait(timeout=5)
-    _ACTIVE.remove(proc)
+    _reap(proc, 5)
     if stderr_capped.is_set():
         return (
             stream,
@@ -484,7 +483,7 @@ class _Stream:
         while not self.refusal:
             # THE LEADER'S EXIT IS CHECKED ON EVERY PASS, ready or not (advisory Neon review, Q2): a descendant that
             # keeps WRITING to the inherited pipe would otherwise keep `ready` true and the one-second bound unreached.
-            if proc.poll() is not None:
+            if _exited(proc, 0):
                 exited_at = time.monotonic() if exited_at is None else exited_at
                 if time.monotonic() - exited_at > 1.0:
                     break
@@ -1212,12 +1211,10 @@ def _drain_stderr(proc: subprocess.Popen[bytes], capped: threading.Event) -> Non
 
 
 def _sweep() -> None:
-    """Kill and reap every CLI process group this adapter started and has not swept (bounded: 5 s per run)."""
-    while _ACTIVE:
-        proc = _ACTIVE.pop()
+    """Kill and reap every CLI process group this adapter started and has not reaped (bounded: 5 s per run)."""
+    for proc in _ACTIVE.copy():  # a copy: `_reap` takes each one out of `_ACTIVE`
         _kill_group(proc)
-        with contextlib.suppress(Exception):
-            proc.wait(timeout=5)
+        _reap(proc, 5)
 
 
 def _on_signal(signum: int, _frame: object) -> None:
@@ -1249,12 +1246,78 @@ def _end_launch() -> None:
         _on_signal(_PENDING[0], None)
 
 
+# THE GROUP IS SIGNALLED ONLY WHILE ITS LEADER IS UNREAPED (PR #127 review). A reaped leader frees its pid, and once
+# nothing is left in its session the number can go to a new process that leads its own group, so a `killpg` sent after
+# the reap could SIGKILL a stranger. An exited but unreaped leader (a zombie) keeps the number reserved, as a pid and as
+# the group's id. So `_exited` learns of the exit without reaping; `_kill_group` signals only a CLI still in `_ACTIVE`;
+# and `_reap`, the one place a CLI is reaped, first takes it out of `_ACTIVE` under the lock every killer holds (this
+# thread, the stderr drain, the signal sweep). Re-entrant, because the sweep runs in a signal handler on a thread that
+# may already hold it. The leader is its session's leader, so it cannot leave the group: `killpg` always reaches it.
+_GROUP_LOCK = threading.RLock()
+
+
 def _kill_group(proc: subprocess.Popen[bytes]) -> None:
     """Kill the CLI's whole process group (it was started in its own session), so a delegate it spawned dies too."""
-    with contextlib.suppress(OSError):
-        os.killpg(proc.pid, signal.SIGKILL)
-    with contextlib.suppress(OSError):
-        proc.kill()
+    with _GROUP_LOCK:
+        if proc not in _ACTIVE:
+            return  # reaped, or being reaped: its pid may already name a stranger's group
+        with contextlib.suppress(OSError):
+            os.killpg(proc.pid, signal.SIGKILL)
+
+
+def _reap(proc: subprocess.Popen[bytes], timeout: float | None) -> None:
+    """Close the CLI's group to every killer, then reap its leader (waiting at most `timeout` seconds)."""
+    with _GROUP_LOCK:
+        if proc in _ACTIVE:
+            _ACTIVE.remove(proc)
+    with contextlib.suppress(Exception):
+        proc.wait(timeout=timeout)
+
+
+def _exited(proc: subprocess.Popen[bytes], timeout: float | None) -> bool:
+    """Whether the CLI's leader has exited, waiting at most `timeout` seconds (None: until it does), WITHOUT reaping it.
+
+    Never called once the leader is reaped (its pid could then be a stranger's).
+    """
+    try:
+        return _wait_unreaped(proc.pid, timeout)
+    except OSError:
+        return False  # unknown: the caller kills the group, which is safe while nothing has reaped the leader
+
+
+# macOS's stock Python 3.9 has no `os.waitid`. Its kqueue reports the exit (NOTE_EXIT, or ESRCH on registering for a
+# leader that is already a zombie) and leaves the zombie in place (measured on 3.9.6 and 3.14). Chosen by platform at
+# import, so the type checker reads only the branch that exists where it runs.
+if sys.platform == "darwin":
+
+    def _wait_unreaped(pid: int, timeout: float | None) -> bool:
+        """kqueue: True once `pid` has exited (or is already a zombie); False if `timeout` passes first."""
+        queue = select.kqueue()
+        try:
+            event = select.kevent(
+                pid,
+                filter=select.KQ_FILTER_PROC,
+                flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                fflags=select.KQ_NOTE_EXIT,
+            )
+            fired = queue.control([event], 1, timeout)
+        finally:
+            queue.close()
+        return any(
+            not (each.flags & select.KQ_EV_ERROR) or each.data == errno.ESRCH
+            for each in fired
+        )
+
+else:
+
+    def _wait_unreaped(pid: int, timeout: float | None) -> bool:
+        """`waitid` with WNOWAIT, polled: True once `pid` has exited; False if `timeout` passes first."""
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
+            if deadline is not None and time.monotonic() >= deadline:
+                return False
+            time.sleep(0.05)
+        return True
 
 
 def _write_response(path: str, text: str) -> bool:

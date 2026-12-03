@@ -817,9 +817,10 @@ class G8NothingTheCliLoadsResolvesFromTheCheckout(_StubGemini, unittest.TestCase
                 )
 
     # The stand-in CLI carries a `pid` since COREDEV-3527 round 13: the adapter now stops the CLI's whole process
-    # GROUP (`_kill_group`: `os.killpg(proc.pid, SIGKILL)`, then `proc.kill()`). The pid is a real, bounded `sleep`
-    # started in its own session — never 0 or a guess, which `killpg` would turn on the test runner's own group or a
-    # stranger's — and it is reaped (killed if still alive) before the probe exits, whatever the drain did.
+    # GROUP (`_kill_group`: `os.killpg(proc.pid, SIGKILL)`). The pid is a real, bounded `sleep` started in its own
+    # session — never 0 or a guess, which `killpg` would turn on the test runner's own group or a stranger's — and it
+    # is reaped (killed if still alive) before the probe exits, whatever the drain did. It is TRACKED (`_ACTIVE`):
+    # since PR #127's review the adapter signals only a CLI it has started and not yet reaped.
     DRAIN_PROBE = (
         "import importlib.util, json, os, subprocess, sys, threading\n"
         "spec = importlib.util.spec_from_file_location('adapter', sys.argv[1])\n"
@@ -838,10 +839,8 @@ class G8NothingTheCliLoadsResolvesFromTheCheckout(_StubGemini, unittest.TestCase
         "    def __init__(self):\n"
         "        self.stderr = os.fdopen(source_read, 'rb')\n"
         "        self.pid = group.pid\n"
-        "        self.killed = False\n"
-        "    def kill(self):\n"
-        "        self.killed = True\n"
         "cli = Cli()\n"
+        "adapter._ACTIVE.append(cli)\n"
         "try:\n"
         "    adapter._drain_stderr(cli, threading.Event())\n"
         "    try:\n"
@@ -853,15 +852,17 @@ class G8NothingTheCliLoadsResolvesFromTheCheckout(_StubGemini, unittest.TestCase
         "        group.kill()\n"
         "        group.wait(timeout=10)\n"
         "os.dup2(saved, 2)\n"
-        "print(json.dumps({'killed': cli.killed, 'group': status}))\n"
+        "print(json.dumps({'group': status}))\n"
     )
 
     def test_an_unwritable_diagnostics_file_stops_the_cli_rather_than_the_drain(self):
         """A failed write must not end the drain silently: the CLI would block on a full pipe (PR #124, Gemini).
 
         MIGRATED (COREDEV-3527 round 13): the adapter stops the CLI through `_kill_group`, which signals `proc.pid`'s
-        process group before `proc.kill()`, so the stand-in now has a real pid (see `DRAIN_PROBE`), and the cell also
-        asserts that group died of SIGKILL — the drain stopping the CLI is the property, and the group is the CLI now.
+        process group, so the stand-in has a real pid (see `DRAIN_PROBE`), and the cell asserts that group died of
+        SIGKILL — the drain stopping the CLI is the property, and the group is the CLI. MIGRATED AGAIN (PR #127 review):
+        the leader-only `proc.kill()` is gone (its `poll()` reaps, and the group is signalled only before the reap; a
+        session leader cannot leave its group, so `killpg` reaches it), so the cell no longer asserts that call.
         """
         result = subprocess.run(
             [sys.executable, "-c", self.DRAIN_PROBE, str(ADAPTER)],
@@ -874,7 +875,7 @@ class G8NothingTheCliLoadsResolvesFromTheCheckout(_StubGemini, unittest.TestCase
         )
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(
-            {"killed": True, "group": -signal.SIGKILL},
+            {"group": -signal.SIGKILL},
             json.loads(result.stdout.splitlines()[-1]),
         )
 

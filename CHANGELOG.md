@@ -133,18 +133,31 @@ from the host app's `MAJOR.MINORRELEASE.YYMMBB` scheme in `docs/VERSIONING.md`).
 - **mypy on Linux:** `antigravity-location.py` and `test_antigravity_arm.py` read the platform from a module-level
   bool. mypy evaluates an inline `sys.platform` comparison for the platform it runs on, so CI's Linux pass marked the
   macOS-only code unreachable.
+- **Both adapters signal the CLI's process group only before reaping its leader** (PR #127 review). Previously,
+  each adapter reaped the leader and then sent `killpg`. Once the leader is reaped its pid is free. With nothing
+  left in its session, that number can go to a new process that leads its own group, and a late `killpg` would then
+  SIGKILL that stranger. The agy reader's `poll()` reaped about a second before the kill on every clean round, and
+  the stderr drain and the signal sweep could signal after the reap.
+  - Now each adapter learns of the exit without reaping: kqueue `NOTE_EXIT` on macOS, where the stock 3.9 has no
+    `os.waitid`, and `waitid(WNOWAIT)` elsewhere. It then kills the group and only then reaps, through one `_reap`.
+    `_reap` first takes the CLI out of `_ACTIVE`, under the lock every killer holds.
+  - `_kill_group` signals only a CLI still in `_ACTIVE`, and no longer calls `proc.kill()`, whose `poll()` reaps.
+  - A clean exit keeps its status.
+  - Plan §2.2 item 11 had accepted this residue on the premise that no wait without a reap existed at the 3.9
+    floor. That premise was incomplete, because kqueue is such a wait.
 
 ### Tests
 
 - **New `scripts/tests/test_antigravity_arm.py`** (stub-driven, hermetic: its HOME is the fixture and the
   harness cells run a copy of the plugin's `scripts/` inside it) and **`mutate_antigravity_arm.py`**
-  (218 rows, each killed). `mutate_gemini_cli_arm.py` grows to 78 rows; both tables start with a
+  (237 rows, each killed). `mutate_gemini_cli_arm.py` grows to 78 rows; both tables start with a
   BASELINE step.
 - Seven existing suites pin `UNLEASHED_GEMINI_BACKEND=gemini-cli`, read `FALLBACK_MODEL`, follow the
   adapters' `--response` channel and the two `pty-capture.py` passes, and place a fail-loud decoy `agy`
   outside every reviewer-writable root. `test_agy_recipe_gate` exempts exactly the adapter's CLI-name
   line; `test_doc_gates` widens its model-id and label patterns.
-- **Live cells** L1–L10 (plan §4) are recorded in `docs/planning/evidence/COREDEV-3527-live-cells.md`.
+- **Live cells** L1–L10 (plan §4) are recorded in `docs/planning/evidence/COREDEV-3527-live-cells.md`, with R1–R4
+  repeating the CLI-lifecycle runs on the kill-order fix.
 
 ## [2.8.36] — 2026-10-14
 

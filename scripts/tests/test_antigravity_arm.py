@@ -6783,5 +6783,234 @@ class A11bTheLeaderExitSweep(_Fixture):
         self.assertLess(time.monotonic() - started, 30)
 
 
+class A11cTheGroupIsSignalledOnlyBeforeTheReap(_Fixture):
+    """PR #127 review (Gemini; upheld by an adversarial check): once the leader is reaped its pid is free, and with
+    nothing left in its session the number can go to a new process that leads its own group — a later `killpg` would
+    SIGKILL that stranger. Each adapter learns of the exit WITHOUT reaping (a zombie keeps the number reserved), signals
+    the group, and only then reaps; no killer signals a group once its reap has begun.
+
+    Driven in a child interpreter whose `os.killpg` records, at each call, whether the leader is still unreaped:
+    `kill(pid, 0)` succeeds for a live process or a zombie and fails once it is reaped. Every launched process is a
+    real, bounded one in its own session (never a made-up pid: `killpg` on a bogus group could reach a stranger).
+    """
+
+    ADAPTERS = ("antigravity-review-run.py", "gemini-review-run.py")
+
+    # argv: adapter path, then "native" or "waitid" (load the non-kqueue definition, where this Python has os.waitid).
+    HEAD = """
+import importlib.util, json, os, subprocess, sys, threading, time
+spec = importlib.util.spec_from_file_location("adapter", sys.argv[1])
+adapter = importlib.util.module_from_spec(spec)
+saved = sys.platform
+if sys.argv[2] == "waitid":
+    sys.platform = "linux"
+spec.loader.exec_module(adapter)
+sys.platform = saved
+calls = []
+real_killpg = os.killpg
+def unreaped(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+def spy(pgid, signum):
+    calls.append(unreaped(pgid))
+    return real_killpg(pgid, signum)
+os.killpg = spy
+def bounded(argv):
+    return subprocess.Popen(argv, start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL)
+"""
+
+    def probe(
+        self,
+        body: str,
+        adapter: str,
+        variant: str = "native",
+        *argv: str,
+        cwd: Path | None = None,
+        env: dict | None = None,
+    ) -> dict:
+        run = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-B",
+                "-c",
+                self.HEAD + body,
+                str(REVIEW / adapter),
+                variant,
+                *argv,
+            ],
+            cwd=cwd,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+        lines = run.stdout.strip().splitlines()
+        self.assertTrue(lines, f"the probe printed nothing: {run.stderr[-800:]}")
+        result: dict = json.loads(lines[-1])
+        return result
+
+    def variants(self) -> tuple:
+        # The non-kqueue branch also runs on macOS wherever this Python has `os.waitid` (3.13 and later).
+        return ("native", "waitid") if hasattr(os, "waitid") else ("native",)
+
+    def test_the_agy_run_signals_its_group_while_the_leader_is_unreaped(self) -> None:
+        """The leader exits at once and a descendant holds stdout, so the reader sees the exit before EOF: neither the
+        reader nor the bounded wait may reap before the group is signalled, and the clean status survives.
+        """
+        body = """
+stream, status, problem = adapter._run(["sh", "-c", "sleep 3 & exit 0"], "/bin/sh", dict(os.environ))
+print(json.dumps({"status": status, "calls": calls, "active": len(adapter._ACTIVE)}))
+"""
+        for variant in self.variants():
+            with self.subTest(variant=variant):
+                out = self.probe(body, "antigravity-review-run.py", variant)
+                self.assertEqual(0, out["status"], out)
+                self.assertTrue(out["calls"], f"the group was never signalled: {out}")
+                self.assertTrue(
+                    all(out["calls"]),
+                    f"the group was signalled after its leader was reaped: {out}",
+                )
+                self.assertEqual(0, out["active"], out)
+
+    def test_the_fallback_run_signals_its_group_while_the_leader_is_unreaped(
+        self,
+    ) -> None:
+        """The `gemini` CLI's real launch path: the leader is waited for without being reaped, then its group (a
+        detached `sleep`) is signalled, then it is reaped. The empty output then refuses the round, which is fine.
+        """
+        stubs = self.root / "gemini-bin"
+        stubs.mkdir()
+        gemini = stubs / "gemini"
+        gemini.write_text(
+            "#!/bin/sh\nsleep 3 </dev/null >/dev/null 2>&1 &\nexit 0\n",
+            encoding="utf-8",
+        )
+        gemini.chmod(0o755)
+        tree = self.root / "probe-tree"
+        tree.mkdir()
+        (self.root / ".env").write_text("", encoding="utf-8")
+        diag = self.root / "fallback.diag"
+        body = """
+sys.argv = ["gemini-review-run.py", "--model", "m", "--policy", sys.argv[3], "--diagnostics", sys.argv[4],
+            "--response", sys.argv[4] + ".response", "--", "Read and follow x"]
+rc = adapter.main()
+print(json.dumps({"rc": rc, "calls": calls, "active": len(adapter._ACTIVE)}), file=sys.__stdout__, flush=True)
+"""
+        for variant in self.variants():
+            with self.subTest(variant=variant):
+                diag.unlink(missing_ok=True)
+                out = self.probe(
+                    body,
+                    "gemini-review-run.py",
+                    variant,
+                    str(REVIEW / "gemini-review-policy.toml"),
+                    str(diag),
+                    cwd=tree,
+                    env=dict(self.env(), PATH=f"{stubs}:{self.path}"),
+                )
+                why = (
+                    diag.read_text(encoding="utf-8", errors="replace")[-600:]
+                    if diag.exists()
+                    else ""
+                )
+                self.assertTrue(
+                    out["calls"], f"the group was never signalled: {out} {why}"
+                )
+                self.assertTrue(
+                    all(out["calls"]),
+                    f"the group was signalled after its leader was reaped: {out}",
+                )
+                self.assertEqual(0, out["active"], out)
+
+    def test_a_reap_waits_for_a_kill_already_in_progress(self) -> None:
+        """The stderr drain's kill holds the lock: a reap that starts meanwhile must wait until the signal is sent."""
+        body = """
+leader = bounded(["sleep", "0.2"])
+adapter._ACTIVE.append(leader)
+time.sleep(0.6)
+entered, go = threading.Event(), threading.Event()
+def held(pgid, signum):
+    entered.set()
+    go.wait(5)
+    return spy(pgid, signum)
+os.killpg = held
+killer = threading.Thread(target=adapter._kill_group, args=(leader,))
+killer.start()
+entered.wait(5)
+reaper = threading.Thread(target=adapter._reap, args=(leader, 5))
+reaper.start()
+reaper.join(1.0)
+go.set()
+killer.join(5)
+reaper.join(5)
+print(json.dumps({"calls": calls, "status": leader.returncode}))
+"""
+        for adapter in self.ADAPTERS:
+            with self.subTest(adapter=adapter):
+                out = self.probe(body, adapter)
+                self.assertEqual(
+                    [True], out["calls"], f"the reap overtook the kill: {out}"
+                )
+                self.assertEqual(0, out["status"], out)
+
+    def test_no_group_is_signalled_once_its_reap_has_begun(self) -> None:
+        """A late killer (the drain) and the end-of-run sweep find the reaped CLI gone and signal nothing."""
+        body = """
+leader = bounded(["sleep", "0.2"])
+adapter._ACTIVE.append(leader)
+adapter._exited(leader, 5)
+adapter._kill_group(leader)
+adapter._reap(leader, 5)
+before = len(calls)
+adapter._kill_group(leader)
+adapter._sweep()
+print(json.dumps({"calls": calls, "late": len(calls) - before, "status": leader.returncode}))
+"""
+        for adapter in self.ADAPTERS:
+            with self.subTest(adapter=adapter):
+                out = self.probe(body, adapter)
+                self.assertEqual([True], out["calls"], out)
+                self.assertEqual(0, out["late"], out)
+                self.assertEqual(0, out["status"], out)
+
+    def test_the_exit_is_learned_without_reaping(self) -> None:
+        """`_exited` times out on a running leader, reports an exit (also one that happened before it asked: kqueue's
+        ESRCH for a zombie) and leaves the leader unreaped, so its own status is still there to collect.
+        """
+        body = """
+out = {}
+running = bounded(["sleep", "5"])
+started = time.monotonic()
+out["running"] = adapter._exited(running, 0.3)
+out["waited"] = time.monotonic() - started
+running.kill()
+running.wait(5)
+quick = bounded(["sh", "-c", "sleep 0.3; exit 3"])
+out["exits"] = adapter._exited(quick, 5)
+out["unreaped"] = quick.returncode is None and unreaped(quick.pid)
+time.sleep(0.2)
+out["zombie"] = adapter._exited(quick, 0)
+out["status"] = quick.wait(5)
+print(json.dumps(out))
+"""
+        for adapter in self.ADAPTERS:
+            for variant in self.variants():
+                with self.subTest(adapter=adapter, variant=variant):
+                    out = self.probe(body, adapter, variant)
+                    self.assertFalse(out["running"], out)
+                    self.assertGreaterEqual(out["waited"], 0.25, out)
+                    self.assertLess(out["waited"], 3, out)
+                    self.assertTrue(out["exits"], out)
+                    self.assertTrue(out["unreaped"], out)
+                    self.assertTrue(out["zombie"], out)
+                    self.assertEqual(3, out["status"], out)
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()
