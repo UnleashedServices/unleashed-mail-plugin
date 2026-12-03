@@ -2275,6 +2275,13 @@ MUTANTS: list[tuple] = [
 # `_re_under`'s case fold runs on Darwin only. A row whose every cell the platform SKIPS (a case-sensitive volume, no
 # zsh) is found by the baseline instead. Every row runs on macOS with Python 3.13 or later and HOME on a
 # case-insensitive volume (the APFS default).
+#
+# KILLED THROUGH A STAND-IN, NOT DECLARED (the platform sweep of both tables, PR #127). On macOS two kinds of row are
+# killed only through a state macOS production never reaches: the waitid rows through their cells' forced Linux load,
+# and the two "SIGCHLD left as inherited" rows through their cells' "in-process" mode, the only way macOS reaches the
+# auto-reap an inherited SIG_IGN gives on Linux (on macOS `_reap_only_here` is defence in depth). The code each guards
+# runs in production on Linux, where the inherited mode kills the SIGCHLD rows on the production path. Declaring them
+# Linux-only would leave no platform that runs the whole table.
 NEEDS: dict[str, str] = {
     **dict.fromkeys(
         (

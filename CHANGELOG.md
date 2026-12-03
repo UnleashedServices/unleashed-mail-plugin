@@ -167,7 +167,9 @@ from the host app's `MAJOR.MINORRELEASE.YYMMBB` scheme in `docs/VERSIONING.md`).
   declared in the table's `NEEDS` (the kqueue waits and the case fold run on macOS only, the `waitid` waits need
   `os.waitid`), or one whose every cell was skipped (the case-alias cell needs HOME on a case-insensitive
   volume). A selected name that names no row is refused. Every row of both tables runs on macOS with Python 3.13
-  or later and HOME on a case-insensitive volume (the APFS default).
+  or later and HOME on a case-insensitive volume (the APFS default). There the `waitid` rows and the two SIGCHLD
+  rows are killed through a stand-in for Linux (a forced Linux load, a SIG_IGN set in the process); the code they
+  guard runs in production on Linux.
 - Seven existing suites pin `UNLEASHED_GEMINI_BACKEND=gemini-cli`, read `FALLBACK_MODEL`, follow the
   adapters' `--response` channel and the two `pty-capture.py` passes, and place a fail-loud decoy `agy`
   outside every reviewer-writable root. `test_agy_recipe_gate` exempts exactly the adapter's CLI-name
