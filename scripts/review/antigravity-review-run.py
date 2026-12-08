@@ -52,7 +52,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -76,7 +76,17 @@ _SETTINGS = '{"toolPermission":"proceed-in-sandbox","permissions":{"deny":["comm
 _PERMISSION_MODE = "proceed-in-sandbox"
 # How the CLI logs exactly that rule set (F29, F31). It is the RAW rule strings, not their parse (F31: an unparsable
 # entry is logged here verbatim, and the probe draws no warning), so this pins what was asked for, not that it holds.
-_PERMISSIONS_LOGGED = "&{Allow:[] Deny:[command(*) write_file(*)] Ask:[]}"
+# A CLOSED SET of two WHOLE strings, each measured (COREDEV-3641 §2.1), compared by EQUALITY: never a prefix, a pattern
+# or a parse. The CLI prints its permissions struct with Go's `%+v`, every field in the struct's own order (G3, G21),
+# so another field, another value or another order is another struct, whose meaning is unmeasured. `V2Migrated:true`
+# was never measured and refuses. It stays a TUPLE, annotated so mypy rejects a str: `in` on one joined string is a
+# substring test, and a comma lost between the two literals would join them into one.
+_PERMISSIONS_LOGGED: Final[tuple[str, str]] = (
+    # Form A, measured on 1.5.21 and 1.5.22 (F29, F31).
+    "&{Allow:[] Deny:[command(*) write_file(*)] Ask:[]}",
+    # Form B, measured on 1.5.26 (COREDEV-3641 G5, G13-G16): the struct's fourth field, printed at its zero value.
+    "&{Allow:[] Deny:[command(*) write_file(*)] Ask:[] V2Migrated:false}",
+)
 # What a rule-denied call's error IS (F29-F31), matched WHOLE: agy's permission checker writes this exact sentence,
 # quoting the reviewer's command or path inside it, so a substring test could be met by a command whose own text holds
 # the phrase and whose failure repeats it (final check). Per tool, the permission kinds its refusal may name: a
@@ -776,15 +786,60 @@ def _read_log(  # noqa: PLR0911, PLR0912, PLR0915 — one return per named refus
     if not settings:
         return {}, "the CLI log does not show the session's permission settings"
     for found in settings:
-        if found.group(2) != _PERMISSION_MODE or found.group(1) != _PERMISSIONS_LOGGED:
+        if (
+            found.group(2) != _PERMISSION_MODE
+            or found.group(1) not in _PERMISSIONS_LOGGED
+        ):
+            # Both accepted forms, read from the set itself; the reason stays one line.
+            forms = " or ".join(repr(form) for form in _PERMISSIONS_LOGGED)
             return {}, (
                 f"the session's permissions were {found.group(1)[:120]!r} / {found.group(2)[:40]!r}, not "
-                f"{_PERMISSION_MODE!r} with exactly {_PERMISSIONS_LOGGED!r} (no grants, every command denied)"
+                f"{_PERMISSION_MODE!r} with exactly {forms} (no grants; every command and every write denied); "
+                "only measured forms are accepted, so a CLI update that changes this line refuses every round "
+                "until the new form is measured"
             )
+    # THE GRANTS-V2 MIGRATION'S STATE (COREDEV-3641 §2.1, G4, G22). Form B is the raw rules too (G5), so it cannot show
+    # what a switched-on grants-v2 migration did to them, and that migration may switch on with no new version
+    # (inferred). Every measured 1.5.26 log, probes included, has the CLI's migration manager log both grants-v2 IDs as
+    # disabled, at start-up and again after sign-in; no 1.5.21 or 1.5.22 log names either ID. Those lines show only that
+    # THIS process skipped the migration, not that none has touched the stores. Keyed on the grants-v2 prefix, which
+    # leaves out the other IDs' migration lines every log carries (G22): any line of the family but the disabled one
+    # refuses (`is enabled`, `already has status …`, the manager's other formats, a new suffix), for either ID and under
+    # EITHER form, in the probe's log as in the review's.
+    migrations, problem = keyed(
+        "Migration [MIGRATION_ID_PERMISSION_GRANTS_V2",
+        r"Migration \[(MIGRATION_ID_PERMISSION_GRANTS_V2(?:_GE_CLEANUP)?)\] is disabled, skipping entirely",
+        "grants-v2 migration",
+    )
+    if problem:
+        return {}, problem
+    # Form B is accepted only beside both IDs' disabled lines, each ID at least once (one ID's lines do not stand in for
+    # the other's). ANY accepted settings line of form B (the set's second string) requires them: every record is read,
+    # never only the loop's last. Form A requires neither, so 1.5.21 and 1.5.22 logs stay valid. NOT guarded by
+    # `model`, unlike the project-grants check below: the probe's process logs these lines too, so a switched-on
+    # migration it logs stops the round before the review starts.
+    form_b = any(found.group(1) in _PERMISSIONS_LOGGED[1:] for found in settings)
+    disabled = {found.group(1) for found in migrations}
+    missing = [
+        identifier
+        for identifier in (
+            "MIGRATION_ID_PERMISSION_GRANTS_V2",
+            "MIGRATION_ID_PERMISSION_GRANTS_V2_GE_CLEANUP",
+        )
+        if identifier not in disabled
+    ]
+    if form_b and missing:
+        return {}, (
+            "the grants-v2 migration's state is unconfirmed: the session's permissions carry V2Migrated:false, and "
+            f"the CLI log has no disabled-migration line for {', '.join(missing)}"
+        )
     # A RULE THE CLI COULD NOT PARSE IS DROPPED, not rejected (F31: `permission_grant_store.go] ignoring invalid deny
-    # entry "<rule>": invalid grant string`, a W line in the REVIEW's log — the probe stops before rules are parsed).
-    # The settings line above is the RAW strings, so this is the only parse evidence a log carries. Anchored at the
-    # message start, glog-headed lines only, so a quoted copy (a monitor's reason quoting this plan) cannot trip it.
+    # entry "<rule>": invalid grant string`, a W line in the REVIEW's log; the probe still logs no such warning,
+    # COREDEV-3641 G5 and G16). The settings line above is the RAW strings, so this is the deny rules' parse evidence.
+    # It is no longer the only rule-parse evidence a log can carry: from 1.5.26 the probe validates `unsandboxed` rules
+    # and warns about them (G5), a warning the shipped settings never draw and nothing here asserts (COREDEV-3641 §6).
+    # Anchored at the message start, glog-headed lines only, so a quoted copy (a monitor's reason quoting this plan)
+    # cannot trip it.
     if every(r"ignoring invalid deny entry "):
         return (
             {},
