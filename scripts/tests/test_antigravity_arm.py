@@ -38,6 +38,9 @@ STUB = Path(__file__).resolve().parent / "fixtures" / "antigravity-stub.py"
 BASE = Path.home() / ".local" / "state" / "unleashed-mail-tests"
 SETTINGS = '{"toolPermission":"proceed-in-sandbox","permissions":{"deny":["command(*)","write_file(*)"]}}'
 DENIED = "&{Allow:[] Deny:[command(*) write_file(*)] Ask:[]}"
+# The same rules as the CLI 1.5.26 logs them (COREDEV-3641 G3, G5): `%+v` prints the struct's new fourth field, its
+# zero value included. Form B of the closed set; `DENIED` is form A.
+DENIED_1526 = "&{Allow:[] Deny:[command(*) write_file(*)] Ask:[] V2Migrated:false}"
 DENY_MESSAGE = 'permission check failed for command "ls": Permission denied for command(ls). Matches user-configured deny rule.'
 WRITE_DENY = 'permission check failed for write_file "x": Permission denied for write_file(x). Matches user-configured deny rule.'
 
@@ -86,6 +89,88 @@ def posture() -> list:
             "server_oauth",
             "applyAuthResult: email=someone@example.com, authMethod=consumer, quotaProject=",
         ),
+    ]
+
+
+# THE GRANTS-V2 MIGRATION (COREDEV-3641 G4, G22): every 1.5.26 log names both IDs, each as disabled, twice — at
+# start-up and again after sign-in — and no 1.5.21 or 1.5.22 log names either. Per-ID edits match the BRACKETED ID:
+# the bare V2 ID is a prefix of its GE-cleanup sibling's.
+GRANTS_V2 = (
+    "MIGRATION_ID_PERMISSION_GRANTS_V2",
+    "MIGRATION_ID_PERMISSION_GRANTS_V2_GE_CLEANUP",
+)
+# The measured lines just before each grants-v2 pair in every saved log (G22), in the real logs' order, in all three
+# of the migration manager's logged formats. The family's `keyed()` prefix is all that keeps them out of it, so a
+# prefix cut back to `Migration [`, `Migration [MIGRATION_ID_` or `Migration [MIGRATION_ID_P` selects one of them and
+# refuses the 1.5.26 base (the row `grants-v2 family keyed on every migration line`).
+MIGRATION_NEIGHBOURS = (
+    "Migration [MIGRATION_ID_SANITY_CHECK_PROJECT_URIS] is enabled",
+    "Migration [MIGRATION_ID_SANITY_CHECK_PROJECT_URIS] already has status MIGRATION_STATUS_COMPLETED, skipping",
+    "Migration [MIGRATION_ID_PLUGIN_ENABLEMENT] is enabled",
+    "Migration [MIGRATION_ID_PLUGIN_ENABLEMENT] already has status MIGRATION_STATUS_COMPLETED, skipping",
+    "Migration [MIGRATION_ID_SPLIT_SCIENCE_PLUGIN] is disabled, skipping entirely",
+)
+
+
+def grants_v2_disabled(identifier: str) -> str:
+    return glog("manager", f"Migration [{identifier}] is disabled, skipping entirely")
+
+
+def posture_1526() -> list:
+    """`posture()` as the CLI 1.5.26 logs it (COREDEV-3641 G4, G5, G22): form B, version 1.5.26, and per grants-v2 ID
+    a start-up and a re-check disabled line, the start-up pair first, each pair after five measured neighbours.
+
+    All of them sit before the settings line: `posture()` writes that line before `applyAuthResult`, so no fixture
+    line is "after sign-in".
+    """
+    migrations: list[str] = []
+    for _check in ("start-up", "re-check after sign-in"):
+        migrations.extend(glog("manager", line) for line in MIGRATION_NEIGHBOURS)
+        migrations.extend(grants_v2_disabled(identifier) for identifier in GRANTS_V2)
+    return [
+        glog("server", "Language server version: 1.5.26"),
+        *migrations,
+        glog(
+            "cli_setting_manager",
+            "applyUserSettings: no shared config permissions from {CONFIG}",
+        ),
+        glog(
+            "server",
+            "Creating CLI server backend: product=antigravity workspaceDirs=[{CWD}] appDataDir=/x languageServer=true codeAssist=true",
+        ),
+        glog(
+            "cli_setting_manager",
+            f"CLI settings initialized: permissions={DENIED_1526}, toolPermission=proceed-in-sandbox",
+        ),
+        glog("hooks_manager", "loaded 2 named hooks from 1 hooks.json file(s)"),
+        glog("session", "Print mode: enabling terminal sandbox for this session"),
+        glog("printmode", "Print mode: applying agent mode plan"),
+        glog(
+            "server_oauth",
+            "applyAuthResult: email=someone@example.com, authMethod=consumer, quotaProject=",
+        ),
+    ]
+
+
+def grants_v2_lines(log: list, identifier: str) -> list:
+    """The indexes of `identifier`'s lines in `log`, matched by the bracketed ID."""
+    return [index for index, line in enumerate(log) if f"[{identifier}]" in line]
+
+
+def with_grants_v2_recheck(log: list, identifier: str, message: str) -> list:
+    """`log` with `identifier`'s RE-CHECK line (its second) replaced by `message`. Targeted by POSITION: an ID's two
+    lines are byte-identical in the fixture, and a needle would replace both."""
+    out = list(log)
+    out[grants_v2_lines(log, identifier)[1]] = glog("manager", message)
+    return out
+
+
+def without_grants_v2(log: list, *identifiers: str) -> list:
+    """`log` without any line of the given grants-v2 IDs (bracketed), the neighbour lines kept."""
+    return [
+        line
+        for line in log
+        if not any(f"[{identifier}]" in line for identifier in identifiers)
     ]
 
 
@@ -157,6 +242,16 @@ def good_case() -> dict:
             ],
         },
     }
+
+
+def good_case_1526() -> dict:
+    """`good_case()` with the 1.5.26 base in BOTH logs (COREDEV-3641): the probe and the review must name one version
+    (the adapter's version tie), so each 1.5.26 cell is refused for its own reason, never for the tie.
+    """
+    case = good_case()
+    for run in ("probe", "review"):
+        case[run]["log"] = [*posture_1526(), *case[run]["log"][len(posture()) :]]
+    return case
 
 
 _XCRUN_WARM: list[Path] = []
@@ -351,6 +446,24 @@ class _Fixture(unittest.TestCase):
         self.assertIn(f"GEMINI ARM FAILED [{model!r}]", diag)
         self.assertIn(reason, diag)
 
+    def assertGrantsV2Fixture(self, log: list, identifier: str, own: int) -> None:
+        """A per-ID grants-v2 cell's log (COREDEV-3641): the OTHER ID still holds its two disabled lines, and
+        `identifier` holds exactly `own` disabled lines (one where the cell keeps its start-up line; none, and no
+        other line either, where the cell removes the ID)."""
+        (other,) = (each for each in GRANTS_V2 if each != identifier)
+        self.assertEqual(2, log.count(grants_v2_disabled(other)), log)
+        self.assertEqual(own, log.count(grants_v2_disabled(identifier)), log)
+        if own == 0:
+            self.assertEqual([], grants_v2_lines(log, identifier), log)
+
+    def fresh_run(self) -> None:
+        """Between subTests: the adapter creates `.diag` and both CLI logs EXCLUSIVELY, and the stub APPENDS to its
+        calls log, so a subTest that inherits the previous one's files would read that subTest's refusal.
+        """
+        for suffix in (".diag", ".agylog", ".agylog.probe", ".response"):
+            Path(f"{self.leaf}{suffix}").unlink(missing_ok=True)
+        (self.stubs / "agy-stub-calls.jsonl").unlink(missing_ok=True)
+
 
 class A2NothingUnvalidatedReachesTheTranscript(_Fixture):
     """One condition per case, on an otherwise valid approving run (plan §4 A2; round 1, codex Q2)."""
@@ -372,12 +485,12 @@ class A2NothingUnvalidatedReachesTheTranscript(_Fixture):
             "the account email must not be copied into the diagnostics",
         )
 
-    def _review(self, mutate) -> None:
-        case = good_case()
+    def _review(self, mutate, case: dict | None = None) -> None:
+        case = good_case() if case is None else case
         mutate(case["review"])
         self.set_case(case)
 
-    def _log(self, old: str, new) -> None:
+    def _log(self, old: str, new, case: dict | None = None) -> None:
         def mutate(review):
             out = []
             for line in review["log"]:
@@ -389,7 +502,7 @@ class A2NothingUnvalidatedReachesTheTranscript(_Fixture):
                     out.append(line)
             review["log"] = out
 
-        self._review(mutate)
+        self._review(mutate, case)
 
     def test_a_resolve_line_naming_another_model(self) -> None:
         self._log(
@@ -586,6 +699,135 @@ class A2NothingUnvalidatedReachesTheTranscript(_Fixture):
         )
         self.assertRefused(
             "the session's permissions were '&{Allow:[] Deny:[command(rm)] Ask:[]}'"
+        )
+
+    # COREDEV-3641 (§2.1, §3 item 2): the CLI 1.5.26's settings line, form B, is accepted only as one WHOLE string.
+    # Each cell changes one thing on the 1.5.26 base (both logs, so the version tie holds) and is refused naming its
+    # logged line.
+    def _settings_1526(
+        self, permissions: str, mode: str = "proceed-in-sandbox"
+    ) -> None:
+        self._log(
+            "CLI settings initialized",
+            glog(
+                "cli_setting_manager",
+                f"CLI settings initialized: permissions={permissions}, toolPermission={mode}",
+            ),
+            good_case_1526(),
+        )
+
+    def test_logged_permissions_with_v2_migrated_true(self) -> None:
+        """Also the refusal text (§2.4): the corrected parenthetical and the operator's guidance, which neither the
+        logged value's echo nor the old text can produce."""
+        logged = "&{Allow:[] Deny:[command(*) write_file(*)] Ask:[] V2Migrated:true}"
+        self._settings_1526(logged)
+        self.assertRefused(f"the session's permissions were {logged!r}")
+        diag = self.diag()
+        self.assertIn("(no grants; every command and every write denied)", diag)
+        self.assertIn("until the new form is measured", diag)
+
+    def test_logged_permissions_with_a_field_after_v2_migrated(self) -> None:
+        logged = "&{Allow:[] Deny:[command(*) write_file(*)] Ask:[] V2Migrated:false Grants:[]}"
+        self._settings_1526(logged)
+        self.assertRefused(f"the session's permissions were {logged!r}")
+
+    def test_logged_permissions_with_another_fourth_field(self) -> None:
+        logged = "&{Allow:[] Deny:[command(*) write_file(*)] Ask:[] Migrated:false}"
+        self._settings_1526(logged)
+        self.assertRefused(f"the session's permissions were {logged!r}")
+
+    def test_logged_permissions_with_v2_migrated_out_of_order(self) -> None:
+        """A reordered line is another struct: Go prints the fields in the struct's own order (COREDEV-3641 G21)."""
+        logged = "&{Allow:[] Deny:[command(*) write_file(*)] V2Migrated:false Ask:[]}"
+        self._settings_1526(logged)
+        self.assertRefused(f"the session's permissions were {logged!r}")
+
+    def test_logged_1_5_26_permissions_with_another_deny_list(self) -> None:
+        logged = "&{Allow:[] Deny:[command(rm)] Ask:[] V2Migrated:false}"
+        self._settings_1526(logged)
+        self.assertRefused(f"the session's permissions were {logged!r}")
+
+    def test_logged_1_5_26_permissions_not_proceed_in_sandbox(self) -> None:
+        """The MODE half of the echo is asserted: the prefix alone is met by the probe refusing form B itself."""
+        self._settings_1526(DENIED_1526, "request-review")
+        self.assertRefused(
+            f"the session's permissions were {DENIED_1526!r} / 'request-review'"
+        )
+
+    # COREDEV-3641 (§2.1, G4, G22): the grants-v2 migration family. Any of its lines but the disabled one refuses, for
+    # either ID and under either form, and form B needs each ID's disabled line. Every subTest starts from fresh files.
+    def _recheck_1526(self, identifier: str, message: str) -> None:
+        """The 1.5.26 base with `identifier`'s re-check line in the review's log replaced by `message`; its start-up
+        line stays disabled, so presence holds."""
+
+        def mutate(review):
+            review["log"] = with_grants_v2_recheck(review["log"], identifier, message)
+            self.assertGrantsV2Fixture(review["log"], identifier, 1)
+
+        self._review(mutate, good_case_1526())
+
+    def _missing_1526(self, identifier: str) -> None:
+        """The 1.5.26 base without `identifier`'s two lines in the review's log; the other ID keeps both of its."""
+
+        def mutate(review):
+            review["log"] = without_grants_v2(review["log"], identifier)
+            self.assertGrantsV2Fixture(review["log"], identifier, 0)
+
+        self._review(mutate, good_case_1526())
+
+    def test_logged_permission_grants_v2_migration_enabled(self) -> None:
+        for identifier in GRANTS_V2:
+            with self.subTest(identifier=identifier):
+                self.fresh_run()
+                message = f"Migration [{identifier}] is enabled"
+                self._recheck_1526(identifier, message)
+                self.assertRefused(
+                    f"the CLI log has an unrecognised grants-v2 migration line {message!r}"
+                )
+
+    def test_logged_1_5_26_permissions_without_the_migration_disabled_lines(
+        self,
+    ) -> None:
+        self._review(
+            lambda r: r.update(log=without_grants_v2(r["log"], *GRANTS_V2)),
+            good_case_1526(),
+        )
+        self.assertRefused("the grants-v2 migration's state is unconfirmed")
+
+    def test_logged_1_5_26_permissions_with_one_grants_v2_id_missing(self) -> None:
+        """Each ID omitted on its own: one ID's lines do not stand in for the other's."""
+        for identifier in GRANTS_V2:
+            with self.subTest(identifier=identifier):
+                self.fresh_run()
+                self._missing_1526(identifier)
+                self.assertRefused("the grants-v2 migration's state is unconfirmed")
+
+    def test_logged_permission_grants_v2_migration_already_completed(self) -> None:
+        """The shape a migration that has run logs on every later session (G22, `manager.go:107`)."""
+        for identifier in GRANTS_V2:
+            with self.subTest(identifier=identifier):
+                self.fresh_run()
+                message = f"Migration [{identifier}] already has status MIGRATION_STATUS_COMPLETED, skipping"
+                self._recheck_1526(identifier, message)
+                self.assertRefused(
+                    f"the CLI log has an unrecognised grants-v2 migration line {message!r}"
+                )
+
+    def test_logged_permission_grants_v2_migration_with_a_new_suffix(self) -> None:
+        message = "Migration [MIGRATION_ID_PERMISSION_GRANTS_V2_X] is disabled, skipping entirely"
+        self._review(
+            lambda r: r["log"].append(glog("manager", message)), good_case_1526()
+        )
+        self.assertRefused(
+            f"the CLI log has an unrecognised grants-v2 migration line {message!r}"
+        )
+
+    def test_logged_1_5_21_permissions_with_a_grants_v2_migration_enabled(self) -> None:
+        """On `posture()` (form A, 1.5.21 in both logs): the family's shape is checked under every form."""
+        message = "Migration [MIGRATION_ID_PERMISSION_GRANTS_V2] is enabled"
+        self._review(lambda r: r["log"].append(glog("manager", message)))
+        self.assertRefused(
+            f"the CLI log has an unrecognised grants-v2 migration line {message!r}"
         )
 
     def test_an_ignored_deny_entry(self) -> None:
@@ -1717,8 +1959,8 @@ class A2dSettingsJsonPermissionsAreGrants(_Fixture):
 class A2bTheSettingsProbeGatesTheReview(_Fixture):
     """The probe runs FIRST and a failing probe means no review is ever invoked (round 1, codex Q1)."""
 
-    def _probe(self, mutate) -> None:
-        case = good_case()
+    def _probe(self, mutate, case: dict | None = None) -> None:
+        case = good_case() if case is None else case
         mutate(case["probe"])
         self.set_case(case)
 
@@ -1855,6 +2097,62 @@ class A2bTheSettingsProbeGatesTheReview(_Fixture):
             )
         )
         self.assertRefused("settings probe: the session's permissions were")
+        self.assertEqual([], self._review_calls())
+
+    # COREDEV-3641: the CLI 1.5.26's posture (form B beside the grants-v2 migration's disabled lines), in the probe.
+    def test_the_1_5_26_posture_passes_the_probe_and_the_review(self) -> None:
+        """The positive cell (§4 V1): before the fix, the probe refuses form B with the operator's 2026-12-08 reason."""
+        self.set_case(good_case_1526())
+        rc, transcript, diag = self.run_adapter()
+        self.assertEqual(0, rc, diag)
+        self.assertEqual(
+            [PROBE, MODEL.rsplit("-", 1)[1]],
+            [call["argv"][call["argv"].index("--effort") + 1] for call in self.calls()],
+        )
+        self.assertEqual(REVIEW_TEXT.encode(), transcript)
+        self.assertIn("GEMINI ARM BACKEND antigravity version=1.5.26 ", diag)
+
+    def test_a_v2_migrated_true_posture_in_the_probe_stops_the_review(self) -> None:
+        self._probe(
+            lambda p: p.update(
+                log=[
+                    line.replace("V2Migrated:false", "V2Migrated:true")
+                    for line in p["log"]
+                ]
+            ),
+            good_case_1526(),
+        )
+        self.assertRefused("settings probe: the session's permissions were")
+        self.assertEqual([], self._review_calls())
+
+    def test_a_permission_grants_v2_migration_enabled_in_the_probe_stops_the_review(
+        self,
+    ) -> None:
+        identifier = "MIGRATION_ID_PERMISSION_GRANTS_V2"
+        message = f"Migration [{identifier}] is enabled"
+
+        def mutate(probe):
+            probe["log"] = with_grants_v2_recheck(probe["log"], identifier, message)
+            self.assertGrantsV2Fixture(probe["log"], identifier, 1)
+
+        self._probe(mutate, good_case_1526())
+        self.assertRefused(
+            f"settings probe: the CLI log has an unrecognised grants-v2 migration line {message!r}"
+        )
+        self.assertEqual([], self._review_calls())
+
+    def test_a_1_5_26_probe_without_the_migration_disabled_lines_stops_the_review(
+        self,
+    ) -> None:
+        """The probe's log only: the review's keeps its four lines, so a presence check skipped on the probe lets the
+        run exit 0."""
+        self._probe(
+            lambda p: p.update(log=without_grants_v2(p["log"], *GRANTS_V2)),
+            good_case_1526(),
+        )
+        self.assertRefused(
+            "settings probe: the grants-v2 migration's state is unconfirmed"
+        )
         self.assertEqual([], self._review_calls())
 
     def test_a_probe_that_started_a_turn_stops_the_review(self) -> None:
