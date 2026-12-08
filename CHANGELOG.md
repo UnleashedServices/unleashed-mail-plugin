@@ -13,6 +13,24 @@ from the host app's `MAJOR.MINORRELEASE.YYMMBB` scheme in `docs/VERSIONING.md`).
 
 ## [Unreleased]
 
+## [2.8.38] — 2026-12-08
+
+### Fixed
+
+- **The Antigravity arm accepts the permissions line of CLI 1.5.26.** That release logs a fourth field,
+  `V2Migrated:false`, and the arm refused every round on it. The line is now a second, closed accepted form,
+  taken only while the CLI logs its grants-v2 migration as disabled; the migration's logged state is asserted
+  and its lines are read as a family. Anything else still refuses: `V2Migrated:true`, a new field, a reordered
+  line, an enabled or unrecognised migration line. The refusal text names both forms and says a CLI update that
+  changes the line refuses every round until the new form is measured. The version floor is unchanged at 1.5.21.
+  On 1.5.26 the core deny cells were run (one command shape per refusal kind, the writes, a delegate and the
+  parse evidence); the writable map and the broader re-measurement are still to come.
+
+### Tests
+
+- Sixteen new cells for the two accepted forms and the refusals around them; the mutation table holds 256 rows,
+  each killed.
+
 ## [2.8.37] — 2026-12-02
 
 ### Changed

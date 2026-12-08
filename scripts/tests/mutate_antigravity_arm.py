@@ -119,12 +119,155 @@ MUTANTS: list[tuple] = [
     (
         "logged permissions not checked",
         A,
-        "        if found.group(2) != _PERMISSION_MODE or found.group(1) != _PERMISSIONS_LOGGED:",
+        # Re-anchored (COREDEV-3641 §3 item 3): black wraps the condition, and the logged permissions are compared by
+        # membership in the two-form set. The whole condition becomes `False`.
+        "        if (\n            found.group(2) != _PERMISSION_MODE\n            or found.group(1) not in _PERMISSIONS_LOGGED\n        ):",
         "        if False:",
         [
             A2 + ".test_logged_tool_permission_not_proceed_in_sandbox",
             A2 + ".test_logged_permissions_without_any_rule",
         ],
+    ),
+    # --- COREDEV-3641 (plan §2.1, §3 item 3): the logged permissions are a CLOSED SET of two whole strings (form A,
+    # 1.5.21-1.5.22; form B, 1.5.26), and the grants-v2 migration family refuses any of its lines but the disabled one
+    # and, under form B, requires each ID's disabled line, in the probe's log as in the review's ---
+    (
+        "1.5.26 permission form not accepted",
+        A,
+        '    "&{Allow:[] Deny:[command(*) write_file(*)] Ask:[] V2Migrated:false}",\n',
+        "",
+        [A2B + ".test_the_1_5_26_posture_passes_the_probe_and_the_review"],
+    ),
+    (
+        "1.5.21 permission form not accepted",
+        A,
+        '    "&{Allow:[] Deny:[command(*) write_file(*)] Ask:[]}",\n',
+        "",
+        [
+            A2 + ".test_the_valid_base_run_passes",
+            A2B + ".test_a_passing_probe_then_the_review",
+        ],
+    ),
+    (
+        "any V2Migrated value accepted",
+        A,
+        "            or found.group(1) not in _PERMISSIONS_LOGGED\n",
+        '            or re.sub(r"V2Migrated:\\w+", "V2Migrated:false", found.group(1)) not in _PERMISSIONS_LOGGED\n',
+        [
+            A2 + ".test_logged_permissions_with_v2_migrated_true",
+            A2B + ".test_a_v2_migrated_true_posture_in_the_probe_stops_the_review",
+        ],
+    ),
+    (
+        "permissions accepted by form A's prefix",
+        A,
+        "            or found.group(1) not in _PERMISSIONS_LOGGED\n",
+        "            or not found.group(1).startswith(_PERMISSIONS_LOGGED[0][:-1])\n",
+        [
+            A2 + ".test_logged_permissions_with_v2_migrated_true",
+            A2 + ".test_logged_permissions_with_a_field_after_v2_migrated",
+            A2 + ".test_logged_permissions_with_another_fourth_field",
+        ],
+    ),
+    (
+        "permissions accepted by the V2Migrated suffix",
+        A,
+        "            or found.group(1) not in _PERMISSIONS_LOGGED\n",
+        '            or (found.group(1) not in _PERMISSIONS_LOGGED and not found.group(1).endswith(" V2Migrated:false}"))\n',
+        [A2 + ".test_logged_1_5_26_permissions_with_another_deny_list"],
+    ),
+    (
+        "permission fields compared in any order",
+        A,
+        "            or found.group(1) not in _PERMISSIONS_LOGGED\n",
+        '            or sorted(re.findall(r"\\w+:(?:\\[[^\\]]*\\]|\\w+)", found.group(1))) not in [sorted(re.findall(r"\\w+:(?:\\[[^\\]]*\\]|\\w+)", form)) for form in _PERMISSIONS_LOGGED]\n',
+        [A2 + ".test_logged_permissions_with_v2_migrated_out_of_order"],
+    ),
+    (
+        "form B skips the toolPermission check",
+        A,
+        "            found.group(2) != _PERMISSION_MODE\n",
+        "            (found.group(2) != _PERMISSION_MODE and found.group(1) not in _PERMISSIONS_LOGGED[1:])\n",
+        [A2 + ".test_logged_1_5_26_permissions_not_proceed_in_sandbox"],
+    ),
+    (
+        "grants-v2 migration lines not asserted",
+        A,
+        # The family removed, and its presence check with it (an empty family would otherwise refuse form B).
+        '    migrations, problem = keyed(\n        "Migration [MIGRATION_ID_PERMISSION_GRANTS_V2",\n        r"Migration \\[(MIGRATION_ID_PERMISSION_GRANTS_V2(?:_GE_CLEANUP)?)\\] is disabled, skipping entirely",\n        "grants-v2 migration",\n    )\n    if problem:\n        return {}, problem\n',
+        "    migrations = []\n",
+        [
+            A2 + ".test_logged_permission_grants_v2_migration_enabled",
+            A2 + ".test_logged_permission_grants_v2_migration_with_a_new_suffix",
+            A2B
+            + ".test_a_permission_grants_v2_migration_enabled_in_the_probe_stops_the_review",
+        ],
+        [(A, "    if form_b and missing:\n", "    if False:\n")],
+    ),
+    (
+        "grants-v2 migration lines not required under form B",
+        A,
+        "    if form_b and missing:\n",
+        "    if False:\n",
+        [
+            A2 + ".test_logged_1_5_26_permissions_without_the_migration_disabled_lines",
+            A2B
+            + ".test_a_1_5_26_probe_without_the_migration_disabled_lines_stops_the_review",
+        ],
+    ),
+    (
+        "grants-v2 presence checked only in the review",
+        A,
+        # The project-grants guard (`model is not None`), mirroring `project grants required on the probe` in reverse.
+        "    if form_b and missing:\n",
+        "    if model is not None and form_b and missing:\n",
+        [
+            A2B
+            + ".test_a_1_5_26_probe_without_the_migration_disabled_lines_stops_the_review"
+        ],
+    ),
+    (
+        "one grants-v2 ID suffices under form B",
+        A,
+        "    if form_b and missing:\n",
+        "    if form_b and not migrations:\n",
+        # Both subTests (one ID missing each) must go red.
+        [A2 + ".test_logged_1_5_26_permissions_with_one_grants_v2_id_missing"],
+    ),
+    (
+        "a completed grants-v2 migration accepted",
+        A,
+        '        r"Migration \\[(MIGRATION_ID_PERMISSION_GRANTS_V2(?:_GE_CLEANUP)?)\\] is disabled, skipping entirely",\n',
+        '        r"Migration \\[(MIGRATION_ID_PERMISSION_GRANTS_V2(?:_GE_CLEANUP)?)\\] (?:is disabled, skipping entirely|already has status MIGRATION_STATUS_COMPLETED, skipping)",\n',
+        # Both subTests (one per ID) must go red.
+        [A2 + ".test_logged_permission_grants_v2_migration_already_completed"],
+    ),
+    (
+        "grants-v2 GE-cleanup lines of any shape accepted",
+        A,
+        '        r"Migration \\[(MIGRATION_ID_PERMISSION_GRANTS_V2(?:_GE_CLEANUP)?)\\] is disabled, skipping entirely",\n',
+        '        r"Migration \\[(MIGRATION_ID_PERMISSION_GRANTS_V2(?:_GE_CLEANUP)?)\\] is disabled, skipping entirely|Migration \\[MIGRATION_ID_PERMISSION_GRANTS_V2_GE_CLEANUP\\] .*",\n',
+        # The GE_CLEANUP subTest of each cell goes red; each cell's V2 subTest stays green, as it should.
+        [
+            A2 + ".test_logged_permission_grants_v2_migration_enabled",
+            A2 + ".test_logged_permission_grants_v2_migration_already_completed",
+        ],
+    ),
+    (
+        "grants-v2 shape checked only under form B",
+        A,
+        "    migrations, problem = keyed(\n",
+        '    form_b = any(found.group(1) in _PERMISSIONS_LOGGED[1:] for found in settings)\n    migrations, problem = ([], "") if not form_b else keyed(\n',
+        [A2 + ".test_logged_1_5_21_permissions_with_a_grants_v2_migration_enabled"],
+    ),
+    (
+        "grants-v2 family keyed on every migration line",
+        A,
+        '        "Migration [MIGRATION_ID_PERMISSION_GRANTS_V2",\n',
+        '        "Migration [",\n',
+        # A fixture-reachability guard: killed only because the 1.5.26 base holds G22's measured neighbour migration
+        # lines, the first of which the cut prefix selects and refuses (in the probe's log).
+        [A2B + ".test_the_1_5_26_posture_passes_the_probe_and_the_review"],
     ),
     # --- revision 7 and 8: no reviewer command, the step allowlist, the total cap (plan §2.2 items 6 and 9) ---
     # --- revision 8: commands AND writes denied by rule; the step rules; families; stores; the same binary ---
@@ -964,8 +1107,10 @@ MUTANTS: list[tuple] = [
     (
         "revision 6 permission forms accepted",
         A,
-        "found.group(1) != _PERMISSIONS_LOGGED:",
-        'found.group(1) not in (_PERMISSIONS_LOGGED, "<nil>", "&{Allow:[] Deny:[] Ask:[]}"):',
+        # Re-anchored (COREDEV-3641 §3 item 3): the set is a tuple of the two measured forms, so it is widened by
+        # unpacking it beside the two revision-6 forms.
+        "            or found.group(1) not in _PERMISSIONS_LOGGED\n",
+        '            or found.group(1) not in (*_PERMISSIONS_LOGGED, "<nil>", "&{Allow:[] Deny:[] Ask:[]}")\n',
         [
             A2 + ".test_logged_permissions_without_any_rule",
             A2 + ".test_logged_permissions_with_an_empty_deny_list",
