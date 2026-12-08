@@ -1050,6 +1050,61 @@ Not changed: `isolated-gemini-review.sh`, `preflight-gemini.sh`, `preflight-anti
   - App-doc follow-up Task: COREDEV-3645 (High; Relates COREDEV-3527, COREDEV-3635, COREDEV-3641).
 - Links: COREDEV-3641 Blocks COREDEV-3635; COREDEV-3645 Blocks COREDEV-3635.
 
+### 2026-12-08 — implementation: V1, V2, V3
+
+Record-keeping only; nothing below changes design, cells, rows or counts. macOS, Python 3.14.2.
+
+- **§3 items 0 and 2.** The adapter and both test modules were clean under the trunk gate before any anchor was
+  written. The sixteen cells and the 1.5.26 base went in as §3 item 2 gives them; every pre-existing cell unchanged.
+- **V1, red at the unchanged adapter** (the 812b1a6 bytes, SHA-256 `dc2c3b70…`): A2b
+  `test_the_1_5_26_posture_passes_the_probe_and_the_review` failed `assertEqual(0, rc)` with rc 4 and the `.diag`
+  reason `settings probe: the session's permissions were '&{… V2Migrated:false}' / 'proceed-in-sandbox', not …`,
+  which is the 2026-12-08 refusal (G11).
+- **V2 at the unchanged adapter**, each new cell in its own run. Of the fifteen 1.5.26-base cells, fourteen failed on
+  the probe's posture reason (V1's): the positive cell, which is V1's red, and thirteen refusal cells, each on its
+  reason assertion with rc 4 and none showing its own red; the three subTest cells failed in each subTest's own `FAIL`
+  entry. The fifteenth, A2b `test_a_v2_migrated_true_posture_in_the_probe_stops_the_review`, passed (its probe's line
+  is refused with the reason it expects). The sixteenth, A2
+  `test_logged_1_5_21_permissions_with_a_grants_v2_migration_enabled` (form A), was red for its own reason: rc 0, so
+  `assertEqual(4, rc)` failed. No `.diag` held a `Traceback`. The whole module there: 292 tests, 18 `FAIL` entries (the
+  fifteen cells, three of them with two subTests), no `ERROR`, nothing skipped, all 276 pre-existing cells passing. As
+  §4 V2 predicts.
+- **V2's intermediate red** (§3 item 1's tuple and `not in` applied, the old refusal text kept):
+  `test_logged_permissions_with_v2_migrated_true` failed only on its new-text assertion, with
+  `(no grants; every command and every write denied)` absent. The 1.5.26 probe was accepted, the review ran, and the
+  review's `V2Migrated:true` line was refused with the old text, whose `with exactly` prints the tuple as both forms in
+  order. §2.4's text then turned the cell green.
+- **Green** (adapter SHA-256 `cea8a24c…`): the sixteen cells pass; the whole `test_antigravity_arm` module runs 292
+  tests, OK, nothing skipped (nothing skipped at 812b1a6 either). Committed in d0df712 with the manifest regenerated.
+- **V3, red first** (after §3 item 1, before §3 item 3): the table run on `logged permissions not checked` and
+  `revision 6 permission forms accepted` printed `baseline green (3 cell ids, 0 skipped here)`, `OPERATOR BROKEN` for
+  both rows (an anchor in the adapter occurs 0 times), `survivors/broken/not run: 2 of 2` and exit 1, every file
+  byte-identical before and after, as G18 predicts. A read-only count of every row's anchors found no other broken one.
+- **§3 item 3.** Both rows re-anchored on the formatted text with their cells unchanged: the whole black-wrapped
+  condition becomes `False`, and the set is widened to `(*_PERMISSIONS_LOGGED, "<nil>", "&{Allow:[] Deny:[] Ask:[]}")`.
+  The fifteen rows added with §3 item 3's names, mutations and cells. The table holds 256 rows, each anchor exactly
+  once, and is clean under the trunk gate (black, isort, ruff, mypy, codespell).
+- **V3, each of the seventeen changed rows alone**, in a scratch copy of the plugin under the session's temporary
+  root, each row's own anchor text applied from the table. Every mutated adapter compiled (`py_compile` exit 0). Each
+  named cell, in its own `unittest -v` run, failed on its exit-status assertion for its stated reason:
+  - every refusal cell: rc 0, so `assertEqual(4, rc)` failed (`scripts/tests/test_antigravity_arm.py:442`), with the
+    run's success summary as its `.diag`;
+  - the positive cells: rc 4, `1.5.26 permission form not accepted` and `1.5.21 permission form not accepted` on the
+    posture reason (the set cut to the other form), and `grants-v2 family keyed on every migration line` on the
+    family's reason naming the probe log's first neighbour line,
+    `Migration [MIGRATION_ID_SANITY_CHECK_PROJECT_URIS] is enabled`;
+  - every row that names "both subTests" failed in both `FAIL` entries, each on `assertEqual(4, rc)`, so the one-ID
+    cell's unlink holds (Rf-4-1); `grants-v2 GE-cleanup lines of any shape accepted` failed only in each cell's
+    GE_CLEANUP subTest, its V2 subTest passing.
+
+  No `.diag` held a `Traceback`, and every file was restored and its SHA-256 checked. Then the table by name, in the
+  worktree: `baseline green (21 cell ids, 0 skipped here)`, all seventeen `RED (killed)`,
+  `survivors/broken/not run: 0 of 17`, exit 0.
+- **V3, the whole table**, in the worktree: `baseline green (232 cell ids, 0 skipped here)`, all 256 rows
+  `RED (killed)`, `survivors/broken/not run: 0 of 256`, exit 0, in 1520 s. Every file the table edits hashed identical
+  before and after, and the only change in the tree was the edited table.
+- The callers manifest is regenerated in the commit that carries this entry (§3 item 6).
+
 ## Files Changed
 
 - `scripts/review/antigravity-review-run.py`: the posture constant becomes a closed set of two whole strings, the
