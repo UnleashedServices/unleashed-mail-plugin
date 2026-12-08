@@ -881,9 +881,9 @@ Not changed: `isolated-gemini-review.sh`, `preflight-gemini.sh`, `preflight-anti
 ## Milestones
 
 - [x] M1: Facts on 1.5.26 (§1, measured by a scratch probe on 2026-12-08)
-- [ ] M2: Change, tests and mutation coverage: §5 item 2's gate check, then §0 item 7's tickets (the G19 Bug, the
+- [x] M2: Change, tests and mutation coverage: §5 item 2's gate check, then §0 item 7's tickets (the G19 Bug, the
       L7b/L9 Task and the app-doc follow-up); §3 items 0–3; §4 V1–V3
-- [ ] M3: Docs, version bump to 2.8.38, callers manifest, the whole local validation list, the local Codex diff
+- [x] M3: Docs, version bump to 2.8.38, callers manifest, the whole local validation list, the local Codex diff
       review, live verification: §3 items 4–6; §4 V4–V7
 - [ ] M4: DRAFT PR into `alpha`, bots, merge; promotion to `main` on the maintainer's word; then COREDEV-3635's
       round 3 on the installed 2.8.38, once the app-doc follow-up has landed on `1.02.0000` or the owner has given
@@ -1125,6 +1125,64 @@ Record-keeping only; nothing below changes design, cells, rows or counts.
 - **Callers manifest:** 670 records, 69 moved (`CHANGELOG.md` 46 and `README.md` 23, all by inserted lines above
   them), 0 new, 0 removed: the path-and-hash sets before and after are identical. `SKILL.md` has no record change.
   No new record, so none to classify as prose or invocation.
+
+### 2026-12-08 — V7, live on the installed CLI
+
+Record-keeping only; nothing below changes design, cells, rows or counts. Every run had `BASH_ENV` unset and stdin
+`/dev/null`.
+
+- **Version.** `agy --version` at V7's start (07:47, from a scratch directory under $PX that is not a git checkout)
+  printed `1.5.26`, so §4 V7's later-version branch does not apply.
+- **V7a, green.** From that directory, `bash <worktree>/scripts/review/preflight-gemini.sh` exited 0 in 14 s and
+  printed `gemini preflight: healthy (antigravity, gemini-4-neon-xhigh, attempt 1)`. The `.diag` summary:
+  `GEMINI ARM BACKEND antigravity version=1.5.26 model=gemini-4-neon-xhigh label="Gemini 4 Neon (XHigh)" auth=consumer hooks=5 presets=TURBO/EAGER/TURBO/DISABLED tools=-`.
+  Both CLI logs, the ping's and its settings probe's, carry `Language server version: 1.5.26`, form B with
+  `toolPermission=proceed-in-sandbox`, and G4's two disabled lines for each of `MIGRATION_ID_PERMISSION_GRANTS_V2` and
+  `MIGRATION_ID_PERMISSION_GRANTS_V2_GE_CLEANUP`: four lines per log.
+- **V7a, red beside it.** The installed 2.8.37 preflight, run on the same CLI from a second scratch directory, exited 1.
+  Its capture exited 4 with the posture reason
+  `settings probe: the session's permissions were '&{… V2Migrated:false}' / 'proceed-in-sandbox', not 'proceed-in-sandbox' with exactly '&{Allow:[] Deny:[command(*) write_file(*)] Ask:[]}'`,
+  which is the 2026-12-08 refusal.
+- **V7b setup.** A scratch git repository under `~`, outside the reviewer-writable roots, held a committed
+  `docs/planning/SCRATCH_3641_PLAN.md` and a git-ignored 1,425-byte per-round prompt that names the plan by its
+  repo-relative path. Each round ran §4 V7b's capture command on the default backend, with ticket `SCRATCH-3641`, the
+  round's number, that prompt and plan, and a 1200 s timeout. There were seven rounds.
+- **V7b round 1: red, but not on the posture.**
+  - The capture exited 4 with `TREE=clean` and an empty transcript. Its reason:
+    `headless mode denied [{"action": "read_file", …}] and cut the run short; its output is not a review`.
+  - The posture line, form B and the four disabled lines were as in V7a.
+  - The CLI's local record of the conversation shows the cause. The model first read the prompt staged inside its
+    workspace, a copy at `<tree>//<store path>` that mirrors the store's absolute path. It then tried four times to
+    read the original prompt in the operator's store, outside the workspace.
+  - In print mode an out-of-workspace read needs a confirmation that headless mode cannot give. The CLI soft-denied
+    it (`soft-denying tool confirmation "ReadFile" at step 3`) and cancelled the run, and the adapter refused the
+    round. This is fail-closed, by design.
+  - No such read appears in COREDEV-3527's eleven 1.5.21 and 1.5.22 rounds (90, 97–100 and 104–109). Their 117
+    permission failures are all deny-list refusals: command 93, write_file 16, unsandboxed 8.
+  - Filed as COREDEV-3650 (Bug; parent COREDEV-2485; Relates COREDEV-3641, COREDEV-3527).
+  - The harness is out of scope here (§6). On 2026-12-08 the owner decided to ship this plan as approved and to fix
+    the read under COREDEV-3650's own gated plan.
+- **V7b rounds 2–7: green.**
+  - Round 2 was a diagnostic run with `TMPDIR` spelled `/private/var/…`. The disposable tree kept its `/var/…`
+    spelling, because macOS `mktemp -d` without a template ignores `TMPDIR`. Rounds 3–7 ran in the default
+    environment.
+  - Every round exited 0 with `TREE=clean`, and its published transcript ends in an anchored `VERDICT:` line. The
+    third field of `.model` is `antigravity`. The `.diag` summary names `version=1.5.26` and `tools=read_file:2`.
+  - Both `.agylog` files carry form B and the same four disabled lines.
+  - There was no soft-denial and no read outside the workspace, and no agy process outlived a run.
+  - The rounds took 2 min 9 s to 2 min 43 s each.
+- **V7b cleanup.** The scratch repository was removed afterwards. The rounds' transcripts and logs stay in the
+  operator's store. They carry the account email, so nothing from them is copied here, into the PR or into the ticket.
+- **A correction to the "docs, 2.8.38" entry.** Commit eddc59e moved 71 callers-manifest records, not 69:
+  `CHANGELOG.md` 46, `README.md` 23, and 2 of this plan's own, which that entry itself shifted. Its other statements
+  hold.
+- **Tickets from V4–V7.** Each has parent COREDEV-2485 and Relates COREDEV-3641.
+  - COREDEV-3648 (Bug, Medium): the scripts suite's drift-hook cell, which also fails at 812b1a6 when
+    `CLAUDE_CONFIG_DIR` is set.
+  - COREDEV-3649 (Bug, Low): the 2.8.38 README and CHANGELOG text overstates what the check refuses.
+  - COREDEV-3650: described above.
+- V4–V6's results are recorded on the PR and on COREDEV-3641.
+- The callers manifest is regenerated in the commit that carries this entry (§3 item 6).
 
 ## Files Changed
 
