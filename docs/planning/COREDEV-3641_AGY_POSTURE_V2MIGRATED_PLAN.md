@@ -1,6 +1,6 @@
 # COREDEV-3641 — The Gemini arm's posture check accepts the Antigravity CLI 1.5.26 permissions line
 
-**Status:** Planning
+**Status:** In Progress
 **Created:** 2026-12-08
 **Last Updated:** 2026-12-08
 **Ticket:** COREDEV-3641 (Bug, High; parent Epic COREDEV-2485; Relates COREDEV-3527, COREDEV-3635)
@@ -1026,6 +1026,30 @@ Not changed: `isolated-gemini-review.sh`, `preflight-gemini.sh`, `preflight-anti
   final adapter; a change to V-step coverage, so it goes through the gate round, not a record-keeping edit; the
   callers manifest is regenerated in the commit that carries this edit (§3 item 6); §4 V7, §5 item 2.
 
+### 2026-12-08 — gate round 1 approved; §5 item 2's gate check; §0 item 7's tickets
+
+- Round 1 ran on plan commit 2a7a896, digest `7db6793a36fe…`. Gemini ran on the owner-approved `gemini-cli` fallback:
+  `.model` reads `gemini-3.1-pro-preview`, `default`, `gemini-cli`; exit 0, tree clean, APPROVE, no findings. Codex
+  ran as normal: exit 0, tree clean, APPROVE_WITH_NOTES, three P3 notes. Combined verdict APPROVE_WITH_NOTES,
+  persisted by `persist-verdict.sh`.
+- §5 item 2's gate check, run by `/unleashed-mail:implement` Phase 1 on the approved bytes before any plan edit:
+  `review-verdict: GATE OK — APPROVE_WITH_NOTES on docs/planning/COREDEV-3641_AGY_POSTURE_V2MIGRATED_PLAN.md
+  [gemini=APPROVE, codex=APPROVE_WITH_NOTES]`.
+- Codex's P3 notes are deferred under the owner's rule (only blockers and highs are fixed in review loops); none of
+  them changes design, cells, rows or counts here. They are filed as COREDEV-3644 (Bug, Low; parent COREDEV-2485;
+  Relates COREDEV-3641):
+  - (a) a cell for each ordering of a two-record log mixing the forms, with a last-record-only mutant. §2.1 already
+    requires the presence check when ANY accepted settings line is form B, so the implementation evaluates every
+    record, not the loop's last value.
+  - (b) a disabled grants-v2 line with an extra tail, with its regex mutant; §6 records this residual.
+  - (c) the branch prefix: `fix/` against the plugin `CLAUDE.md`'s `feat/` convention. It is kept for this Bug and
+    noted in the PR.
+- §0 item 7's tickets (all parent COREDEV-2485; Jira searches found no existing app-doc follow-up):
+  - G19 Bug: COREDEV-3642 (Medium; Relates COREDEV-3641).
+  - L7b/L9 Task: COREDEV-3643 (Medium; Relates COREDEV-3641, COREDEV-3527).
+  - App-doc follow-up Task: COREDEV-3645 (High; Relates COREDEV-3527, COREDEV-3635, COREDEV-3641).
+- Links: COREDEV-3641 Blocks COREDEV-3635; COREDEV-3645 Blocks COREDEV-3635.
+
 ## Files Changed
 
 - `scripts/review/antigravity-review-run.py`: the posture constant becomes a closed set of two whole strings, the
@@ -1121,4 +1145,4 @@ written before the next round's snapshot; the approving round's row is written o
 
 | Round | Plan revision | Gemini (`gemini-cli` fallback) | Codex | Outcome |
 | ----- | ------------- | ------------------------------ | ----- | ------- |
-| 1     |               |                                |       |         |
+| 1     | 2a7a896 (`7db6793a36fe…`) | APPROVE, no findings (`gemini-3.1-pro-preview`) | APPROVE_WITH_NOTES, three P3 (COREDEV-3644) | GATE OK, APPROVE_WITH_NOTES |
