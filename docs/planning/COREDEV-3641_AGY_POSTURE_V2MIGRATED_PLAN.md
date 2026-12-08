@@ -1105,6 +1105,27 @@ Record-keeping only; nothing below changes design, cells, rows or counts. macOS,
   before and after, and the only change in the tree was the edited table.
 - The callers manifest is regenerated in the commit that carries this entry (§3 item 6).
 
+### 2026-12-08 — docs, 2.8.38
+
+Record-keeping only; nothing below changes design, cells, rows or counts.
+
+- **`SKILL.md`:** the measured-on text is appended within physical lines 102, 104 and 109; `wc -l` is 482 before and
+  after, so no line was added or removed. The new text quotes no model id or label and holds no launch-shaped code
+  span.
+- **Version-sync red:** with `plugin.json` bumped alone to 2.8.38, `VERSION_SYNC_ENFORCE=strict bash
+  scripts/validate-version-sync.sh` exited 1 and named the README H1, the README What's New, `marketplace.json` and
+  the CHANGELOG entry (four problems; the counts line not named). Recorded in the session's evidence directory
+  (`version-sync-red.md`). After the README H1, the new `### v2.8.38` section, `marketplace.json` and the
+  `## [2.8.38] — 2026-12-08` CHANGELOG entry (`### Fixed`, `### Tests`), the same command exits 0 (plugin 2.8.38 ==
+  README H1 and What's New; counts 21/21/0/1).
+- **Text gates**, each module through `python3 -m unittest discover -s scripts/tests -p <module>.py` (the dotted
+  module form fails on `test_doc_gates`'s bare import of `test_agy_recipe_gate`): `test_doc_gates` 65 tests OK,
+  `test_transcript_path_inventory` 19 tests OK, `test_agy_recipe_gate` 7 tests OK. `trunk fmt` then `trunk check
+  --no-fix` on the three touched markdown files: no new issues.
+- **Callers manifest:** 670 records, 69 moved (`CHANGELOG.md` 46 and `README.md` 23, all by inserted lines above
+  them), 0 new, 0 removed: the path-and-hash sets before and after are identical. `SKILL.md` has no record change.
+  No new record, so none to classify as prose or invocation.
+
 ## Files Changed
 
 - `scripts/review/antigravity-review-run.py`: the posture constant becomes a closed set of two whole strings, the
