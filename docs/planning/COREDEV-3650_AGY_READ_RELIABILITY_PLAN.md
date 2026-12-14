@@ -1,6 +1,6 @@
 # COREDEV-3650 — The Gemini arm's Antigravity backend keeps a review going past a stray read
 
-**Status:** Planning
+**Status:** In Progress
 **Created:** 2026-12-08
 **Last Updated:** 2026-12-14
 **Ticket:** COREDEV-3650 (Bug; parent Epic COREDEV-2485; Relates COREDEV-3641, COREDEV-3527), with COREDEV-3652 (Bug;
@@ -1296,3 +1296,4 @@ A rejected round's row is written before the next round's snapshot; the approvin
 | ----- | ------------- | ------ | ----- | ------- |
 | 1 | 1, a2e879f (sha256 23b76057163d…) | REQUEST_CHANGES (antigravity, gemini-4-neon-xhigh): 2–10 taken (10c: exit-1 text narrowed); 1 refuted (TERM/HUP run the EXIT trap, measured), as is 10's `:152-155` pin (in range) | REQUEST_CHANGES: 1–8 taken | Revision 2: 62 cells, 115 new rows, 371 |
 | 2 | 2, b2ae49f (sha256 7491442966…) | APPROVE_WITH_NOTES (antigravity, gemini-4-neon-xhigh; a first capture exited 4 on a stray `ReadFile` soft-denied at step 3: MISSING; the owner chose a Neon retry, 73 reads, approving): 1–3 taken; 4 but its NUL guard (refuted, measured; §2.5) | REQUEST_CHANGES (first capture VOID, exit 3, during a Homebrew upgrade; second exit 134, node replaced mid-upgrade; third valid): 1–2 taken | DISAGREEMENT. Revision 3: 62 cells, 122 new rows, 378 |
+| 3 | 3, 90d1c0f (sha256 7732c2315b18…) | APPROVE (gemini-cli, gemini-3.1-pro-preview; the Neon capture exited 4 on a stray `ReadFile` soft-denied at step 3: MISSING; the owner chose the fallback) | APPROVE_WITH_NOTES: 1 LOW (`:361` wording, COREDEV-3674) | APPROVE_WITH_NOTES, GATE OK; pre-review leftovers in COREDEV-3674 |
