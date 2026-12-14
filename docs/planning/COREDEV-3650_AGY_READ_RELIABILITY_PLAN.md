@@ -1253,6 +1253,41 @@ COREDEV-3644, COREDEV-3648 and COREDEV-3649 stay open and are not absorbed.
 
 - Gate rounds 1 and 2, verdicts and counts in the Review log; fix rounds 1–7 gave revision 2, 1–11 revision 3.
 
+### 2026-12-14 (M1)
+
+- **M1a, §3 item 0 (format first).** `trunk check --no-fix --show-existing` (black, isort, ruff, mypy, bandit,
+  shellcheck, shfmt) found `antigravity-review-run.py`, `test_antigravity_arm.py`, `mutate_antigravity_arm.py`,
+  `test_gemini_cli_arm.py`, both fixtures, `isolated-gemini-review.sh` and `preflight-antigravity.sh` already clean
+  (`No issues`): nothing formatted, so no `chore` commit. `scripts/pty-capture.py` holds 98 pre-existing findings (none
+  new); it is neither the adapter nor a test module, and clearing them would move H20's pinned lines and its line count,
+  so item 4's comment-only edit leaves them. A counting script found every mutation anchor matching exactly once (261
+  edits over 256 rows, 79 over 78) before and after the fixtures.
+- **M1a, §3 item 5's fixtures.** The stub: `{RULES}` and `{RULES_CUT}` from its own `--settings` (one pass), `{CWD}` in
+  step bodies, `write_leaf` by `--log-file` less `.agylog`, `rewrite_staged_prompt`, `chmod` (`write` makes the file),
+  `cwd_marker`, and at the probe a chain listing beside the case file (each level's sorted entries and symlink names).
+  The module: `DENIED` and `DENIED_1526` carry `{RULES}`; `good_case()`'s two reads carry `{CWD}/` plus
+  `STAGED_PROMPT_REL` or `PLAN_REL`, and an output; `USER` is `FIXTURE_USER`; `assertNoEnvironmentRefusal` keys on
+  `ENVIRONMENT_PHRASES` in `run_adapter`, `capture` and `preflight` (each with `environment=`), `_run_copy` and
+  `_swap_during_verification` (`_kill_during_verification` unchanged, as cells 9, 61 and 62 reuse it); `setUpModule`
+  prints `READ DENIES n/a` at e8f47a7; `self.workdir` sits in `self.workdir_parent`, a `mkdtemp` under
+  `realpath("/tmp")`, made listable before removal; `run_adapter` takes `plan` and `staged_prompt`; `_capture_end` and
+  `_reap_disposable_trees` go through `_scratch_of` (the `round` file, the staged prompt, the mirror) and the reaper
+  sweeps `unleashed-review.*`; the fallback leaf body finds the leaf by basename; `bash_env_shim` serves cells 56, 57
+  and 59 (exercised under `/bin/bash` 3.2 with `set -u`, every mode); `A13TheReadDenyList` has its `setUp` (the adapter,
+  a synthetic root, `os.environ` patched) and no cell yet. The module's 22 callers records moved by line; none is new.
+- **Existing cells changed** (expected text and fixtures only): A2's nine posture-echo cells (`assertPostureRefused`:
+  the prefix, the logged line's first 120 characters, the mode) and `test_disagreeing_name_fields_refuse` (a usable
+  `Path`); A4 `test_the_argv_settings_stdin_and_environment` (its `--settings` pin becomes the settings' shape, the
+  list left to cell 23; its key-set check already compares keys only); A4b's two refusal cells (`host-supplied`
+  declared) and its positive control (the `/tmp` working directory); A10
+  `test_a_leaf_written_by_a_failing_fallback_cli_is_emptied`; `_ReviewRepo.plan_rel` is `PLAN_REL`. No cell's two logs
+  carry different hooks lines. Left to M1's cells: A7's and A7b's state-directory cells (cells 4 and 5) and the
+  `post-staging` row's edit.
+- **§4 V1, first half.** With only the fixtures on e8f47a7's production, `python3 -m unittest discover -s scripts/tests`
+  ran 1950 tests: 0 failures, 0 errors, 1 skipped, `OK`, 1369 s (22 min 49 s) wall. V4: PR #131's darwin-suite step
+  took 1732 s (its job 30 min 4 s); the fixtures add no cell and constant work per run, so the projection stays under
+  30 minutes and no cap moves here. M1's cells re-time the suite and apply V4 again.
+
 ## Files Changed
 
 Every file §3 items 1–9 name, and this plan; `.github/workflows/plugin-ci.yml` and `scripts/tests/test_python39_floor.py` only if §4 V4 raises a cap.
