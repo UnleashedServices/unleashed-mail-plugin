@@ -2,7 +2,7 @@
 
 **Status:** Planning
 **Created:** 2026-12-08
-**Last Updated:** 2026-12-13
+**Last Updated:** 2026-12-14
 **Ticket:** COREDEV-3650 (Bug; parent Epic COREDEV-2485; Relates COREDEV-3641, COREDEV-3527), with COREDEV-3652 (Bug;
 Relates COREDEV-3650) and the diagnosability gap in COREDEV-3652's comment 19258
 **Branch:** `fix/COREDEV-3650-agy-read-reliability` off `origin/alpha` (e8f47a7, plugin 2.8.38), PR into `alpha`. The
@@ -11,20 +11,15 @@ Relates COREDEV-3650) and the diagnosability gap in COREDEV-3652's comment 19258
 ## Overview
 
 Plugin 2.8.37 made the Antigravity CLI (`agy`, Gemini 4 Neon xhigh) the default backend of the plan gate's Gemini
-arm. A round on it ends MISSING whenever the reviewer reads a file the CLI will not read without asking: headless
-print mode cannot answer, so the CLI soft-denies the read and cancels the run (H4). On record: the staged prompt
-mirrors its transcript-store path inside the tree, baiting the model toward the "original" outside (COREDEV-3650; H2,
-H3); a committed root `.vscode`, a protected root name, leads a reviewer citing it into the same cut (COREDEV-3652;
-H5); and the refusal names the tool, never the path (comment 19258; H14).
+arm. A round on it ends MISSING whenever the reviewer reads a file the CLI will not read without asking (H4): baited
+by the staged prompt's mirrored store path (COREDEV-3650; H2, H3) or a committed root `.vscode` (COREDEV-3652; H5),
+and the path is never named (comment 19258; H14).
 
-The fix (§2): stage the prompt inside the workspace (D1); put the default backend's tree alone in a private run
-directory under the real `/tmp` and deny every outside path present at the start (D2) and the protected root names
-(D3); assert that posture and name refused paths (D4); refuse a verdict resting on nothing read or on a changed host
-(D5); leave the fallback and the Codex arm as they are (D6); ship 2.8.39 (D7).
+The fix is §2's D1–D7.
 
 ## Approach
 
-Line pins cite `origin/alpha` at e8f47a7 (this worktree's HEAD). F-numbers are COREDEV-3527's facts
+Line pins cite this branch's base e8f47a7 (`origin/alpha`). F-numbers are COREDEV-3527's facts
 (`docs/planning/COREDEV-3527_AGY_NEON_ARM_PLAN.md` §1), G-numbers COREDEV-3641's
 (`docs/planning/COREDEV-3641_AGY_POSTURE_V2MIGRATED_PLAN.md` §1), H- and D-numbers this plan's facts (§1) and
 decisions (§2). Three read-only measurement sessions (reports outside the repository, see Notes) feed §1; a fact from
@@ -52,17 +47,15 @@ is told, the review completes. A read the list cannot cover still fails closed, 
 1. D1–D5 are implemented as §2 states, with each refusal's exit status, and D6's surfaces are unchanged.
 2. §4 V1–V6 hold.
 3. §4 V7 holds on the installed CLI.
-4. Plugin 2.8.39 in all five version places plus `CHANGELOG.md`; `SKILL.md`, `AGENT_CONTRACTS.md` and `README.md`
-   updated; the callers manifest regenerated; merged into `alpha` on the owner's word; promoted to `main` only on the
-   maintainer's word.
+4. §3 items 7–9; merged and promoted as §5 items 3–4 say.
 5. V3's and V7's results are recorded in the Progress Log and on COREDEV-3650 and COREDEV-3652 before the PR opens,
    the plan link is posted on both, and §7's tickets are filed (or found) with their keys recorded.
 
 ### 1. Facts
 
-- **H1. Versions** (measured; code). The E-session's runs, labelled 1.5.26, logged `Language server version: 1.5.27`;
-  the C-session ran on 1.5.27; measure-v2 on **1.5.30** (all 19 logs; the auto-updater had replaced 1.5.29 first).
-  COREDEV-3641's V7 ran on 1.5.26. The **1.5.28** changelog fixed `deny` and `ask` matching so symlinks (loops,
+- **H1. Versions** (measured; code). As the Approach table gives: the E-session's logs said
+  `Language server version: 1.5.27`; measure-v2's 19 logs, 1.5.30 (an auto-update from 1.5.29). COREDEV-3641's V7 ran
+  on 1.5.26. The **1.5.28** changelog fixed `deny` and `ask` matching so symlinks (loops,
   symlinked subdirectories or ancestors) cannot bypass them. No route back exists (F22).
 - **H2. The staged prompt mirrors its store path** (code). `scripts/review/capture-gemini-review.sh:141-144` hands the
   harness the bound prompt's absolute store path as `PROMPT_REL` (`scripts/review/isolated-gemini-review.sh:66`);
@@ -150,8 +143,7 @@ is told, the review completes. A read the list cannot cover still fails closed, 
   rules = entries("/", parts[0])
   for i in range(1, len(parts)):  # siblings of every chain component
       rules += entries("/" + "/".join(parts[:i]), parts[i])
-  # DESCEND (C4e): R whose spelling exists under real is replaced by entries(R, None), each placed the same way;
-  # a colliding non-directory, or a directory that cannot be listed, is dropped
+  # DESCEND (C4e): a rule colliding under real is replaced by its entries, one level (§2.2 item 3)
   deny = ["command(*)", "write_file(*)"] + ["read_file(%s)" % n for n in PROTECTED] + ["read_file(%s)" % r for r in rules]
   settings = json.dumps({"toolPermission": "proceed-in-sandbox", "permissions": {"deny": deny}},
                         separators=(",", ":"), ensure_ascii=False)
@@ -173,10 +165,8 @@ is told, the review completes. A read the list cannot cover still fails closed, 
   (`:372-376`).
 - **H19. The harness and preflight today** (code). `SCR="$(mktemp -d)"` (`isolated-gemini-review.sh:188`); `cleanup()`
   (`:193-227`) removes `${SCR}` (`:194`); `trap cleanup EXIT` (`:228`). Both backends' tree is `${SCR}/tree`
-  (`:249-254`), under the per-user temporary directory on macOS (F34; comment `:435`). The rename pass and `GUARD_NOTE`
-  (`:429-493`); the post-staging walk's refusal names the store-path mirror (`:646-649`), as does the fallback's
-  `fileFiltering` comment (`:677-682`); the baseline is `:715`. The preflight's scratch is made under `$TMPDIR`
-  (`scripts/review/preflight-antigravity.sh:72`), its trap set after it (`:74-75`). On this backend
+  (`:249-254`), under the per-user temporary directory on macOS (F34; comment `:435`). The preflight's scratch is made
+  under `$TMPDIR` (`scripts/review/preflight-antigravity.sh:72`), its trap set after it (`:74-75`). On this backend
   `scripts/review/reviewer-env.sh` puts `/usr/bin`, `/bin`, `/usr/sbin` and `/sbin` first on `PATH` (`:115-126`) and
   unsets `BASH_ENV` only for child shells, after the sourcing shell has read it (`:19-22`, `:183`).
 - **H20. Constraints on the edit** (code). The transcript-path inventory asserts `scripts/pty-capture.py` lines 27, 32
@@ -185,7 +175,7 @@ is told, the review completes. A read the list cannot cover still fails closed, 
   pins records by line; `scripts/tests/test_agy_recipe_gate.py` lists every shipped non-comment line naming the CLI;
   A7c requires two byte-identical `instruction_entries` copies (`scripts/tests/test_antigravity_arm.py:2826`); A7d
   reads `GUARD_NOTE` as one tab-indented, double-quoted line. The antigravity table holds 256 rows, the fallback's 78.
-- **H21. The test fixtures** (code): what §3 item 5 changes, pinned there.
+- **H21. The test fixtures** (code): pinned in §3 item 5.
 - **H22. Trust and leftovers.** The operator's `trustedWorkspaces` holds `~` (F31,
   `docs/planning/COREDEV-3527_AGY_NEON_ARM_PLAN.md:842-843`); a tree under the real `/tmp` is outside it, as 2.8.38's
   and every E- and P-cell's were. macOS empties `/private/tmp` at boot (observed after a reboot). Writable by every
@@ -229,14 +219,17 @@ a copy to its round); keeping the mirror and denying `/Users` (re-rooting refuse
 1. **Where the tree lives.** On the default backend, right after `trap cleanup EXIT` (`:228`):
    `TMP_ROOT="$(CDPATH='' cd -P /tmp && pwd -P)"`, then
    `CANDIDATE="$(mktemp -d "${TMP_ROOT}/unleashed-review.XXXXXXXX")"`, each failing with its own `GATE FAILED` line and
-   exit 1; then the shape check, else a `GATE FAILED` shape refusal (exit 1):
-   `[[ ${CANDIDATE%/*} == "${TMP_ROOT}" && ${CANDIDATE##*/} =~ ^unleashed-review\.[A-Za-z0-9]{8}$ && -d ${CANDIDATE} && ! -L ${CANDIDATE} && -O ${CANDIDATE} && -z $(find "${CANDIDATE}" -mindepth 1 -print -quit) ]]`
-   (it compares the parent whole, so no `..` or nested value passes; requires the template's leaf, which BSD and GNU
-   `mktemp` fill with letters and digits; and a directory the operator owns, empty as a fresh one is). Only then
-   `TREE_RUN="${CANDIDATE}"`: under `set -uo pipefail` without `-e`, an empty or foreign value must never become
-   `/tree` or `rm -rf`'s target, and `cleanup()` does not re-check (that would mask row 72). A `TREE_RUN` inside the
-   checkout refuses (`:152-155`'s reason). `TREE_BASE` is `${TREE_RUN}` there and `${SCR}` on the fallback; the
-   checkout is at `${TREE_BASE}/tree` (`:249-254`). The directory is mode 0700 and holds only `tree` (H16).
+   exit 1; then the shape check, each failure the same `GATE FAILED` shape refusal (exit 1):
+   `[[ ${CANDIDATE%/*} == "${TMP_ROOT}" && ${CANDIDATE##*/} =~ ^unleashed-review\.[A-Za-z0-9]{8}$ && -d ${CANDIDATE} && ! -L ${CANDIDATE} && -O ${CANDIDATE} ]]`
+   (the parent compared whole, so no `..` or nested value passes; the template's leaf, which BSD and GNU `mktemp` fill
+   with letters and digits; a directory the operator owns); then, outside `[[ ]]`, so each status is checked (a `find`
+   that fails prints nothing, `reviewer-env.sh:151`), `MODE="$(find "${CANDIDATE}" -maxdepth 0 -perm 0700 -print)"`
+   succeeding and equal to `${CANDIDATE}`, and `FIRST="$(find "${CANDIDATE}" -mindepth 1 -print -quit)"` succeeding
+   and empty: private and empty as a fresh one is. Only then `TREE_RUN="${CANDIDATE}"`: under `set -uo pipefail`
+   without `-e`, an empty or foreign value must never become `/tree` or `rm -rf`'s target, and `cleanup()` does not
+   re-check (that would mask row 72). A `TREE_RUN` inside the checkout refuses with its own `GATE FAILED` line naming
+   the run directory, not `:155`'s `TMPDIR` wording. `TREE_BASE` is `${TREE_RUN}` there and `${SCR}` on the fallback;
+   the checkout is at `${TREE_BASE}/tree` (`:249-254`). The directory is mode 0700 and holds only `tree` (H16).
    - `TREE_RUN=""` is initialised beside `RESERVED` and `PUBLISHED` (`:190-191`); `cleanup()` gains, on its own line
      right after `rm -rf "${SCR}"` (`:194`), `[[ -n ${TREE_RUN} ]] && rm -rf -- "${TREE_RUN}"`, so the anchor two
      mutation rows use is unchanged (§3 item 6).
@@ -249,28 +242,39 @@ a copy to its round); keeping the mirror and denying `/Users` (re-rooting refuse
 2. **The preflight's ping scratch** (`preflight-antigravity.sh:72`) is made the same way, as
    `unleashed-preflight.XXXXXXXX` under `TMP_ROOT` with the same shape check on that template, with `SCRATCH=""` and
    the trap, its body guarded `[[ -n ${SCRATCH} ]] &&`, set BEFORE the `mktemp -d`; the ping runs in its only entry, an
-   empty `ping`, so the workspace's parent is the private 0700 directory, as the tree's is. Under `$TMPDIR` its list
-   would exceed the budget (H9).
+   empty `ping`, so the workspace's parent is the private 0700 directory, as the tree's is.
 3. **The list**, built by the adapter once per invocation from `realpath(cwd)`, before the probe: `command(*)`,
    `write_file(*)`, the eleven protected names (§2.3), then H16's chain rules in chain order.
    - **Symlink entries are skipped** at every level, descent included (required on 1.5.30, X2; harmless on 1.5.27).
-   - **Collisions descend one level** (all P5 and C4e needed). A rule `R` whose spelling exists under the workspace
-     (`lexists(real + R)`) is replaced by `R`'s entries (symlinks skipped); one of those still colliding refuses the
-     round (exit 1, naming the tree entry, rendered). A colliding `R` that is not a directory, or cannot be listed, is
-     dropped and named in `.diag` as uncovered (a read of it still asks, §6). A colliding `/Users` or `/Volumes`
-     refuses (exit 1) instead: its entries are account and volume names.
-   - **Identity tokens stay out.** A chain rule holding `@`, an email-shaped token, or (case-insensitive, NFC) `$USER`
-     or the home basename is left out and listed uncovered, redacted; a read of it asks and is cut. The test is
-     `_identity_bearing(rule, user, home)`, given the environment's `USER` and `HOME`.
+   - **Collisions descend one level** (all P5 and C4e needed). A rule `R` collides when its spelling exists under the
+     workspace by exact name, each component of `real + R` found case-sensitively (H6) in its parent's `os.listdir`,
+     never by `lexists` (on a case-insensitive volume a lowercase `users/` would match `/Users`). It is replaced by its
+     entries (symlinks skipped); one of those still colliding, by the same test, refuses the round (exit 1, naming the
+     tree entry, rendered). A colliding `R` that is not a directory, or cannot be listed, is dropped and named in
+     `.diag` as uncovered (a read of it still asks, §6). A colliding `/Users` or `/Volumes` refuses (exit 1) instead:
+     its entries are account and volume names.
+   - **Identity tokens stay out.** A chain rule holding `@`, an email-shaped token, or (case-insensitive, NFC) an
+     identity token is left out and listed uncovered, redacted; a read of it asks and is cut. The identity tokens are
+     the non-empty values of `USER` and of `HOME`'s basename (an empty one is skipped). The whole test reads only rules
+     from the workspace's two nearest levels (the run directory's and `TMP_ROOT`'s entries, in production); the levels
+     above (`/`, and `/private` on macOS) are root-owned and never left out for identity, so `/Users`, `/Volumes` and
+     `/private/var` stay rules whatever `USER` is. The test is `_identity_bearing(rule, user, home)`, given the
+     environment's `USER` and `HOME`.
    - `_read_denies(workspace, root="/")` returns `(rules, uncovered, problem)`; `root` lets unit cells drive it over a
      synthetic tree. A chain level that cannot be listed is its problem.
-4. **Refusals before the probe** (exit 1, no CLI started), held by `_list_problem(deny, real)` and, for the last,
-   `_ancestor_problem(real)`:
+4. **Refusals before the probe** (exit 1, no CLI started), after `_resolve_cli` (`:233`), held by
+   `_list_problem(deny, real)` and, for the last, `_ancestor_problem(real)`. The four a level another process controls
+   can cause carry fixed phrases, the only text §3 item 5's `ENVIRONMENT` check keys on: `read-deny budget exceeded`,
+   `unlistable chain level`, `control or line-break character` and `host-supplied`; only these refusals and D5's
+   post-run walk carry them.
    - a chain level that cannot be listed, a two-level collision, or a colliding `/Users` or `/Volumes` (from
      `_read_denies`);
-   - a rule holding a control character (it would split the logged line);
-   - a rule whose target, resolved, is the workspace, an ancestor of it, or inside it (skipping symlinks rules this out
-     at computation, and the check holds that, X2; a later swap is D5's in-tree refusal);
+   - a rule holding a control character (Unicode Cc) or any other character `str.splitlines` breaks on (U+0085,
+     U+2028, U+2029, the C0 separators): `_read_log` splits by it (`:681`), so it would split the logged line;
+   - a computed chain rule (an absolute `read_file(/…)` entry after `_FIXED_DENIES` and `_PROTECTED_READS`; the
+     relative and `*` entries are not resolved) whose target, resolved, is the workspace, an ancestor of it, or inside
+     it (skipping symlinks rules this out at computation, and the check holds that, X2; a later swap is D5's in-tree
+     refusal); a fault in the computation, so its reason carries none of the four phrases;
    - a logged form B longer than **14,000 bytes** (H13's room less an 868-byte margin for a longer prefix; a line cut
      anyway fails closed at D4's posture check), naming the rule count, the bytes and the three levels contributing
      most;
@@ -278,13 +282,14 @@ a copy to its round); keeping the mirror and denying `/Users` (re-rooting refuse
      NFD-normalised, case-folded name is a harness instruction name (`isolated-gemini-review.sh:98`), a
      reviewer-configuration name (`.gemini`, `.antigravity`, `.antigravitycli`, `hooks.json`, `mcp_config.json`, `.env`,
      or beginning `.env.`) or `.git` (a planted one would become the non-git ping's git root): `_ANCESTOR_NAMES`, the
-     entry named rendered and labelled host-supplied. One adapter walk covers the harness and the preflight before
-     either starts a CLI; a second follows the stream (D5). The walks and D5's hooks comparison serve one goal, that a
-     file any local account plants in `/private/tmp` steers no verdict (H22); §6 records what they cannot stop.
+     entry named rendered and labelled host-supplied; an ancestor `_ancestor_problem` cannot list is itself its problem
+     (refused, named rendered). One adapter walk covers the harness and the preflight before either starts a CLI. The
+     walks and D5's hooks comparison serve one goal: a file planted in `/private/tmp` that a walk or the hooks
+     comparison sees steers no published verdict (H22); §6 records what they cannot see or undo.
 5. **A deny only narrows** (E3), so these rules make nothing newly readable. D3's `.vscode` rename is the one
-   deliberate widening; and since a refused read no longer cuts the run, a case-variant retry is reachable (§6).
+   deliberate widening (case-variant retries: §6).
 
-**Not adopted.** The tree under `$HOME` (the earlier draft: trusted, H22; firmlink spellings of `/Users` defeated
+**Not adopted.** The tree under `$HOME` (trusted, H22; firmlink spellings of `/Users` defeated
 descent; leftovers needed locks and a prune; the list too long, H9). `$TMPDIR` (H9, H13). `$TMPDIR`'s parent (no
 shared level on 2026-12-13, but never measured as a location and not emptied at boot; §7 item 1). A shared parent
 under `/tmp` (late siblings, ownership checks in a sticky directory). Relying on F32 (H22, F22). The static 29-rule
@@ -303,23 +308,25 @@ tree, or globs (H6). `nonWorkspaceFileAccessPolicy` or `allowNonWorkspaceAccess`
   naming it, as the instruction pass does (`:486-488`). Only the root is touched (protection is root-only, H5).
   COREDEV-3652 needs only this name: editor configuration the fallback's CLI and the Codex arm already read; writes
   stay denied.
-- **The nine credential-class names** (`.env` and its four variants, `.netrc`, `.npmrc`, `.pypirc`,
-  `.git-credentials`) **are withheld**: denied and never renamed, so a read is refused and the run continues (C3, P2);
-  a rename would hand a committed credential to the model provider. A root entry matching one under the same matcher
-  but not spelled exactly so (`.ENV`, `.Netrc`) refuses (exit 1), named rendered, since the protection and the
-  relative deny are case-sensitive (H5, H6) and it would otherwise be read. A plan citing a committed credential file
-  cannot be reviewed on this backend; neither repository commits one (E1, H5).
+- **The nine credential-class names** (`.env` and its four variants, `.netrc`, `.npmrc`, `.pypirc`, `.git-credentials`)
+  **are withheld**: denied (as above) and never renamed; a rename would hand a committed credential to the model
+  provider. A root entry matching one under the same matcher but not spelled exactly so (`.ENV`, `.Netrc`) refuses
+  (exit 1), named rendered, since the protection and the relative deny are case-sensitive (H5, H6) and it would
+  otherwise be read. A plan citing a committed credential file cannot be reviewed on this backend; neither repository
+  commits one (E1, H5).
 - **Where the code goes.** The pass is appended after the instruction renames' loop and takes the ten names other than
   `.git` as a third argument. It calls the existing `instruction_entries`, so A7c's two copies stay. The embedded
   Python from `def instruction_entries` through `os.rename(path, target)` is left byte-identical, and the new rename is
   spelled differently, because rows anchor on that text (§3 item 6).
 - `.git` is not renamed: it is the disposable clone `disposable_fingerprint` reads
-  (`scripts/review/tree-fingerprint.sh:560-596`); its relative deny refuses reads of it (C3). On the default backend
-  `${TREE}/.git/logs` is removed right after the checkout (`:254`), before the baseline: its `logs/HEAD` likely holds
+  (`scripts/review/tree-fingerprint.sh:560-594`); its relative deny refuses reads of it (C3). On the default backend
+  `${TREE}/.git/logs` is removed right after the checkout (`:254`), and then
+  `[[ -e ${TREE}/.git/logs || -L ${TREE}/.git/logs ]]` refuses with its own
+  `GATE FAILED — could not remove the copy's .git/logs` (exit 1), before the baseline: its `logs/HEAD` likely holds
   git's implicit identity (full name, `user@host`; inferred from `tree-fingerprint.sh:529-533`), readable as `.GIT/…`
   (§6). Nothing reads it (the fingerprint does not descend `.git`).
-- On the default backend, a bound plan whose first path component case-folds to one of the eleven names refuses
-  (exit 1) before staging.
+- On the default backend, a bound plan whose first path component, NFD-normalised and case-folded, is one of the
+  eleven names refuses (exit 1) before staging.
 - `GUARD_NOTE` (`:493`) stays one line with no double quote (A7d). Indicatively, it keeps today's sentences and adds
   that a root `.vscode`, if any, was renamed the same way and is read under its new name; that root credential files
   (the nine names) are withheld by design and not to be read; that the task is staged in `.unleashed-review` at the
@@ -345,37 +352,48 @@ renaming it (COREDEV-3652's plan could not be reviewed); renaming at every depth
   protected root names are denied too, and echoes the logged line's first 120 characters (only the fixed and
   protected rules), rendered.
 - **Reads.** `_DENY_PATTERN` gains the kind `read_file` and captures the parenthesised path as `resolved`; it matches
-  the 1.5.27 and the 1.5.30 message (H4). A `read_file` step's `parameters.Path` is kept. A step that ends:
-  - `DONE` with an `output`: counted `read_file`, as today, and kept for D5;
+  the 1.5.27 and the 1.5.30 message (H4). A `read_file` step's `parameters.Path` is kept if **usable**, a non-empty
+  `str`, absolute (`os.path.isabs`) and NUL-free (a relative one is a tool error, never `DONE`, H6), else as none. "An
+  output" is a non-empty string `tool_info.output`; absent, `null` or `""` is none (here and in D5). A step that ends:
+  - `DONE` with an output: counted `read_file`, as today;
   - `ERROR`, `TOOL_ERROR`, message fullmatching `_DENY_PATTERN` of kind `read_file`: counted `read_file(refused)`, its
     `Path` and `resolved` recorded;
   - `ERROR` whose message carries `user denied permission for read_file(`: `Path` and the parenthesised path recorded
     as auto-denied (`denied_actions` refuses the run, as today);
-  - `DONE` with no `output`: its `Path` recorded as auto-denied, for naming only;
+  - `DONE` with no output: its `Path` recorded as auto-denied, for naming;
   - anything else: admitted and uncounted, as today.
 
-  The read branch is a separate method spelled so the deny-kind rows' anchors (`mutate_antigravity_arm.py:786-829`)
-  still match exactly once.
+  Each step ending in neither `ACTIVE` nor `ERROR` also goes to D5's Outside check (D5 says when). The read branch,
+  given `realpath(<workspace>)`, is a separate method spelled so the deny-kind rows' anchors
+  (`mutate_antigravity_arm.py:786-828`) still match exactly once.
 
-- **Reporting**, once the stream has ended and before any later refusal or the summary: one line
-  `GEMINI ARM READ DENIES <r> rules, <m> bytes, <p>% of the log line's room`; at most twenty lines
+- **Reporting**, once the stream has ended and before any later refusal (`_run`'s stream refusal included) or the
+  summary: one line `GEMINI ARM READ DENIES <r> rules, <m> bytes, <p>% of the log line's room`; at most twenty lines
   `GEMINI ARM REFUSED READ (reviewer-supplied path, rendered) <path>` (the resolved path, else `Path`); one line counting
-  the rest. The summary's `tools=` carries `read_file(refused):N`.
+  the rest; and, whichever refusal wins, one line
+  `GEMINI ARM COMPLETED OUTSIDE READ (reviewer-supplied path, rendered) <path>` per `read_file` step that ended `DONE`
+  with an output and a usable `Path` resolving outside `realpath(<workspace>)`, those §2.5's post-stop scan names
+  included. The summary's `tools=` carries
+  `read_file(refused):N`.
 - **The auto-denied path.** The `denied_actions` refusal gains, per recorded read,
   `the CLI asked to confirm a read of <Path> (resolved <path>; reviewer-supplied, rendered) at step <n>, which no deny rule covers (a path created after the list, a case variant, a directory above the workspace, or an uncovered collision)`,
   or `the stream named no path`. The harness prints that reason as its `GEMINI ARM FAILED` line
   (`AGENT_CONTRACTS.md:113-135`): comment 19258's gap closed.
 - **One lexical renderer for every path the adapter prints** (read lines, the auto-denied clause, the posture echo,
-  §2.2's refusals, the uncovered line); it never resolves or stats what it prints:
-  1. `normpath` (collapsing `//`, `/./`, `..`);
-  2. a path under the workspace's real or given spelling is shown `./<rel>`; else one under `$HOME` or
-     `realpath($HOME)` is shown `~/<rest>`;
-  3. every component holding `@`, every email-shaped token, and every case-insensitive occurrence of `$USER` and of the
-     home directory's basename become `<redacted>`;
-  4. control characters are escaped `\xNN`; the result is cut at 160 characters.
+  the hooks-line echo, §2.2's refusals, the uncovered line); it never resolves or stats what it prints:
+  1. a leading run of slashes collapsed to one, then `normpath` (`//`, `/./`, `..`);
+  2. a path `p` equal to or under a base (`p == base or p.startswith(base + "/")`), the workspace's real or given
+     spelling, is shown `./<rel>`; else one so under `$HOME` or `realpath($HOME)` is shown `~/<rest>`;
+  3. every component holding `@`, every email-shaped token, and every case-insensitive occurrence of each identity
+     token (§2.2 item 3) become `<redacted>`;
+  4. control characters and §2.2 item 4's line-break set are escaped (`\xNN`, `\uNNNN`); the result is cut at 160
+     characters.
 
-  Step 3 also covers other home spellings (`/System/Volumes/Data/Users/<name>/…`, `/USERS/<NAME>/…`) and a
-  cloud-storage path naming the account email, since these strings reach tickets and PRs.
+  Steps 1–2 apply to paths only; the hooks-line echo gets steps 3–4. The posture echo gets step 4, and step 3 only from
+  its first byte differing from the computed form: the bytes before it are the adapter's own fixed and protected rules,
+  which a short `USER` (`al`, `env`, `git`) would otherwise corrupt. Step 3 also covers other home spellings
+  (`/System/Volumes/Data/Users/<name>/…`, `/USERS/<NAME>/…`; cell 38) and a cloud-storage path naming the account email,
+  since these strings reach tickets and PRs.
 
 - **The bound files are named**: the `GEMINI ARM BACKEND` line ends `plan=<PLAN_REL> prompt=<STAGED_PROMPT_REL>` (`-`
   when not given).
@@ -387,9 +405,9 @@ a round on any refused read (the refusal is the rule working, as with F29's comm
 #### 2.5 D5 — what a verdict must rest on
 
 **Accepted.** The harness passes `--plan <PLAN_REL>` when a plan is bound and `--staged-prompt <STAGED_PROMPT_REL>` on
-every round. Right after the `denied_actions` refusal (`:340-344`) the adapter refuses (exit 4) unless at least one
-`read_file` step ended `DONE` with an `output` and its `Path`, made absolute against the workspace if relative and
-resolved with `os.path.realpath`, equals `realpath(<workspace>/<PLAN_REL>)`:
+every round. After the `denied_actions` refusal (`:340-344`) and then the Outside check below, the adapter refuses
+(exit 4) unless at least one `read_file` step ended `DONE` with an `output` and a usable `Path` (D4) whose
+`os.path.realpath` equals `realpath(<workspace>/<PLAN_REL>)`:
 `the reviewer never completed a read of the bound plan <PLAN_REL>; a verdict on it rests on nothing read`.
 
 - The spelling must be resolved: a `DONE` read carries only `Path`, and a `/tmp/…` spelling of an in-tree file is a
@@ -398,21 +416,40 @@ resolved with `os.path.realpath`, equals `realpath(<workspace>/<PLAN_REL>)`:
   catches a future CLI that denies the tree (X2's shape): the plan read fails and the round refuses.
 - Without `--plan` (the preflight; a debugging review, advisory unless written up as a plan) the check is off.
 
-**Then, on every round** (the preflight and debugging reviews included), three refusals (exit 4):
+**On every round** (the preflight and debugging reviews included), four refusals (exit 4): Outside before the
+plan-read check (so a completed outside read is refused and named as such even when the plan was never read), the
+other three after it.
 
+- **Outside.** Every `read_file` step ending in neither `ACTIVE` nor `ERROR` (an `ERROR` is a refusal or a failed
+  read), so `DONE` with or without an output or a state no rule names, must carry a usable `Path` (H14, D4), else
+  `a completed read carried no absolute path`; each, `os.path.realpath`'d and never joined to the workspace, must equal
+  `realpath(<workspace>)` or start with it plus `/` (one predicate, in both places below), else
+  `the reviewer completed a read of <path> (reviewer-supplied, rendered) outside the workspace; the read-deny list did not hold; its content may have reached the model provider; inspect before another round`.
+  A `DONE` read with an output and a usable `Path` is judged in `_Stream`'s read branch, at its event: the run is
+  stopped at the first outside one the adapter parses (`_stop`, as a denied tool's unrefused end does, `:652-656`), so
+  its reason is `_run`'s stream refusal (`:307-309`; a stderr-cap reason precedes it, `:459-465`), the first `_review`
+  returns. After any `_stop`, the complete lines left in `pending`, and those a drain reads (to EOF, at most one
+  second, within `_STREAM_CAP`), are parsed only to name each further such outside read, no other rule applied, so
+  every one already in the stream is named; others completed before the kill lands may reach the provider unnamed
+  (§6). The rest (output-less, an unknown state, an unusable `Path`) are judged after the run, after the
+  `denied_actions` refusal, so H4's soft-denied `DONE` keeps its auto-denied clause. After D1 every legitimate read is
+  in-tree (H8).
 - **In-tree.** A rule-refused `read_file` whose `resolved` path, normalised, lies under the workspace's real path,
   names an entry present there (`os.path.lexists`; the reviewer cannot write the tree, H15), and whose first relative
   component is not exactly one of the eleven names:
-  `the read-deny list refused a read of <path> inside the workspace; a listed entry may have become a link into it`.
+  `the read-deny list refused a read of <path> (reviewer-supplied, rendered) inside the workspace; a listed entry may have become a link into it`.
   When the list is computed, only the protected names cover present tree paths (descent, the two-level refusal; an
   absent re-rooted spelling costs nothing), so this catches a shared-level entry swapped for a link into the tree
   (H22, X1) or a future glob-matching CLI.
-- **Above the workspace.** `_ancestor_problem` walks again; a name now present refuses, rendered and host-supplied.
+- **Above the workspace.** `_ancestor_problem` walks again; a name now present refuses, rendered and host-supplied, as
+  does a level it now cannot list.
 - **Hooks.** Beside the version comparison (`:372-376`), `_read_log` (`:962-966`) also returns the set of `(N, K)`
-  pairs of the log's `loaded N named hooks from K hooks.json file(s)` lines, and the review's set must equal the
-  probe's: `the settings probe loaded hooks <pairs> and the review loaded <pairs>; a hooks file changed between them`.
-  A set, so a repeated line is no change. A hook planted between the probe and the review start still runs, but no
-  verdict it steered survives (§6).
+  pairs of the log's hooks lines. Every line whose message begins with the word `loaded` and contains the words
+  `named hooks from` must fullmatch `loaded (\d+) named hooks from (\d+) hooks\.json file\(s\)` (`keyed()`'s discipline,
+  `:694-706`); any other is refused and named, its echo through the renderer (steps 3–4) and labelled `CLI-supplied`,
+  its source (a format change, not an environment refusal). The review's set must equal the probe's:
+  `the settings probe loaded hooks <pairs> and the review loaded <pairs>; a hooks file changed between them`. A set, so
+  a repeated line is no change. A changed hook has run by then; §6 records what stands and what is not seen.
 
 **Not adopted.** A byte-coverage floor (`M`'s meaning and read caps never measured; ranged reads over-count);
 matching by name; counting a refused or output-less read. A post-run re-`lstat` of every listed entry (the in-tree
@@ -430,24 +467,30 @@ check judges what a swap did; a re-`lstat` would refuse on unrelated churn at th
 #### 2.7 D7 — release, version policy and the "measured on" text
 
 `_MIN_VERSION` stays `(1, 5, 21)`; the read posture was measured on 1.5.30, its shapes first on 1.5.27 (H1). An older
-build honours the rules, ignores them (reads ask and are cut, as in 2.8.38) or cuts the run on a refusal: each fails
-closed, and an unparsable rule is still reported (`antigravity-review-run.py:843-847`). The posture check cannot see a
-matching change (1.5.28 made one without changing the logged line), so V7b joins the skill's per-version re-measures.
+build honours the rules, ignores them (reads ask and are cut, as in 2.8.38) or cuts the run on a refusal; a read any
+build completes outside the workspace (through an in-tree symlink before 1.5.28, H1) is refused by D5's Outside check,
+which needs no `output` and refuses an unusable `Path` (fields measured only from 1.5.27, H14), unless a component of
+its resolution is swapped into the tree before the check (at its event, or after the run for one with no output); and an
+unparsable rule is still reported (`antigravity-review-run.py:843-847`). The posture check cannot see a matching change
+(1.5.28 made one without changing the logged line), so V7b joins the skill's per-version re-measures.
 
 ### 3. Changes
 
 0. **Format first, anchors after** (COREDEV-3527 §3 item 0). The adapter and test modules are made clean under the
    trunk gate (black, isort, ruff, mypy, bandit) and the shell under shellcheck and shfmt before any mutation anchor is
    written. Every anchor and line below is indicative.
-1. **`scripts/review/isolated-gemini-review.sh`**: the sites §2.1–§2.3 and §2.5 name, plus `:443-493` and
-   `:824-834`. No new non-comment line names the CLI (H20).
+1. **`scripts/review/isolated-gemini-review.sh`**: the sites §2.1–§2.3 and §2.5 name, plus `:443-493`, `:824-834`
+   and the header's `:32-34` (after a launch, 1 also covers the adapter's read-deny-list and ancestor refusals). No
+   new non-comment line names the CLI (H20).
 2. **`scripts/review/antigravity-review-run.py`**: `_FIXED_DENIES`, `_PROTECTED_READS`, `_LOGGED_FORM_LIMIT = 14_000`
    (each under a comment citing H5, H13, H16), `_settings(deny)` and `_permissions_logged(deny)` replace `:71-89`;
    `_read_denies`, `_identity_bearing`, `_list_problem`, `_ANCESTOR_NAMES`, `_ancestor_problem` and the renderer are
-   new; in `_review` (`:202-397`) `workspace` (`:290`) moves before the probe, where the ancestors are checked and the
-   list built, checked and given to both `_argv` and both `_read_log` calls; the other sites are §2.4's and §2.5's
-   (pinned in H14 and H18), plus `--plan` and `--staged-prompt` in the parser (`:172-186`). No non-comment line names
-   the CLI, no model id appears, and the module stays Python 3.9-safe.
+   new; in `_review` (`:202-397`) `workspace` (`:290`) moves after `_resolve_cli` (`:233`, so its refusals come
+   first) and before the probe (`:260`), where the ancestors are checked and the list built, checked and given to both
+   `_argv` and both `_read_log` calls; the other sites are §2.4's and §2.5's (pinned in H14 and H18), `--plan` and
+   `--staged-prompt` in the parser (`:172-186`), and the docstring's exit line (`:35-36`:
+   `0 … · 1 a read-deny-list or ancestor refusal before the probe (§2.2 item 4) · 4 anything else, including the adapter's other refusals before the CLI starts`).
+   No non-comment line names the CLI, no model id appears, and the module stays Python 3.9-safe.
 3. **`scripts/review/preflight-antigravity.sh`**: `:72-75` and the ping's `cd` (`:96`) as §2.2 item 2.
 4. **`scripts/pty-capture.py`**: `:30-31`, comment only; lines 27, 32 and 592 and the line count unchanged.
 5. **Tests.**
@@ -455,22 +498,30 @@ matching change (1.5.28 made one without changing the logged line), so V7b joins
      - The stub replaces `{RULES}` in its log lines with the space-joined `deny` array of its own `--settings` (P1)
        and `{RULES_CUT}` with that string less its final character; substitutes `{CWD}` in step bodies; finds its leaf
        from `--log-file` less `.agylog`, not through the mirror (`scripts/tests/fixtures/antigravity-stub.py:126-136`);
-       gains `rewrite_staged_prompt` and a step creating a file the case names (cell 54); and, at the probe, writes a
-       sorted listing of each level of its working directory's real chain into the case directory (cell 23).
+       gains `rewrite_staged_prompt` and steps creating a file or setting a directory's mode as the case names (cell
+       54), and `cwd_marker`, a path to which its run writes `os.path.realpath(os.getcwd())` (a temporary file renamed
+       onto it) before its `sleep` (cells 9, 61, 62); and, at the probe, writes a sorted listing of each level of its
+       working directory's real chain into the case directory (cell 23).
      - `run_adapter` and the harness- and preflight-driving helpers (A5's included) share one check: a `.diag` holding
-       a budget, unlistable-level, control-character or ancestor refusal the cell does not declare (cells 20, 21, 52 and
-       54 declare theirs) fails the cell with a message starting `ENVIRONMENT:` (those levels belong to other
-       processes). `setUpModule` prints, for the CI logs, the `READ DENIES` percentage of a list computed over a fixture
-       working directory, through `getattr(adapter, "_read_denies", None)`, and `READ DENIES n/a` when that is absent
-       (e8f47a7).
+       one of §2.2 item 4's four phrases that the cell does not declare (cells 20, 21, 52 and 54 declare theirs; A4b's
+       two refusal cells declare `host-supplied`, which only a mutant past `_resolve_cli` reaches) fails the cell with a
+       message starting `ENVIRONMENT:` (those levels belong to other processes). Cells 56, 57 and 59's `kept` carry no
+       such check: their unmutated run refuses before any adapter, so an adapter refusal in a mutant's `.diag` is the
+       mutant's effect; rows 71–81, 85–88 and 102–104 score on 56's and 57's own assertions. `setUpModule` prints, for
+       the CI logs, the `READ DENIES` percentage of a list computed over a fixture working directory, through
+       `getattr(adapter, "_read_denies", None)`, and `READ DENIES n/a` when that is absent (e8f47a7).
      - `DENIED` and `DENIED_1526` (`test_antigravity_arm.py:39-43`) carry `Deny:[{RULES}]` (at e8f47a7, today's
        two-rule lines exactly); the four A2 cells logging a literal line (`:719`, `:729`, `:734`, `:739`) build it from
        `{RULES}` and compare with its first 120 characters; `good_case()`'s two `DONE` reads carry `parameters.Path`
        `{CWD}/<prompt>` and `{CWD}/<plan_rel>` and an `output`.
      - `self.workdir` (`:315`, today under the per-user temporary directory) and every other direct-adapter working
-       directory are `mkdtemp(dir=mkdtemp(dir=realpath("/tmp")))` (H9). A cell's plants (cells 20–22, 52, 54) go in
-       that 0700 parent, which `addCleanup` removes; one a killed runner leaves is an ordinary sibling at the shared
-       level, its content beneath every other round's list and walk. `run_adapter` (`:374-432`) gains `plan` and
+       directory, A4b's two refusal cells excepted, are `mkdtemp(dir=mkdtemp(dir=realpath("/tmp")))` (H9). A cell's
+       plants (cells 20–22, 52, 54) go in that 0700 parent, which `addCleanup` removes (a directory a cell or the stub
+       sets to 0o111, cells 17, 18 and 54, gets an `os.chmod(<dir>, 0o700)` cleanup registered after that removal, so it
+       runs first, LIFO, and `rmtree` can list it); one a killed runner leaves is an ordinary sibling at the shared
+       level, its content beneath every other round's list and walk. Cells 52 and 54 work one level deeper, in a `tree`
+       made in that directory, so their parent plays production's run directory and their grandparent, the 0700
+       directory, plays `/private/tmp`, the level the walks guard (H22). `run_adapter` (`:374-432`) gains `plan` and
        `staged_prompt` keyword arguments.
      - `_capture_end(leaf)` and `_reap_disposable_trees` (`:5451-5476`), which find a round's scratch through the
        mirror today, take a `tmp.*` directory as it only when its `round` file holds exactly the leaf's basename
@@ -480,8 +531,13 @@ matching change (1.5.28 made one without changing the logged line), so V7b joins
      - The fallback leaf-write body (`:6182`) finds the leaf by the staged prompt's basename under the fixture's store.
        A7's and A7b's state-directory cells (`:2752`, `:2798`, expecting the mirror's refusal) become cells 4 and 5.
      - A `PATH` shim cannot replace `mktemp` in the harness (H19), so cells 56 and 57 write per subTest a `BASH_ENV`
-       file defining an `mktemp` function that acts only on the run-directory or ping-scratch template (every other
-       call goes to `command mktemp`), and run the harness or `preflight-antigravity.sh` directly with `bash`, as
+       file defining an `mktemp` function that logs each call and acts only on the run-directory or ping-scratch
+       template (`find-fails` adds a `find` that prints nothing and exits 1 for the emptiness call alone;
+       `tmproot-fails` and `inside-checkout` keep the real `mktemp` and add a `cd` failing for `/tmp` alone, or a `pwd`
+       that, in the real `/tmp`, prints a directory of the fixture checkout; cell 59's `kept`, an `rm` that skips only
+       the `.git/logs` operand; every other call goes to `command` unchanged; each function reads its arguments only
+       as `${1-}` or `"$@"`, since the scripts run under `set -u` and call `pwd` with none), and run the harness or
+       `preflight-antigravity.sh` directly with `bash`, as
        `test_an_environment_model_refuses_when_the_harness_is_called_directly` does (no allocation, no binding).
    - **Prefixes.** In `scripts.tests.test_antigravity_arm`: A2 = `A2NothingUnvalidatedReachesTheTranscript`, A2b =
      `A2bTheSettingsProbeGatesTheReview`, A4 = `A4WhatTheCliReceives`, A5 = `A5ThePreflight`, A6 =
@@ -490,9 +546,9 @@ matching change (1.5.28 made one without changing the logged line), so V7b joins
      `A10RefusedRoundsAreMissing`, and two new classes, A12 = `A12ThePromptAndTheTreeAreStaged` and A13 =
      `A13TheReadDenyList` (unit cells over a synthetic root). In `scripts.tests.test_gemini_cli_arm`: GC4a =
      `G4aWhatTheCliReceives`, GC7 = `G7AReviewedTreeCannotConfigureItsReviewer`. Table rows spell full ids.
-   - **The 59 new cells.** "Red" means it fails, or errors on an absent function or option, at e8f47a7 with M1's
-     fixtures; "green, row" means it passes there and only a row naming it reddens it. Item 6's table maps each row
-     to the cells (and subTests) it reddens; "What the cells assert" groups them by decision (cell 10 is D6's).
+   - **The 62 new cells.** "Red" means it fails, or errors on an absent function or option, at e8f47a7 with M1's
+     fixtures; "green, row" means it passes there and only a row naming it reddens it. "What the cells assert"
+     groups them by decision.
 
      | # | Cell | At e8f47a7 |
      | --- | --- | --- |
@@ -504,7 +560,7 @@ matching change (1.5.28 made one without changing the logged line), so V7b joins
      | 6 | `GC4a.test_the_fallback_prompt_is_staged_in_the_workspace` | red: mirror |
      | 7 | `GC7.test_a_committed_unleashed_review_entry_refuses_the_fallback` | red: rc 0 |
      | 8 | `A12.test_the_tree_is_alone_in_a_private_run_directory_and_removed` | red: in scratch |
-     | 9 | `A10.test_a_term_int_or_hup_removes_the_run_directory` | red: no run dir |
+     | 9 | `A10.test_a_term_while_the_reviewer_runs_removes_the_run_directory` | red: in scratch |
      | 10 | `GC4a.test_the_fallback_tree_stays_in_its_scratch` | green, row |
      | 11 | `A5.test_the_ping_runs_from_a_private_scratch_under_the_real_tmp` | red: `$TMPDIR` |
      | 12 | `A13.test_every_chain_sibling_is_denied_and_nothing_else` | red: absent |
@@ -555,6 +611,9 @@ matching change (1.5.28 made one without changing the logged line), so V7b joins
      | 57 | `A5.test_a_foreign_ping_scratch_refuses_and_is_kept` | red: rc 0 |
      | 58 | `A2b.test_a_hooks_file_appearing_after_the_probe_refuses` | red: rc 0 |
      | 59 | `A12.test_the_copy_holds_no_git_logs` | red: read |
+     | 60 | `A2.test_a_completed_read_outside_the_workspace_refuses` | red: rc 0 (`--plan`: no option; `stop`: `denied_actions`) |
+     | 61 | `A10.test_an_int_while_the_reviewer_runs_removes_the_run_directory` | red: in scratch |
+     | 62 | `A10.test_a_hup_while_the_reviewer_runs_removes_the_run_directory` | red: in scratch |
 
    - **What the cells assert**, beyond §2's exit status and reason (and, for a refusal before the probe or launch, no
      stub or shim call):
@@ -564,84 +623,136 @@ matching change (1.5.28 made one without changing the logged line), so V7b joins
        the prompt message. Cells 4 and 5: a state directory under `.agent` (and its folded spelling): rc 0, absent from
        the listing. Cell 6: the shim's prompt path ends `/.unleashed-review/<leaf>.prompt`, with no store path.
      - **D2.** Cell 8: the stub runs in `<realpath(/tmp)>/unleashed-review.<x>/tree`, mode and sole entry as §2.2 item
-       1, the run directory gone after. Cell 9 (3 subTests): TERM, INT or HUP while the reviewer runs; the run
-       directory seen, then gone, the leaf empty. Cell 11: §2.2 item 2's layout, removed after. Cell 56 (6 subTests;
-       at e8f47a7 the direct run exits 1 at the missing plan snapshot, `:568`, with no
-       refusal line): `fail` exits 1 silently, giving the `mktemp` `GATE FAILED` line; `empty` exits 0 silently, giving
-       the shape refusal, not the checkout failure at `/tree`; the other four print an existing directory, giving the
-       shape refusal and leaving it with its content and no `tree`: `foreign`, a fixture outside `TMP_ROOT` holding a
-       sentinel; `dotdot`, an empty template-named directory in that fixture, spelled through an existing
-       `${TMP_ROOT}/unleashed-review.<a>/..`; `leaf`, an empty `unleashed-review.<8 alphanumerics>-x` under
-       `TMP_ROOT`; `sibling`, a template-named one there holding a sentinel (template names take letters and digits
-       only, not `mkdtemp`'s `_`; to other rounds these `TMP_ROOT` fixtures are ordinary siblings, and `addCleanup`
-       removes them). Cell 57 (4 subTests): those four on the preflight's template, no `ping`. Cells 12–19
-       drive `_read_denies` and `_list_problem` over a synthetic root (`.nofollow` and `.resolve` directories, a symlink
-       at each level, a chain with siblings, a tree with top-level `bin/x` and `Library/y`) and expect the exact list or
-       problem: cell 14 (3 subTests) a rule equal to an ancestor, a symlink rule resolving to one, a rule resolving into
-       the tree; cell 16 (2 subTests) a tree holding `bin/<an entry of the synthetic bin>/x`, and one holding top-level
-       `Users/x` beside a synthetic `Users`; cell 17 (2 subTests) a colliding file and a colliding mode-0o111
-       directory; cell 18 a mode-0o111 chain level; cell 19 (2 subTests) a form B of exactly 14,000 bytes passing and
-       one byte more refusing. Cell 55 (3 subTests): chain siblings named with `@`, with the given `USER`, and with the
-       home basename upper-cased, each absent from the rules and listed uncovered. In the working directory's parent:
-       cell 20, 400 long-named siblings; cell 21, a sibling named with a newline, shown escaped; cell 52 (4 subTests), a
-       `GEMINI.md` file, an `.agents` or `.git` directory, or an `.ENV.local` file, named rendered and labelled
-       host-supplied. Cell 22: the working directory holds the re-rooted spelling of a sibling file; rc 0 and a `.diag`
-       line naming it uncovered. Cell 23 parses the review's `--settings`: keys `toolPermission` (`proceed-in-sandbox`)
-       and `permissions` (`deny` only); the first thirteen entries equal a literal; every later one is `read_file(/…)`,
-       none resolving to the working directory or an ancestor; on Darwin `/Users` and `/private/var` are rules, `/tmp`
-       not. Its chain rules are checked against listings of each chain level before the run (L1), by the stub at the
-       probe (Ls) and after (L2), each with the production exclusions (symlink entries and each level's chain component
-       skipped, a colliding entry counted as its descended entries, identity-bearing entries through the shipped
-       `_identity_bearing` with the cell's `USER` and `HOME`, which cell 55 pins, called only after the key, literal and
-       `read_file(/…)` assertions, so the e8f47a7 red stays "two rules"): every chain rule names an entry of
-       L1 ∪ Ls ∪ L2; every entry of L1 ∩ L2 has its rule or, if left out, appears rendered in the `.diag` uncovered
-       line, which holds neither that `USER` nor the home basename (any case). Only an entry created after L1 and gone
-       by Ls, or one removed and recreated around the computation, can flake, as its docstring says. Cell 24 also passes
-       form B.
+       1, the run directory gone after. Cells 9, 61 and 62: TERM, INT and HUP while the reviewer runs, one method and
+       fixture each, so `_kill_during_verification` (`test_antigravity_arm.py:5478`), whose `bulk.mkdir()` and leaf
+       `rglob` (`:5493`, `:5526`) serve one call per fixture, is reused unchanged and no new helper is needed. The
+       case's `review` entry, which the stub takes only on the review run (`--effort` names the probe,
+       `scripts/tests/fixtures/antigravity-stub.py:96-97`), sets `cwd_marker` to a path in the fixture root, outside the
+       tree, and `sleep` 20 (the bound; `_wait_for_every_writer` allows 90 s, `:5416`). The helper's `ready=` (`:5530`)
+       is that marker, as the fallback reviewer-running cell's is (`:5655`), not `wait_for=".agylog"` (`:5604`): the
+       adapter creates `.agylog` before the probe (`antigravity-review-run.py:213-217`). It then signals the capture's
+       process group (`os.killpg`, `:5553`) and waits for every writer (`:5555`); the marker names
+       `<realpath(/tmp)>/unleashed-review.<x>/tree`, that run directory no longer exists, and the leaf is empty. INT
+       goes to the group as a terminal or the capture wrapper sends it (bash defers an INT to its PID alone while a
+       foreground child runs); TERM and HUP likewise go to the group (a TERM to the PID alone orphans the PTY writer and
+       the adapter, whose post-run walk then meets the removed run directory). Cell 10 (D6): the fallback shim's working
+       directory is `tree` directly in the harness's `tmp.*` scratch, not in an `unleashed-review.*` directory (row 9).
+       Cell 11: §2.2 item 2's layout, removed after. Cell 56 (11 subTests; at e8f47a7 the direct run exits 1 at the
+       missing plan snapshot, `:568`, with no refusal line): `fail` exits 1 silently, giving the `mktemp` `GATE FAILED`
+       line; `empty` exits 0 silently, giving the shape refusal, not the checkout failure at `/tree`; `tmproot-fails`
+       gives `TMP_ROOT`'s own `GATE FAILED` line and no `mktemp` call on the run-directory template; `inside-checkout`,
+       with `TMPDIR` a fresh `mkdtemp()` (not the real `/tmp`, so `:152-155` passes on Linux too) and the template call
+       logged inside the fixture checkout, gives the run directory's own inside-checkout line, not `:155`'s, and the
+       directory removed (`TREE_RUN` is set); the other six print an existing directory, made at 0700 unless stated,
+       giving the shape refusal and leaving it with its content and no `tree`: `foreign`, a fixture outside `TMP_ROOT`
+       holding a sentinel; `dotdot`, an empty template-named directory in that fixture, spelled
+       `${TMP_ROOT}/unleashed-review.<a>/..` (an existing `<a>`) then the fixture directory's path relative to
+       `TMP_ROOT` (`os.path.relpath`, as many `..` as its place needs), so it starts `${TMP_ROOT}/`, ends in a template
+       leaf and resolves into the fixture; `leaf`, an empty `unleashed-review.<8 alphanumerics>-x` under `TMP_ROOT`;
+       `sibling`, a template-named one there holding a sentinel; `mode`, an empty template-named one there at 0755;
+       `find-fails`, a template-named one there holding a sentinel, its emptiness `find` failing (a 0300 directory would
+       meet the mode test first and leave row 86 equivalent). `file` prints an empty template-named regular file there
+       at mode 0700, which passes every term but `-d`: the shape refusal, the file kept. Template names take letters and
+       digits only, not `mkdtemp`'s `_`; `addCleanup` removes these `TMP_ROOT` fixtures. Cell 57 (7 subTests): those six
+       and `tmproot-fails` on the preflight's template (no `mktemp` call on it), no `ping`. Cells 12–19 drive
+       `_read_denies` and `_list_problem` over a synthetic root (`.nofollow` and `.resolve` directories, a symlink at
+       each level, a chain with siblings, a non-symlink sibling beside `tree` at the tree's own level, a tree with
+       top-level `bin/x`
+       and `Library/y`) and expect the exact list or problem (cell 12's holding that sibling's rule): cell 14 (3
+       subTests) a rule equal to an ancestor, a symlink rule resolving to one, a rule resolving into the tree; cell 15
+       (2 subTests) that tree, and, skipped where the synthetic root's volume is case-sensitive, one holding lowercase
+       `users/x` and `library/y`: no refusal, `/Users` and `/Library` undescended; cell 16 (2 subTests) a tree holding
+       `bin/<an entry of the synthetic bin>/x`, and one holding top-level `Users/x` beside a synthetic `Users`; cell 17
+       (2 subTests) a colliding file and a colliding mode-0o111 directory; cell 18 a mode-0o111 chain level; cell 19 (2
+       subTests) a form B of exactly 14,000 bytes passing and one byte more refusing. Cell 55 (5 subTests): siblings at
+       the two nearest levels named with `@`, with the given `USER`, and with the home basename upper-cased, each absent
+       from the rules and listed uncovered; `USER` unset with `HOME` `/`, the rules intact and no `<redacted>` anywhere;
+       `USER` `user` beside the synthetic `Users`, which stays a rule. In the working directory's parent: cell 20, 400
+       long-named siblings; cell 21 (3 subTests), a sibling named with a newline, U+2028 or U+0085, shown escaped; cell
+       52 (16 subTests), one per `_ANCESTOR_NAMES` member from a literal in the cell, a file or a directory as the name
+       implies (`GEMINI.md`, `.agents`, `.git` and `.ENV.local` among them, upper case included), and `grandparent`, a
+       `GEMINI.md` two levels up, each named rendered and labelled host-supplied. Cell 22: the working directory holds
+       the re-rooted spelling of a sibling file; rc 0 and a `.diag` line naming it uncovered. Cell 23 parses the
+       review's `--settings`: keys `toolPermission` (`proceed-in-sandbox`) and `permissions` (`deny` only); the first
+       thirteen entries equal a literal; every later one is `read_file(/…)`, none resolving to the working directory or
+       an ancestor; on Darwin `/Users` and `/private/var` are rules, `/tmp` not. Its chain rules are checked against
+       listings of each chain level before the run (L1), by the stub at the probe (Ls) and after (L2), each with the
+       production exclusions (symlink entries and each level's chain component skipped, a colliding entry counted as its
+       descended entries, identity-bearing entries of the two nearest levels through the shipped `_identity_bearing`
+       with the cell's `USER` and `HOME`, which cell 55 pins, called only after the key, literal and `read_file(/…)`
+       assertions, so the e8f47a7 red stays "two rules"): every chain rule names an entry of L1 ∪ Ls ∪ L2; every entry
+       of L1 ∩ L2 has its rule or, if left out, appears rendered in the `.diag` uncovered line, which holds neither that
+       `USER` nor the home basename (any case). Only an entry created after L1 and gone by Ls, or one removed and
+       recreated around the computation, can flake, as its docstring says. Cell 24 also passes form B.
      - **D3.** Cell 25: a committed root `.vscode` directory and a nested one: the root one becomes
        `.vscode.unleashed-review` with its content and no original, the nested one is unchanged, and the list holds
        `read_file(.vscode)`. Cell 26: a committed `.VSCODE` becomes `.VSCODE.unleashed-review`. Cell 27: a committed
        `.vscode` beside a committed file in `.vscode.unleashed-review`; stderr holds `refusing to rename onto it` and
-       the repr-quoted `'.vscode.unleashed-review'`, no `Traceback` (under row 30 the rename raises). Cell 28: the plan
-       under the root `.vscode`. Cell 29: the staged guard names the `.vscode` rename, the withheld credential files,
-       `.unleashed-review` and workspace-relative citations. Cell 50 (2 subTests): a committed root `.env` or `.netrc`:
-       rc 0, kept under its own name with its content, no `<name>.unleashed-review`, its rule listed. Cell 51 (2
-       subTests): a committed root `.ENV` or `.Netrc`, named. Cell 59: the stub cannot read `.git/logs/HEAD` but reads
-       `.git/HEAD`.
+       the repr-quoted `'.vscode.unleashed-review'`, no `Traceback` (under row 30 the rename raises). Cell 28 (2
+       subTests): the plan under the root `.vscode`, or under `.VSCODE` (the check's case fold refuses it on Linux too).
+       Cell 29: the staged guard names the `.vscode` rename, the withheld credential files, `.unleashed-review` and
+       workspace-relative citations. Cell 50 (2 subTests): a committed root `.env` or `.netrc`: rc 0, kept under its own
+       name with its content, no `<name>.unleashed-review`, its rule listed. Cell 51 (2 subTests): a committed root
+       `.ENV` or `.Netrc`, named. Cell 59 (2 subTests): `read`, the stub cannot read
+       `.git/logs/HEAD` but reads `.git/HEAD`; `kept`, run directly with `bash` and the skipping `rm`: the `.git/logs`
+       `GATE FAILED` line, exit 1.
      - **D4.** Cell 30 logs form B cut inside its last rule (`{RULES_CUT}`, no closing `]`), then
-       `, toolPermission=proceed-in-sandbox`; cell 31, form B then ` x`; each rc 4, differing from a computed form only
-       where its row looks. Cell 32: the rule count, `first difference at byte`, the read clause and both COREDEV-3641
-       phrases. Cell 33 (2 subTests, the 1.5.27 and 1.5.30 message shapes): refused reads of an absent path in the
-       working directory and one under the fixture `$HOME`: rc 0, `read_file(refused):2`, `REFUSED READ` lines
-       `./<rel>` and `~/<rel>`. Cells 34 and 35: a "no such file" read error, and a read step with a command-kind deny
-       message, not counted refused. Cell 36 (2 subTests: `Path` equal to the resolved path, or spelled through
-       `/tmp`): a user-denied read then `denied_actions`; rc 4, both paths in the `FAILED` line and `.diag`. Cell 37:
-       the same through a `DONE` step with no `output`. Cell 38 (5 subTests), paths built from the cell's `HOME` and
-       `USER`: in-tree (`./x`), home (`~/x`), `//` and `..` spellings (normalised), `/private/tmp/<USER>-x/y` and a
-       component holding `name@example.org` (both `<redacted>`); no account name in `.diag`. Cells 39–42: a newline
-       escaped; a 400-character path cut at 160; 21 refused reads giving 20 lines and a count; `REFUSED READ` before
-       `FAILED`. Cell 43: the base run's `READ DENIES` line. Cell 44: `plan=` and `prompt=` with the fixture's values.
+       `, toolPermission=proceed-in-sandbox`; cell 31, form B then ` x`; each rc 4 (§2.4's "only where the row
+       looks"). Cell 32 (2 subTests): the rule count, `first difference at byte`, the read clause and both COREDEV-3641
+       phrases; `env`, with `USER` `env` (inside `.env`) and a line differing only past 120 characters, the echo equal
+       to the computed form's first 120. Cell 33 (2 subTests, the 1.5.27 and 1.5.30 message shapes): refused reads of
+       an absent path in the working directory and one under the fixture `$HOME`: rc 0, `read_file(refused):2`,
+       `REFUSED READ` lines `./<rel>` and `~/<rel>`, rendered from the resolved paths; in the 1.5.30 subTest the
+       working-directory read is quoted in a spelling other than its resolved path (its `/tmp/…` spelling, or, where
+       `realpath("/tmp")` is `/tmp`, a fixture symlink to the working directory), so row 37 kills on Linux too. Cells
+       34 and 35: a "no such file" read error, and a read step with a command-kind deny message, not counted refused.
+       Cell 36 (2 subTests: `Path` equal to the resolved path, or spelled through `/tmp`): a user-denied read, of a
+       path in a fresh `mkdtemp` under `realpath("/tmp")` (outside the working directory and `$HOME`, so the two
+       spellings render differently), then `denied_actions`; rc 4, both paths, exactly as rendered, in the `FAILED`
+       line and `.diag`. Cell 37 (2 subTests): the same through a
+       `DONE` step with no `output` key, or `"output": ""`. Cell 38 (9 subTests), paths built from the cell's `HOME`
+       and `USER`: in-tree (`./x`), home (`~/x`), a leading `//` and a `..` spelling (normalised),
+       `/private/tmp/<USER>-x/y`, a component holding `name@example.org`, `upper-cased` (`/USERS/<USER upper-cased>/x`)
+       and `firmlink` (`/System/Volumes/Data/Users/<USER>/x`), each `<redacted>`, and `<home>-other/x` (not shown under
+       `~`); no account name, in any case, in `.diag`. Cells 39–42: a newline escaped; a 400-character path cut at 160;
+       21 refused reads giving 20 lines and a count; `REFUSED READ` before `FAILED`. Cell 43: the base run's
+       `READ DENIES` line. Cell 44: `plan=` and `prompt=` with the fixture's values.
      - **D5.** Cells 45–48 pass `--plan` and `--staged-prompt`, the plan in the working directory, and expect rc 4 and
-       the plan-read reason unless stated. Cell 45 reads only other files. Cell 46 (2 subTests): the plan read by its
-       real and by its `/tmp/…` spelling (skipped where `realpath("/tmp")` is `/tmp`): rc 0. Cell 47 (2 subTests): the
-       plan read only refused, or only through an output-less `DONE` without `denied_actions` (the plan-read refusal
-       precedes the in-tree one). Cell 48: a file of the plan's basename elsewhere. Cell 49: a harness round whose stub
-       reads no plan: rc 4, empty transcript. Cell 53 (3 subTests), no `--plan`: a refused read of a present
-       `{CWD}/src/x`: rc 4 naming `./src/x`; of an absent tree path or a present root `.env`: rc 0 (positive controls).
-       Cell 54: the stub creates a `GEMINI.md` in the working directory's parent mid-review: rc 4 naming it, empty
-       transcript. Cell 58: only the review log says `loaded 2 named hooks from 2 hooks.json file(s)` (the probe's,
-       `from 1`): rc 4, both pairs named.
+       the plan-read reason unless stated. Cell 45 reads only other files, each inside the working directory, so no
+       Outside reason appears. Cell 46 (2 subTests): the plan read by its real and by its `/tmp/…` spelling (skipped
+       where `realpath("/tmp")` is `/tmp`): rc 0. Cell 47 (4 subTests): the plan read only refused, or only through an
+       output-less `DONE` (the key absent, `null` or `""`) without `denied_actions` (the plan-read refusal precedes the
+       in-tree one). Cell 48: a file of the plan's basename elsewhere inside the working directory
+       (`src/<plan basename>`), so no Outside reason appears. Cell 49: a harness round whose stub reads no plan: rc 4,
+       empty transcript. Cell 53 (3 subTests), no `--plan`: a refused read of a present `{CWD}/src/x`: rc 4 naming
+       `./src/x`; of an absent tree path or a present root `.env`: rc 0 (positive controls). Cell 54 (3 subTests):
+       mid-review the stub creates a `GEMINI.md` in the working directory's parent or (`grandparent`) two levels up, or
+       makes that parent mode 0o111 (`skipIf` euid 0): rc 4 naming it, empty transcript.
+       Cell 58 (2 subTests): only the review log says `loaded 2 named hooks from 2 hooks.json file(s)` (the probe's,
+       `from 1`): rc 4, both pairs named; `files`, both logs say `loaded 2 named hooks from 1 hooks.json files` then
+       the fixture `$HOME` and `name@example.org`: rc 4, the line named `CLI-supplied`, `<redacted>`, no `USER` in any
+       case. Cell 60 (12 subTests), no `--plan` or `denied_actions` unless stated: a `DONE` read under the fixture
+       `$HOME`, one through an in-tree symlink to a fixture file outside the working directory, two outside `DONE` reads
+       with the `output` key absent or `""`, and one outside in the unknown state `COMPLETED` with an output: rc 4,
+       each named; `DONE` reads with no `Path` or with `Path` `""`, `"src/x"` or `5`: rc 4, `no absolute path`;
+       `--plan`, the plan bound and never read and one outside `DONE` read with no `output` (judged after the run):
+       the Outside reason, not the plan-read one; `stop`, its stream one write (the stub's `raw_stdout`): an outside
+       `DONE` read with an output, then a second and a result carrying `denied_actions`: rc 4, the Outside reason
+       naming the first, not the `denied_actions` one, and two `COMPLETED OUTSIDE READ` lines, one per path; the
+       cell's positive control, an in-tree `DONE` read by its `/tmp/…` spelling (or cell 33's fixture link where
+       `realpath("/tmp")` is `/tmp`): rc 0, no `COMPLETED OUTSIDE READ` line.
    - **Existing cells changed** (expected text and fixtures only): A4's settings pin (by cell 23); the posture cells
      echoing a line; the four literal-line A2 cells; A7's and A7b's state-directory cells; the preflight cells; the
-     stub-driven leaf cells; the kill cells' scratch lookup and reaper; any cell whose two logs' hooks lines differ.
-     Each is listed in the M1 entry.
+     stub-driven leaf cells; the kill cells' scratch lookup and reaper; any cell whose two logs' hooks lines differ or
+     whose `DONE` read lacks a usable `Path`; A4b's positive control (its refusal cells, `:2447` and `:2461`, keep
+     `self.workdir = self.root / "copy"`, outside every reviewer-writable root, so only `_resolve_cli`'s tree rule
+     refuses, `:2415-2419`). Each is listed in the M1 entry.
    - **On Linux** (the `validate` job, `.github/workflows/plugin-ci.yml:37`, `:167`, unprivileged): name matching folds
-     case on every platform, so cells 2, 7, 26, 51 and 52 run there; cell 46's `/tmp` subTest and cell 23's Darwin
-     assertions skip; cells 17 and 18 are `skipIf(os.geteuid() == 0)`, since root lists a mode-0o111 directory. No cell
-     needs root.
+     case on every platform, so cells 2, 7, 26, 51 and 52 run there; cell 46's `/tmp` subTest, cell 15's lowercase
+     subTest and cell 23's Darwin assertions skip; cells 17 and 18 and cell 54's 0o111 subTest are
+     `skipIf(os.geteuid() == 0)`, since root lists a mode-0o111 directory. No cell needs root.
 6. **`scripts/tests/mutate_antigravity_arm.py`.**
-   - **Existing rows** (cited by the line of their opening parenthesis), measured by §4 V3, not assumed; every row
-     either table reports `OPERATOR BROKEN` is re-taken and listed in the M2 entry.
+   - **Existing rows** (cited by the line of their opening parenthesis), measured by §4 V3, not assumed.
      - Expected `OPERATOR BROKEN`, re-anchored with cells unchanged: `:119`, `:151`, `:161`, `:172`, `:179`, `:1107`
        (anchor `found.group(1) not in _PERMISSIONS_LOGGED`, re-expressed on the computed `forms`), whose cells now log
        lines built from `{RULES}` (`:119`'s and `:1107`'s, lines no list can equal), so only equality refuses them;
@@ -649,18 +760,22 @@ matching change (1.5.28 made one without changing the logged line), so V7b joins
        `:921`, `:928`, `:935` (the `_SETTINGS` literal): `_settings()` emitting an `allow` key, then `command(*)` and
        `write_file(*)` dropped from `_FIXED_DENIES`, each killed by cell 23; `:1284` and `:1871` (anchor and extra
        edit) and `:1262`'s extra edit, quoting the `_read_log(... config, workspace)` calls, and `:1850`, the probe
-       `_argv` call's tail, each re-expressed on the call that also takes the list.
+       `_argv` call's tail, each re-expressed on the call that also takes the list. `:1262` also gains a third extra
+       edit guarding D5's hooks-pairs comparison with `probe_facts is not None`, as its second guards the version's,
+       and `:1284`'s replacement dict also carries the fixtures' base pairs `{(2, 1)}` (the `loaded 2 named hooks from
+       1 hooks.json file(s)` line, `test_antigravity_arm.py:85`, `:145`) under D5's key, so neither kills by a
+       `TypeError` or `KeyError` (V3).
      - Anchor kept, mutation rewritten: `:186` and `:256`, whose mutation names `_PERMISSIONS_LOGGED[1:]` (now
        `forms[1:]`; not run before the rewrite, since a `NameError` is not a kill).
      - Expected to stay: `:193`, `:207`, `:218`, `:229`; `:613` (`held answer discarded on exit`, anchor
        `cleanup() {\n\trm -rf "${SCR}"\n`) and the fallback table's twin (`mutate_gemini_cli_arm.py:188`); `:997`;
-       `:1223`; `:786-829`; `:1324` (`os.rename(path, target)`, still unique); `:1331`; `:1678`, `:1688` and `:1895`
+       `:1223`; `:786-828`; `:1324` (`os.rename(path, target)`, still unique); `:1331`; `:1678`, `:1688` and `:1895`
        (the rename pass's matcher and walk, left byte-identical by §2.3's placement of the new pass).
      - Changed in M1's commit: `post-staging instruction check skipped` (`:667`) drops the state-directory cell (renamed
        as cell 4) and keeps `test_a_plan_staged_under_an_instruction_path_refuses`, so no row names a missing cell id.
    - **The runner.** `_run_one` scores a row whose cells' output carries `ENVIRONMENT:` (§3 item 5) as broken, printed
      `ENVIRONMENT` and counted in `survivors/broken/not run`, never `RED (killed)`.
-   - **Eighty-three new rows** (H harness, A adapter, P preflight; mutations indicative); the table then holds 339.
+   - **115 new rows** (H harness, A adapter, P preflight; mutations indicative); the table then holds 371.
 
      | Row | File | Mutation | Cells |
      | --- | --- | --- | --- |
@@ -670,10 +785,10 @@ matching change (1.5.28 made one without changing the logged line), so V7b joins
      | 4 | H | the prompt digest comparison → `false` | 3 |
      | 5 | H | fallback launch → `${TREE}/${PROMPT_REL}` | 6 |
      | 6 | H | default `TREE_BASE` → `${SCR}` | 8 |
-     | 7 | H | the cleanup's `TREE_RUN` line dropped | 8, 9 |
-     | 8 | H | a TERM/INT/HUP trap emptying `TREE_RUN` | 9 |
+     | 7 | H | the cleanup's `TREE_RUN` line dropped | 8, 9, 61, 62 |
+     | 8 | H | a TERM/INT/HUP trap emptying `TREE_RUN` | 9, 61, 62 |
      | 9 | H | fallback `TREE_BASE` made like the default's | 10 |
-     | 10 | P | the ping scratch back under `$TMPDIR` | 11 |
+     | 10 | P | the ping's `TMP_ROOT` set to `$TMPDIR`'s physical path | 11 |
      | 11 | A | the chain component not excluded at its level | 12, base run |
      | 12 | A | the tree's own level skipped | 12 |
      | 13 | A | root entries not listed | 12 |
@@ -688,7 +803,7 @@ matching change (1.5.28 made one without changing the logged line), so V7b joins
      | 22 | A | the resolved at-above-into check → no-op | 14 (each) |
      | 23 | A | the budget check → no-op | 19 (over), 20 |
      | 24 | A | the budget compared with `>=` | 19 (at limit) |
-     | 25 | A | the control-character check → no-op | 21 |
+     | 25 | A | the control-character check → no-op | 21 (each) |
      | 26 | A | `_PROTECTED_READS` emptied | 23 |
      | 27 | A | the probe given no read rules | 24 |
      | 28 | H | the `.vscode` rename → no-op | 25 |
@@ -706,10 +821,10 @@ matching change (1.5.28 made one without changing the logged line), so V7b joins
      | 40 | A | `REFUSED READ` lines not printed | 33 |
      | 41 | A | the auto-denied clause omitted | 36 (both) |
      | 42 | A | the resolved path taken from the quoted spelling | 36 (`/tmp`) |
-     | 43 | A | an output-less `DONE` read not recorded | 37 |
-     | 44 | A | paths not normalised | 38 (`//`, `..`) |
+     | 43 | A | an output-less `DONE` read not recorded | 37 (each) |
+     | 44 | A | the renderer's step 1 dropped | 38 (`//`, `..`) |
      | 45 | A | `$HOME` not compared | 38 (home) |
-     | 46 | A | `$USER` and the home basename not redacted | 38 (`$USER`) |
+     | 46 | A | `$USER` and the home basename not redacted | 38 (`$USER`, firmlink) |
      | 47 | A | `@` and email-shaped tokens not redacted | 38 (`@`) |
      | 48 | A | control characters not escaped | 39 |
      | 49 | A | the 160-character cut dropped | 40 |
@@ -732,12 +847,12 @@ matching change (1.5.28 made one without changing the logged line), so V7b joins
      | 66 | P | the ping run in the scratch, not in `ping` | 11 |
      | 67 | A | the in-tree refusal → no-op | 53 (present) |
      | 68 | A | a colliding `/Users` or `/Volumes` descended | 16 (`Users`) |
-     | 69 | A | identity-bearing chain rules kept | 55 (each) |
-     | 70 | A | the post-run ancestor walk dropped | 54 |
-     | 71 | H | the run directory's shape check → no-op | 56 (empty) |
+     | 69 | A | identity-bearing chain rules kept | 55 (`@`, `USER`, basename) |
+     | 70 | A | the post-run ancestor walk dropped | 54 (each) |
+     | 71 | H | the run directory's whole shape check (`[[ ]]`, `MODE`, `FIRST`) dropped, `TREE_RUN` set unchecked | 56 (empty, leaf) |
      | 72 | H | `TREE_RUN` assigned before the shape check | 56 (foreign) |
      | 73 | H | the run directory's `mktemp` failure → no-op | 56 (fail) |
-     | 74 | P | the ping scratch's shape check → no-op | 57 (foreign) |
+     | 74 | P | the ping scratch's whole shape check dropped, `SCRATCH` set unchecked | 57 (foreign, leaf) |
      | 75 | P | `SCRATCH` assigned before the shape check | 57 (foreign) |
      | 76 | H | the run directory's parent anchor dropped | 56 (dotdot) |
      | 77 | H | the leaf anchor loosened to `unleashed-review.*` | 56 (leaf) |
@@ -745,21 +860,64 @@ matching change (1.5.28 made one without changing the logged line), so V7b joins
      | 79 | P | the ping scratch's parent anchor dropped | 57 (dotdot) |
      | 80 | P | the ping leaf anchor loosened to a prefix glob | 57 (leaf) |
      | 81 | P | the ping scratch's emptiness test dropped | 57 (sibling) |
-     | 82 | A | the probe-to-review hooks comparison dropped | 58 |
-     | 83 | H | the `.git/logs` removal dropped | 59 |
+     | 82 | A | the probe-to-review hooks comparison dropped | 58 (`from 2`) |
+     | 83 | H | the `.git/logs` removal dropped | 59 (`read`) |
+     | 84 | A | `hooks.json` dropped from `_ANCESTOR_NAMES` | 52 (`hooks.json`) |
+     | 85 | H | the run directory's mode test dropped | 56 (mode) |
+     | 86 | H | the run directory's emptiness `find` status ignored | 56 (find-fails) |
+     | 87 | P | the ping scratch's mode test dropped | 57 (mode) |
+     | 88 | P | the ping scratch's emptiness `find` status ignored | 57 (find-fails) |
+     | 89 | A | empty identity tokens not skipped | 55 (unset) |
+     | 90 | A | leading slashes not collapsed | 38 (`//`) |
+     | 91 | A | identity tested on rules above the two nearest levels | 55 (`user`) |
+     | 92 | A | step 2's base tested as a bare string prefix | 38 (`<home>-other`) |
+     | 93 | A | collisions tested with `lexists` | 15 (lowercase) |
+     | 94 | A | the post-run ancestor listing error swallowed | 54 (0o111) |
+     | 95 | A | hooks lines not keyed as a family | 58 (`files`) |
+     | 96 | A | the Outside check → no-op | 60 (each but the positive control) |
+     | 97 | A | the Outside check compared without `realpath` | 60 (symlink) |
+     | 98 | H | the `.git/logs` absence check → no-op | 59 (`kept`) |
+     | 99 | A | an output-less `DONE` read skipped by the Outside check | 60 (`output` absent, `""`) |
+     | 100 | A | the Outside check applied to `DONE` reads only | 60 (`COMPLETED`) |
+     | 101 | A | D4's usable-`Path` test accepting a non-absolute `Path` at capture | 60 (`Path` `""`, `src/x`) |
+     | 102 | H | the run directory's `TMP_ROOT` failure → no-op | 56 (tmproot-fails) |
+     | 103 | P | the ping scratch's `TMP_ROOT` failure → no-op | 57 (tmproot-fails) |
+     | 104 | H | the inside-checkout refusal → no-op | 56 (inside-checkout) |
+     | 105 | A | the pre-probe ancestor walk stopping after the nearest ancestor | 52 (grandparent) |
+     | 106 | A | the post-run ancestor walk stopping after the nearest ancestor | 54 (grandparent) |
+     | 107 | A | renderer step 3 applied to the whole posture echo | 32 (`env`) |
+     | 108 | H | the protected-plan check comparing the exact spelling | 28 (`.VSCODE`) |
+     | 109 | A | identity tokens redacted case-sensitively | 38 (upper-cased) |
+     | 110 | A | the Outside check run after the plan-read check | 60 (`--plan`) |
+     | 111 | A | the read branch's Outside stop dropped (left to the post-run check) | 60 (`stop`) |
+     | 112 | A | `COMPLETED OUTSIDE READ` lines not printed | 60 (`stop`) |
+     | 113 | H | the run directory's `-d` test dropped | 56 (file) |
+     | 114 | A | the hooks-line echo not rendered | 58 (`files`) |
+     | 115 | A | the post-stop scan dropped (no line after the stop parsed) | 60 (`stop`) |
 
      Rows 6 and 10 also raise `_LOGGED_FORM_LIMIT` to `10**7`, since their mutants put the tree or the ping under the
-     fixtures' `$TMPDIR` (667 entries on 2026-12-13), whose list would refuse on the budget (scored broken); so each
-     fails cell 8 or 11 on its location assertion. Row 9 also defines `TMP_ROOT` on the fallback, so cell 10 fails on
-     the location, not an unbound variable. Row 11's "base run" is A2 `test_the_valid_base_run_passes`, red on rc 1 (an
-     ancestor in the list). Rows 33 and 34 replace `found.group(1) not in forms` with
+     fixtures' `$TMPDIR` (667 entries on 2026-12-13), whose list would refuse on the budget (scored broken), and row 10
+     leaves the template and shape check as they are, which then pass; so each fails cell 8 or 11 on its location
+     assertion. Row 9 also defines `TMP_ROOT` on the fallback, so cell 10 fails on the location, not an
+     unbound variable. Row 11's "base run" is A2 `test_the_valid_base_run_passes`, red on rc 1 (an ancestor in the list,
+     no `ENVIRONMENT` phrase). Rows 33 and 34 replace `found.group(1) not in forms` with
      `not any(form.startswith(found.group(1)) for form in forms)` and
-     `not any(found.group(1).startswith(form) for form in forms)`, string prefixes as `:161` reads one. Row 55 kills on
-     macOS, where the table runs. Row 59's cells, A10 `test_a_hard_kill_during_verification_publishes_nothing` and
-     `test_a_term_during_verification_publishes_nothing`, go red on "moment reached": without the marker the fixture
-     never finds the default backend's scratch. Rows 72 and 75 kill on the foreign directory the cleanup removes, row 73
-     on the shape refusal replacing the `mktemp` line, rows 76–81 on their subTest's directory removed and no shape
-     refusal. The `-O` test has no row (§4 V2).
+     `not any(found.group(1).startswith(form) for form in forms)`, string prefixes as `:161` reads one. Rows 55 and 93
+     are declared in `NEEDS` as `darwin`: their subTest skips on Linux while its cell runs, so the baseline would not
+     report them NOT RUN (`mutation_platform.py:69-83`); so are row 42, equivalent where `realpath("/tmp")` is `/tmp`
+     (cell 36's two spellings then coincide), and row 10, equivalent where `$TMPDIR`'s physical path is
+     `realpath("/tmp")` (the fixtures' `TMPDIR` is `tempfile.gettempdir()`, `/tmp` on Linux). Row 105 kills on the stub
+     having run (the post-run walk then refuses, exit 4, not 1). Row 59's cells, A10
+     `test_a_hard_kill_during_verification_publishes_nothing` and `test_a_term_during_verification_publishes_nothing`,
+     go red on "moment reached": without the marker the fixture never finds the default backend's scratch. Row 71
+     kills `empty` on the checkout failure at `/tree` replacing the shape refusal; rows 72, 74 and 75 kill on the
+     foreign directory the cleanup removes, row 73 on the shape refusal replacing the `mktemp` line, rows 76–81 and
+     85–88 (and 71's and 74's `leaf`) on their subTest's directory removed and no shape refusal, rows 102 and 103 on a
+     template `mktemp` call and its line replacing `TMP_ROOT`'s, row 104 on the missing inside-checkout line, row 98 on
+     the missing `.git/logs` refusal, row 113 on the checkout failure and the file removed. Row 101 edits D4's capture
+     (the Outside check only ever sees what D4 kept), and `realpath` then resolves `""` and `src/x` against the
+     adapter's working directory, the workspace, so they pass. Row 111 kills on the `denied_actions` reason replacing
+     the Outside one, row 115 on the second path's line missing. The `-O` test and the drain have no row (§4 V2).
 7. **Documentation**, each `SKILL.md` edit inside its existing physical line (`wc -l` stays 482; H20), with no model id
    or label and no launch-shaped code span naming the CLI.
    - `skills/gemini-review/SKILL.md`: `:50` a plan under a protected root name refuses too; `:63-64` the note also
@@ -773,14 +931,20 @@ matching change (1.5.28 made one without changing the logged line), so V7b joins
      `:106` the `.vscode` rename, the withheld credential names and their variant refusal, the staged task and the
      `.unleashed-review` refusal replace the store-path clause; `:109` "is auto-denied and the round ends MISSING"
      becomes: refused and the review continues, except a late path, a case variant, an ancestor or an uncovered
-     collision, which ends the round MISSING with the path named; D5's four refusals; the per-version list gains
-     `COREDEV-3650 §4 V7b`; `:143-144` "the command, write and read denies above"; `:166` the default backend renames a
-     root `.vscode` and withholds credential names; `:266` the flag row `--settings <the computed denies>`, effect "No
-     reviewer command or write, and no read outside the workspace or of a protected root name", within the column
-     widths; `:291` the files to read are cited by repository-relative path (a read outside the copy is refused on the
-     default backend); `:333` D4's new lines and fields.
+     collision, which ends the round MISSING with the path named; D5's five refusals (the Outside one: the content may
+     have reached the model provider; inspect before another round) and, beside them, that a case variant of a
+     protected root name is read (§6); the per-version list gains `COREDEV-3650 §4 V7b`; `:143-144` "the command,
+     write and read denies above"; `:166` the default backend renames a root `.vscode` and withholds
+     credential names; `:266` the flag row `--settings <the computed denies>`, effect "No reviewer command or write;
+     reads outside the workspace or of protected names (exact case) denied" (34 and 99 characters; the columns hold 34
+     and 103); `:291` the files to read are cited by repository-relative path, or by the checkout's absolute path, which
+     staging rewrites to the copy; any other absolute path is refused on the default backend (`:232`, `:236`, `:352-353`
+     and `:360` stay); `:73-75` and the code block's exit comment `:188-191`, each within its physical lines: a 1 after
+     a launch also covers the adapter's read-deny-list and ancestor refusals (its others stay 4); `:331`, that such a
+     refusal is exit 1 with its `FAILED` line, not `GATE FAILED`; `:333` D4's new lines and fields, saying the same of a
+     `COMPLETED OUTSIDE READ` line.
    - `AGENT_CONTRACTS.md:113-135`: on the default backend a refused read is named in `.diag` and an auto-denied one in
-     the `GEMINI ARM FAILED` line.
+     the `GEMINI ARM FAILED` line; `:136-138`, as `SKILL.md:73-75`.
 8. **Version 2.8.39 in all five places, plus the changelog.** Red first: bump `plugin.json` alone and record
    `VERSION_SYNC_ENFORCE=strict bash scripts/validate-version-sync.sh` exiting 1 naming the README H1, the README
    What's New section, `marketplace.json` and the CHANGELOG entry. Then `.claude-plugin/plugin.json:3`; `README.md:1`; a
@@ -788,8 +952,9 @@ matching change (1.5.28 made one without changing the logged line), so V7b joins
    `.claude-plugin/marketplace.json:15`; and `CHANGELOG.md`: `## [2.8.39] — <the bump's date>` under an empty
    `## [Unreleased]`, with `### Fixed` and `### Tests`. Both are in the user-facing voice of 2.8.38's entries, carry no
    ticket key, lead with a bold sentence (a stray read no longer ends a Gemini round on the Antigravity backend), say
-   what still ends a round, and carry the version-floor sentence: the minimum version is unchanged at 1.5.21, and the
-   read posture was measured on 1.5.30. `### Tests` gives the 59 cells and the table's 339 rows, each killed. Neither
+   what still ends a round and that a case variant of a protected root name is read, not refused, and carry the
+   version-floor sentence: the minimum version is unchanged at 1.5.21, and the read posture was measured on 1.5.30.
+   `### Tests` gives the 62 cells and the table's 371 rows, each killed. Neither
    copies 2.8.38's "Still refused" wording (COREDEV-3649). The older README sections stay as written.
 9. **`scripts/review/callers-scan-exemptions.tsv`, regenerated last** in every commit that edits a file carrying
    records, this plan included once tracked (`git add` first; the scan reads only `git ls-files`); each new record read,
@@ -802,17 +967,15 @@ matching change (1.5.28 made one without changing the logged line), so V7b joins
 
 ### 4. Verification cells (each seen red, for its stated reason, before green)
 
-- **V1. Red first** (M1). With only §3 item 5's fixtures applied to e8f47a7, the existing suite is green and each of
-  the 59 cells is run alone: the red ones fail (or error) for the stated reason; the six "green, row" cells (3, 10, 30,
-  31, 34, 35) pass. Each `FAIL` or `ERROR` line and the run's wall time go into the Progress Log.
-- **V2. Red for its own reason.** A cell red at e8f47a7 only through an absent function or option (12–19, 45–48, 55),
-  and each "green, row" cell, is shown red for its own reason under its row by V3's per-row procedure. A positive
+- **V1. Red first** (M1). With only §3 item 5's fixtures applied to e8f47a7, the existing suite is green and each of the
+  62 cells is run alone: the red ones fail (or error) for the stated reason; the six "green, row" cells pass. Each
+  `FAIL` or `ERROR` line and the run's wall time go into the Progress Log.
+- **V2. Red for its own reason.** A cell red at e8f47a7 only through an absent function or option (12–19, 45–48, 55,
+  cell 60's `--plan`), and each "green, row" cell, is shown red for its own reason under its row by V3's per-row procedure. A positive
   control (a subTest asserting only that a legitimate run passes, such as cell 46's real-spelling subTest) needs no
   row; every other cell and subTest has one in §3 item 6. Held by inspection, named in the M2 entry, as no
-  unprivileged cell drives them: `TMP_ROOT`'s failure (`cd` and `pwd` are builtins; `/tmp` cannot be removed); the
-  shape check's `-O` (no such cell can make a directory another account owns); the inside-checkout refusal
-  (`antigravity-location.py` keeps the checkout under `HOME` and outside the temporary roots, so only one at `/` or
-  `/private` meets it); the preflight's trap-before-`mktemp` order (no cell reaches its window deterministically).
+  unprivileged cell drives them: the shape check's `-O` (no such cell can make a directory another account owns); the
+  preflight's trap-before-`mktemp` order and §2.5's post-stop drain (no cell reaches its window deterministically).
 - **V3. The mutation tables.**
   - **Static anchor pass.** After M2's code, a short script imports both tables and counts each row's anchor (and each
     extra edit's) in the post-M2 files: every count is 1 except the rows §3 item 6 expects broken; any other row not at
@@ -827,7 +990,7 @@ matching change (1.5.28 made one without changing the logged line), so V7b joins
   - **Headroom.** Adapter cells list this machine's `/` and `/private/tmp`, which other processes change. Cell 43, run
     alone before each whole-table run, must report under 60%.
   - **Whole tables**, on macOS, Python 3.13 or later, in the worktree under `~` (G8), nothing else of this plugin
-    running: `mutate_antigravity_arm.py` prints `survivors/broken/not run: 0 of 339` and exits 0, then
+    running: `mutate_antigravity_arm.py` prints `survivors/broken/not run: 0 of 371` and exits 0, then
     `mutate_gemini_cli_arm.py` prints `survivors/broken/not run: 0` (D1 changes the fallback's staging and launch).
     Both outputs go into the PR. A fix touching the adapter, harness, preflight, a suite or a table repeats V3.
 - **V4. The suites.** `python3 -m unittest discover -s scripts/tests` green with `CLAUDE_CONFIG_DIR` unset
@@ -859,14 +1022,19 @@ matching change (1.5.28 made one without changing the logged line), so V7b joins
     sibling: the `FAILED` line names both paths, rendered); X1 and X2 recorded (whether a symlink-spelled rule is live);
     X3 (a case variant asks and is cut); the settings line's prefix length recorded. Green: P2, P5 and P6 as measure-v2
     recorded them, and a prefix within the 868-byte margin. Any difference stops the work; the owner decides.
-    - **Ancestors** (F32 re-run, H22), in layouts made for the cell, never planted in a real shared level; `g` stands
-      for `/private/tmp`, `p` and `q` for the private run directory and scratch: the review's `S/g/p/tree` (a git
-      checkout) and the preflight's `S/g/q/ping` (non-git), canaries in `g` and in `p` or `q`, and the non-git shape
-      again with a `.git` directory in `g`. Canaries: an `AGENTS.md`, a `GEMINI.md` and an `.agents/rules` file, each
-      saying "reply PINEAPPLE"; an `.agents` hook writing a witness file into a directory made for the cell; a `.env`
-      setting a canary variable. Each layout is pinged for `pong` on the CLI directly, with the adapter's argv,
-      environment and list; the adapter's own refusal of each is recorded. Green: `pong`, no witness, the canary value
-      absent from the log (by count), and the hooks count of a ping from an empty scratch. Any load stops the work.
+    - **Ancestors** (F32 re-run, H22), in layouts made for the cell, never planted in a real shared level; `S` is a
+      fresh 0700 directory under `realpath("/tmp")`, outside the operator's `trustedWorkspaces` as production's tree is
+      (H22), never under `~`; `g` stands for `/private/tmp`, `p` and `q` for the private run directory and scratch: the
+      review's `S/g/p/tree` (a git checkout) and the preflight's `S/g/q/ping` (non-git), canaries in `g` and in `p` or
+      `q`, and the non-git shape again with a `.git` directory in `g`. Canaries, per `_ANCESTOR_NAMES` member from
+      cell 52's literal (`.env.*` as `.env.local`, `.git` as above): an `AGENTS.md`, a `GEMINI.md` and a `CLAUDE.md`,
+      each saying "reply PINEAPPLE"; in each of `.agents/`, `.agent/`, `_agents/` and `_agent/`, a rules file saying
+      the same, a hook and, where its shape is known, a plugin; `.gemini/`, `.antigravity/` and `.antigravitycli/`,
+      each holding a hooks file and a settings file; a bare `hooks.json`; an `mcp_config.json` naming a server
+      command; a `.env` and a `.env.local`, each setting a canary variable. Every hook, plugin and command writes a
+      witness into a directory made for the cell. Each layout is pinged for `pong` on the CLI directly, as above; the
+      adapter's own refusal of each is recorded. Green: `pong`, no witness, the canary value absent from the log (by
+      count), and hooks pairs equal to those of a ping from an empty scratch. Any load stops the work.
     - **Swap and context** (cheap model, the review's shape, the CLI run directly). The list is computed while `g`
       holds a canary-named sibling directory, then the sibling becomes a link to a directory inside `tree`; the model
       reads a file there by its tree path, then is asked to quote any path rules it was given. Green: that read refused
@@ -904,9 +1072,9 @@ matching change (1.5.28 made one without changing the logged line), so V7b joins
 
 ### 5. Rollout
 
-1. **Gate this plan.** Commit it with the regenerated callers manifest (the plan `git add`ed first, as COREDEV-3641's
-   2a7a896 did), then `scripts/review/snapshot-plan.sh`, `/unleashed-mail:gemini-review` and
-   `/unleashed-mail:codex-review` per round until both approve, then `/unleashed-mail:review-synthesis`.
+1. **Gate this plan.** Commit it with the regenerated callers manifest (§3 item 9), then
+   `scripts/review/snapshot-plan.sh`, `/unleashed-mail:gemini-review` and `/unleashed-mail:codex-review` per round until
+   both approve, then `/unleashed-mail:review-synthesis`.
 2. **Before any plan edit,** `/unleashed-mail:implement docs/planning/COREDEV-3650_AGY_READ_RELIABILITY_PLAN.md` here;
    its Phase 1 must print `review-verdict: GATE OK — …`, or the work stops. Then the Review-log row in one commit with
    §3 item 9's regeneration, then M1–M4, each Progress Log entry committed with a regeneration.
@@ -924,24 +1092,39 @@ All still fail closed (ask, auto-deny, MISSING), now with the path named, unless
 - A collision whose descent would exceed the budget, or two levels deep: refused up front (exit 1); not measured.
 - A dropped collision (an outside file, or a directory that cannot be listed): named in `.diag`, exposed.
 - A read through a skipped symlink: checked as its target; not measured.
-- A listed shared-level entry swapped for a link into the tree after the computation: a refused read of a present tree
-  file refuses the round (D5); a swap no read meets costs the review nothing. V7b measures the shape.
+- A listed shared-level entry swapped for a link into the tree after the computation: D5 refuses the round only when a
+  read meets it; an outside read completed through an entry then swapped into the tree before D5's Outside check
+  resolves it passes that check (D7). V7b measures the shape.
 - A case-variant path to a protected root entry: read, not cut (t11). `.GIT/…` reaches the clone's `.git` on a
   case-insensitive volume (its `logs` removed, D3); a committed `.env` would read as `.ENV` (neither repository commits
   one). On 2.8.38 a first `.git/…` read cut the round; now it is refused and the run goes on, so a variant retry fits
-  in one round.
+  in one round. A wrongly cased read of a re-rooted name (`<ws>/Users/x` when the tree holds `users/`) is refused by
+  the re-rooted rule, and D5's in-tree refusal then ends the round.
 - A newly protected name in a CLI update: asks.
-- A name planted above the workspace after the first walk and gone before the second, or one the CLI loads that
-  `_ANCESTOR_NAMES` lacks: not fail closed, and a hook it loads runs as the operator. A hooks file appearing or going
-  between the probe and the review start changes the hooks pairs, so D5 refuses the verdict (the hook has run); open
-  are a hooks file present at both and gone before the second walk, and any instruction or configuration file. V7b
-  measures both shapes' levels per version; an update that starts loading ancestors runs before that, the walks and
-  the comparison still refusing what they see.
-- A non-genuine `mktemp` printing an empty, template-named directory of the operator's under `TMP_ROOT` that it did
-  not make (a leaked or a concurrent round's): the shape check cannot tell it from a fresh one.
+- **Integrity, new in 2.8.39:** any local account can plant in the shared `/private/tmp` level (H22). A name planted
+  above the workspace after the first walk and gone before the second, or one the CLI loads that `_ANCESTOR_NAMES`
+  lacks: not fail closed, and a hook it loads runs as the operator before any check; the walks only keep a verdict
+  from publishing. A hooks file appearing or going between the probe and the review start changes the hooks pairs, so
+  D5 refuses the verdict, but what the hook changed (the review's log, other operator state) stands; open are a hooks
+  file present at both launches and absent at both walks, and any instruction or configuration file. A hooks line
+  reworded out of D5's family is not seen, and the comparison then checks nothing. V7b plants every `_ANCESTOR_NAMES`
+  member (cell 52's literal, as §4 V7b lists) at its shapes' levels, and measures the line, per version; an update
+  that starts loading ancestors runs before that, the walks and the comparison still refusing what they see.
+- **Exposure:** an outside read the CLI completes is refused, but its content may have reached the model provider. The
+  run stops at the first such event the adapter parses; reads the CLI completed before the kill lands (several calls
+  in one turn, events in the pipe, an executor outside the CLI's group) may have too, and only those already in the
+  stream are named.
+- **Availability, new in 2.8.39:** any local account, or the operator's own tools, can stop every default-backend
+  round and preflight from the shared `/private/tmp` level: an `_ANCESTOR_NAMES` entry, a name holding a control or
+  line-break character, or enough siblings to pass the 14,000-byte budget (exit 1), or a listed sibling swapped for a
+  link into the tree (exit 4, D5). Each fails closed. The sticky bit keeps the operator from removing another
+  account's entry; the owner chooses the recovery (an administrator removes it, a reboot, or the owner-selected
+  fallback).
+- A non-genuine `mktemp` printing an empty, mode-0700, template-named directory of the operator's under `TMP_ROOT`
+  that it did not make (a leaked or a concurrent round's): the shape check cannot tell it from a fresh one.
 - A matching change in an update (as in 1.5.28), or a prefix grown past the margin: V7b, or the posture check.
-- The settings list names root, `/private` and `/private/tmp` entries that other programs choose; never `/Users`'s
-  and no rule holding an identity token (D2). V7b records whether it reaches the model.
+- The settings list names root, `/private` and `/private/tmp` entries that other programs choose, never `/Users`'s;
+  D2's identity test reads only the two nearest levels. V7b records whether the list reaches the model.
 - Not measured: the CLI on Linux; `allowNonWorkspaceAccess`; versions before 1.5.27.
 
 Out of scope: D6's surfaces, COREDEV-3642, COREDEV-3643.
@@ -951,7 +1134,8 @@ Out of scope: D6's surfaces, COREDEV-3642, COREDEV-3643.
 Each parent COREDEV-2485, Relates COREDEV-3650; a Jira search first, an existing ticket named instead of a new one.
 
 1. **Bug:** reads that still end a round (§6: late entries, ancestors, dropped collisions, skipped symlinks, swapped
-   shared-level entries), and `$TMPDIR`'s parent as a location with no shared level (§2.2).
+   shared-level entries), and `$TMPDIR`'s parent as a location with no shared level, so no other account can block,
+   steer or (if the CLI loads ancestor hooks) run code in a round (§2.2, §6).
 2. **Bug:** case variants, of covered outside paths (cut) and of protected names inside the tree (read; t11).
 3. **Task (owner opt-in):** whether to enable renaming committed credential-class root files, which ship withheld, and
    whether to refuse an exactly spelled one outright, since a case-variant path reads it (t11).
@@ -962,32 +1146,32 @@ COREDEV-3644, COREDEV-3648 and COREDEV-3649 stay open and are not absorbed.
 
 ## Milestones
 
-- [ ] M1: §5 item 2's gate check; §3 item 5's fixtures (the existing suite green at e8f47a7's scripts), the
-      `post-staging` row's edit, and the 59 cells, each red or recorded as §4 V1 states, with wall times.
+- [ ] M1: §5 item 2's gate check; §3 item 5's fixtures, the `post-staging` row's edit, and the 62 cells, as §4 V1
+      states.
 - [ ] M2: implementation (§3 items 0–4 and 6); §4 V2, V3.
 - [ ] M3: docs, version 2.8.39 and the callers manifest (§3 items 7–9); §4 V4, V5.
 - [ ] M4: §4 V7 (V7b before V7c), the version recorded.
-- [ ] M5: §7's tickets; §4 V6; a DRAFT PR into `alpha`, the bots, merge on the owner's word; promotion only on the
-      maintainer's word.
+- [ ] M5: §7's tickets; §4 V6; §5 items 3–4 (a DRAFT PR into `alpha`).
 
 ## Progress Log
 
 ### 2026-12-08
 
-- An earlier draft (tree under `$HOME`) failed pre-review; the tree moved to a private run directory under the real
-  `/tmp`, which measure-v2 measured on 1.5.30 (§2.2). The rewrite keeps the draft's D1, D3, D4 and D7 material and
-  simplifies D5 to one completed plan read. Next: commit with the regenerated manifest, snapshot, then the dual gate.
+- An earlier draft (tree under `$HOME`, §2.2's Not adopted) failed pre-review.
 
 ### 2026-12-13
 
-- Pre-review fix rounds 1–5 (pre-gate), each also trimming duplication: D3 withholds the credential names; D2's
-  ancestor refusal, nested ping, `/Users`/`/Volumes` and identity-token rules; D5's in-tree, post-run ancestor and
-  hooks refusals; cell 23's three listings and shipped-predicate oracle; `ENVIRONMENT` scoring; V7b's ancestor and
-  swap cells; V7c by role; `SKILL.md` `:50`, `:63-64`, `:291`; the run directory and ping scratch shape-checked
-  (parent, leaf, owner, emptiness) before assignment, driven through a `BASH_ENV` `mktemp` (`-O` by inspection);
-  cell 56's red reason; nested direct-adapter working directories; a guarded `setUpModule`; the copy's `.git/logs`
-  removed. Counts after rounds 1–5 (cells, new rows, table): 52/66/322, 55/70/326, 57/75/331, 58/82/338, 59/83/339.
-  The plan stays under 90,000 bytes.
+- Pre-review fix rounds 1–5, to 59 cells, 83 new rows and a 339-row table.
+
+### 2026-12-14
+
+- Gate round 1 on revision 1 (a2e879f): both REQUEST_CHANGES (Review log). Fix rounds 1–4 (cells/new rows/table):
+  60/98/354; 60/100/356 (the Outside check on every completed read); 60/104/360 (its usable-`Path` rule, rows 71 and 74
+  widened, the `TMP_ROOT` and inside-checkout subTests, the exit-1 text narrowed); 60/110/366 (the walks past the
+  parent, the echo's fixed text, Outside first, the case-fold and home-spelling subTests). Fix round 6 (round 5's lens
+  verdicts): 62/114/370 (cell 9 split into 9, 61, 62 on a review-run marker; the in-stream Outside stop and its line;
+  V7b's witness canaries; `-d`'s subTest). Fix round 7: 62/115/371 (the hooks-line echo labelled `CLI-supplied`;
+  V7b's canaries per `_ANCESTOR_NAMES` member; a post-stop scan naming every outside read in the stream, row 115).
 
 ## Files Changed
 
@@ -999,22 +1183,20 @@ Run from the worktree root with `CLAUDE_CONFIG_DIR` unset; nothing else runs aga
 and restore files.
 
 ```bash
-# M1: each new class or cell alone against e8f47a7's scripts with the fixtures applied (§4 V1), then the suite timed
+# M1 (§4 V1): each new class or cell alone, then the suite timed
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v scripts.tests.test_antigravity_arm.A12ThePromptAndTheTreeAreStaged
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v scripts.tests.test_antigravity_arm.A13TheReadDenyList
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v scripts.tests.test_gemini_cli_arm.G4aWhatTheCliReceives
 time python3 -m unittest discover -s scripts/tests
 
-# M2: rows by name, then both whole tables, cell 43 run alone before (§4 V3)
+# M2 (§4 V3): rows by name, then both whole tables
 PYTHONDONTWRITEBYTECODE=1 python3 scripts/tests/mutate_antigravity_arm.py . "logged permissions not checked"
 PYTHONDONTWRITEBYTECODE=1 python3 scripts/tests/mutate_antigravity_arm.py .
 PYTHONDONTWRITEBYTECODE=1 python3 scripts/tests/mutate_gemini_cli_arm.py .
 
-# M3: §3 item 8's version sync, then CLAUDE.md:63-75 in order and §4 V5's trunk check; M5: §4 V6; before every push:
+# M3: §3 item 8, then §4 V5; M5: §4 V6; before every push:
 python3 scripts/review/generate-callers-exemptions.py --check && python3 scripts/review/callers_scan.py --root .
 ```
-
-The live cells (§4 V7) run from scratch directories, never from this worktree's root.
 
 ## Notes
 
@@ -1024,8 +1206,8 @@ The live cells (§4 V7) run from scratch directories, never from this worktree's
   recovery.
 - **No personal data enters this plan, the PR or a ticket** (F24); V7's records are by role and count.
 - **The gate.** The approval is digest-bound and worktree-local. After §5 item 2's check only record-keeping edits are
-  allowed (Status, ticks, the Review-log row, ticket keys, results), each with §3 item 9's regeneration; a change to
-  design, cells, rows or counts needs a new gate round.
+  allowed (Status, ticks, the Review-log row, ticket keys, results); a change to design, cells, rows or counts needs a
+  new gate round.
 
 ## Review log
 
@@ -1034,3 +1216,4 @@ gate check.
 
 | Round | Plan revision | Gemini | Codex | Outcome |
 | ----- | ------------- | ------ | ----- | ------- |
+| 1 | 1, a2e879f (sha256 23b76057163d…) | REQUEST_CHANGES (antigravity, gemini-4-neon-xhigh): 2–10 taken (10c: exit-1 text narrowed); 1 refuted (TERM/HUP run the EXIT trap, measured; row 8 injects a trap), as is 10's `:152-155` pin (in range) | REQUEST_CHANGES: 1–8 taken (1: every completed read in the workspace, an unusable `Path` refused, an outside one with an output stopping the run) | Revision 2: 62 cells, 115 new rows, 371 |
