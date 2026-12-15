@@ -1705,6 +1705,91 @@ COREDEV-3644, COREDEV-3648 and COREDEV-3649 stay open and are not absorbed.
   - `test_mutation_platform` ran 10 tests, OK. `test_python39_floor` ran 26, OK, and `test_doc_gates` 65, OK. The
     table parses under `/usr/bin/python3` 3.9.6 (`feature_version=(3, 9)`). `trunk check --no-fix` on the table
     reported no issues. No test changed. The logs are kept outside the repository.
+- **M2f, new rows 1–40** (§3 item 6, §4 V2–V3; `scripts/tests/mutate_antigravity_arm.py` only). The table ran under
+  the default `python3`, 3.14.2.
+  - Written after the existing rows, each named `3650 row <n>: <its mutation>` by its number in §3 item 6's table, with
+    `P` (the preflight) and the cell classes (`A4`, `A5`, `A7`, `A7B`, `A7D`, `A10`, `A12`, `A13`, `GC4A`, `GC7`) as
+    constants. Row 10 is declared `darwin` in `NEEDS`; rows 42, 55 and 93, the other three the notes declare, belong
+    to rows 41–122.
+  - Re-expressed on M2's code, each the row's own change (no row's target, cells or count changed):
+    - rows 6 and 10 carry the extra edit `_LOGGED_FORM_LIMIT = 10**7`; row 10 changes only `cd -P /tmp` to
+      `cd -P "${TMPDIR}"`, the template and the shape check left as they are;
+    - row 8 adds `trap 'TREE_RUN=""; exit 1' TERM INT HUP` after `trap cleanup EXIT`; row 9 replaces the fallback's
+      `TREE_BASE="${SCR}"` with the default's `TMP_ROOT` line, a `mktemp -d` on the run-directory template held in
+      `TREE_RUN` (so the trap removes it) and `TREE_BASE="${TREE_RUN}"`;
+    - row 14 drops both symlink skips, the chain level's and the descent's (each alone also reddens cell 13, run
+      separately); row 16 sets `problem = ""` in place of the descent; row 17 makes the collision test true; row 18
+      descends a second-level collision again, recursively, in place of its refusal; row 19 keeps a colliding
+      non-directory as a rule;
+    - row 21 returns `""` on a chain level's `OSError`; row 26 is `_PROTECTED_READS = () and (…)`; row 27 gives the
+      probe the list less its `read_file(` rules;
+    - row 29 matches `.vscode` by `name in renamed_roots`; row 32 replaces the note's new sentences with e8f47a7's
+      closing ones, so the line is e8f47a7's byte for byte;
+    - rows 33 and 34 as §3 item 6's notes give them; row 35 returns e8f47a7's f-string, its forms joined from `forms`;
+      row 37 requires the message to begin `permission check failed for read_file "<resolved>": `; row 38 makes the
+      read refusal's test true and guards both recording lines on `by_rule` (one extra edit, M2c's hand-off); row 39
+      drops the kind comparison; row 40 slices `refused_reads[:0]`.
+  - Static anchor pass: 296 and 78 rows, every count 1.
+  - Per row (§4 V3), in a scratch copy made with `git archive HEAD` plus the working table, one row at a time: its
+    edits applied, `bash -n` or `py_compile` (rc 0), each named cell run alone through the wrapper that records every
+    `.diag` the fixture reads, the files restored. Each of the 42 restorations matched its SHA-256; every named cell
+    exited 1 on a `FAIL` (no `ERROR` entry), each named subTest on its own; no recorded `.diag` held `Traceback` and no
+    output held `ENVIRONMENT:`. 225 s in all (row 7's 33 s the longest). One run directory a row-7 mutant left under
+    `/private/tmp` was removed.
+
+    | Row | Named cells: FAIL (short) |
+    | --- | --- |
+    | 1 | cell 1: `0 != 3` (the prompt staged at its store path, so `.unleashed-review/<leaf>.prompt` reads as modified); cells 4 and 5: `0 != 1`, the post-staging refusal of `.agent` and its U+017F spelling |
+    | 2 | cell 1: `--print` names the tree's absolute path |
+    | 3 | cells 2 and 7: each subTest `1 != 0` (the round ran) |
+    | 4 | cell 3: rc 3, the prompt message missing (the tree-fingerprint refusal instead) |
+    | 5 | cell 6: the prompt path is the store's path under the tree |
+    | 6 | cell 8: the reviewer ran in `$TMPDIR`'s `tmp.*/tree` (the location regex) |
+    | 7 | cells 8, 9, 61 and 62: the run directory outlived the round |
+    | 8 | cells 9, 61 and 62: the run directory outlived the signalled round |
+    | 9 | cell 10: the fallback's tree in `<real /tmp>/unleashed-review.*` (its `tmp.` parent) |
+    | 10 | cell 11: the ping ran in `$TMPDIR`'s `unleashed-preflight.*/ping` (the location regex) |
+    | 11 | cell 12: `Lists differ` (chain components listed); base run: `0 != 1`, the computed rule `/private` resolves to an ancestor |
+    | 12 | cell 12: `Lists differ` (`<run>/stray` missing) |
+    | 13 | cell 12: `Lists differ` (the root's entries missing) |
+    | 14 | cell 13: `Lists differ` (the link rules present) |
+    | 15 | cell 12: `Lists differ` (`.nofollow` and `.resolve` missing) |
+    | 16 | cell 15 (`bin/x and Library/y`): `Lists differ` (neither descended) |
+    | 17 | cell 15 (the same): `Lists differ` (`Library` kept) |
+    | 18 | cell 16 (`bin/ls/x`): a second-level collision was not refused |
+    | 19 | cell 17 (`file`): `Lists differ` (`hosts` kept) |
+    | 20 | cell 22: no `.diag` line names the sibling uncovered |
+    | 21 | cell 18: an unlistable chain level was not refused |
+    | 22 | cell 14: `ancestor`, `symlink` and `into`, each not refused |
+    | 23 | cell 19 (`14001 bytes`): not refused; cell 20: the CLI ran |
+    | 24 | cell 19 (`14000 bytes`): refused on the budget |
+    | 25 | cell 21: each of the three subTests, the CLI ran |
+    | 26 | cell 23: `Lists differ` (the first thirteen) |
+    | 27 | cell 24: forms A and B, each `0 != 4` (the probe's logged form is not the computed one) |
+    | 28 | cell 25: `.vscode.unleashed-review/settings.json` not in the listing |
+    | 29 | cell 26: `.VSCODE.unleashed-review/settings.json` not in the listing |
+    | 30 | cell 27: `refusing to rename onto it` missing; the rename's `OSError` traceback in the harness's stderr (no `.diag`) |
+    | 31 | cell 28: each subTest `1 != 4` (the plan staged, the round refused later) |
+    | 32 | cell 29: `Lists differ` (every wanted token missing from the guard) |
+    | 33 | cell 30: `4 != 0` |
+    | 34 | cell 31: `4 != 0` |
+    | 35 | cell 32: `base` (`<n> rules` missing), `env` and `v2true` (`first difference at byte` missing) |
+    | 36 | cell 33: both subTests, `read_file(refused):2` missing |
+    | 37 | cell 33 (`1.5.30`): `read_file(refused):2` missing |
+    | 38 | cell 34: `read_file(refused)` present |
+    | 39 | cell 35: `read_file(refused)` present |
+    | 40 | cell 33: both subTests, no `REFUSED READ` line |
+
+  - Then the table by name in the worktree, the forty rows in one invocation: baseline green (38 cell ids, 0 skipped),
+    each row `RED (killed)`, `survivors/broken/not run: 0 of 40`, exit 0, 247 s; the adapter's, the harness's and the
+    preflight's SHA-256 unchanged after it. Row 7's mutant left its run directory under `/private/tmp` again (the
+    cleanup line it drops); it was removed.
+  - §4 V2 for these rows: cells 12–19 (red at e8f47a7 only through absent functions) and the "green, row" cells 3, 10,
+    30, 31, 34 and 35 are each shown red for their own reason above. The other V2 cells are rows 41–122's.
+  - `trunk check --no-fix` on the table: no issues. It parses under `/usr/bin/python3` 3.9.6
+    (`feature_version=(3, 9)`). No test changed. The logs are kept outside the repository.
+  - The manifest moved 23 of the table's records by line (twelve constant lines above them), each the same path and
+    digest; none is new, so it holds 685; `--check` and the scan exit 0.
 
 ## Files Changed
 

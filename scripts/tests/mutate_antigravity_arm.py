@@ -49,6 +49,18 @@ T = "scripts.tests.test_antigravity_arm."
 A2 = T + "A2NothingUnvalidatedReachesTheTranscript"
 A3 = T + "A3TheTranscriptIsTheResponse"
 A2B = T + "A2bTheSettingsProbeGatesTheReview"
+# COREDEV-3650 §3 item 6's new rows: the preflight, and the classes their cells sit in (two in the fallback's suite).
+P = "scripts/review/preflight-antigravity.sh"
+A4 = T + "A4WhatTheCliReceives"
+A5 = T + "A5ThePreflight"
+A7 = T + "A7InstructionFilesAreNeutralized"
+A7B = T + "A7bFoldedInstructionNamesAreNeutralized"
+A7D = T + "A7dTheGuardNoteIsNotCountedTowardTheFloor"
+A10 = T + "A10RefusedRoundsAreMissing"
+A12 = T + "A12ThePromptAndTheTreeAreStaged"
+A13 = T + "A13TheReadDenyList"
+GC4A = "scripts.tests.test_gemini_cli_arm.G4aWhatTheCliReceives"
+GC7 = "scripts.tests.test_gemini_cli_arm.G7AReviewedTreeCannotConfigureItsReviewer"
 MUTANTS: list[tuple] = [
     # --- the adapter: model and posture assertions (A2) ---
     (
@@ -2457,6 +2469,336 @@ MUTANTS: list[tuple] = [
             + "A7dTheGuardNoteIsNotCountedTowardTheFloor.test_the_task_needs_the_same_bytes_with_and_without_the_note"
         ],
     ),
+    # --- COREDEV-3650 §3 item 6, new rows 1-40 (H harness, A adapter, P preflight). Each name opens with the row's
+    # number in the plan's table; each mutation is the row's, re-expressed on the code M2 wrote. ---
+    (
+        "3650 row 1: staging --rel given PROMPT_REL",
+        H,
+        '--tree "${TREE}" --rel "${STAGED_PROMPT_REL}"',
+        '--tree "${TREE}" --rel "${PROMPT_REL}"',
+        [
+            A12 + ".test_the_prompt_is_staged_in_the_workspace_and_named_relative",
+            A7 + ".test_an_instruction_state_directory_no_longer_reaches_the_copy",
+            A7B + ".test_a_folded_instruction_state_directory_no_longer_reaches_it",
+        ],
+    ),
+    (
+        "3650 row 2: default launch path made absolute",
+        H,
+        '"Read and follow ${STAGED_PROMPT_REL}") >/dev/null',
+        '"Read and follow ${TREE}/${STAGED_PROMPT_REL}") >/dev/null',
+        [A12 + ".test_the_prompt_is_staged_in_the_workspace_and_named_relative"],
+    ),
+    (
+        "3650 row 3: the .unleashed-review refusal made a no-op",
+        H,
+        '    if unicodedata.normalize("NFD", entry).casefold() == ".unleashed-review":\n',
+        "    if False:\n",
+        [
+            A12 + ".test_a_committed_unleashed_review_entry_refuses_before_launch",
+            GC7 + ".test_a_committed_unleashed_review_entry_refuses_the_fallback",
+        ],
+    ),
+    (
+        "3650 row 4: the prompt digest comparison made false",
+        H,
+        'if [[ ${ACTUAL_PROMPT_SHA} != "${PROMPT_TREE_SHA}" ]]; then\n',
+        "if false; then\n",
+        [A12 + ".test_a_reviewer_rewrite_of_the_staged_prompt_voids_the_round"],
+    ),
+    (
+        "3650 row 5: fallback launch given TREE/PROMPT_REL",
+        H,
+        '"Read and follow ${TREE}/${STAGED_PROMPT_REL}") >/dev/null',
+        '"Read and follow ${TREE}/${PROMPT_REL}") >/dev/null',
+        [GC4A + ".test_the_fallback_prompt_is_staged_in_the_workspace"],
+    ),
+    # Rows 6 and 10 put the tree, or the ping, under the fixtures' `$TMPDIR`, whose hundreds of entries the budget
+    # would refuse (scored broken): each also raises `_LOGGED_FORM_LIMIT`, so its cell fails on the location.
+    (
+        "3650 row 6: default TREE_BASE set to SCR",
+        H,
+        '\tTREE_BASE="${TREE_RUN}"\n',
+        '\tTREE_BASE="${SCR}"\n',
+        [A12 + ".test_the_tree_is_alone_in_a_private_run_directory_and_removed"],
+        [(A, "_LOGGED_FORM_LIMIT = 14_000\n", "_LOGGED_FORM_LIMIT = 10**7\n")],
+    ),
+    (
+        "3650 row 7: the cleanup's TREE_RUN line dropped",
+        H,
+        '\t[[ -n ${TREE_RUN} ]] && rm -rf -- "${TREE_RUN}"\n',
+        "",
+        [
+            A12 + ".test_the_tree_is_alone_in_a_private_run_directory_and_removed",
+            A10 + ".test_a_term_while_the_reviewer_runs_removes_the_run_directory",
+            A10 + ".test_an_int_while_the_reviewer_runs_removes_the_run_directory",
+            A10 + ".test_a_hup_while_the_reviewer_runs_removes_the_run_directory",
+        ],
+    ),
+    (
+        "3650 row 8: a TERM/INT/HUP trap emptying TREE_RUN",
+        H,
+        "trap cleanup EXIT\n",
+        "trap cleanup EXIT\ntrap 'TREE_RUN=\"\"; exit 1' TERM INT HUP\n",
+        [
+            A10 + ".test_a_term_while_the_reviewer_runs_removes_the_run_directory",
+            A10 + ".test_an_int_while_the_reviewer_runs_removes_the_run_directory",
+            A10 + ".test_a_hup_while_the_reviewer_runs_removes_the_run_directory",
+        ],
+    ),
+    (
+        # `TMP_ROOT` defined on the fallback too, so the cell fails on the location, not an unbound variable.
+        "3650 row 9: fallback TREE_BASE made like the default's",
+        H,
+        '\tTREE_BASE="${SCR}"\n',
+        '\tTMP_ROOT="$(CDPATH=\'\' cd -P /tmp && pwd -P)"\n\tTREE_RUN="$(mktemp -d "${TMP_ROOT}/unleashed-review.XXXXXXXX")"\n\tTREE_BASE="${TREE_RUN}"\n',
+        [GC4A + ".test_the_fallback_tree_stays_in_its_scratch"],
+    ),
+    (
+        # The template and the shape check are left as they are, and pass. Declared darwin in NEEDS.
+        "3650 row 10: the ping's TMP_ROOT set to TMPDIR's physical path",
+        P,
+        "TMP_ROOT=\"$(CDPATH='' cd -P /tmp && pwd -P)\"",
+        'TMP_ROOT="$(CDPATH=\'\' cd -P "${TMPDIR}" && pwd -P)"',
+        [A5 + ".test_the_ping_runs_from_a_private_scratch_under_the_real_tmp"],
+        [(A, "_LOGGED_FORM_LIMIT = 14_000\n", "_LOGGED_FORM_LIMIT = 10**7\n")],
+    ),
+    (
+        # The base run is red on rc 1: an ancestor in the list (no ENVIRONMENT phrase).
+        "3650 row 11: the chain component not excluded at its level",
+        A,
+        "            if name == skip or is_link:\n",
+        "            if is_link:\n",
+        [
+            A13 + ".test_every_chain_sibling_is_denied_and_nothing_else",
+            A2 + ".test_the_valid_base_run_passes",
+        ],
+    ),
+    (
+        "3650 row 12: the tree's own level skipped",
+        A,
+        "    for index, component in enumerate(parts):\n",
+        "    for index, component in enumerate(parts[:-1]):\n",
+        [A13 + ".test_every_chain_sibling_is_denied_and_nothing_else"],
+    ),
+    (
+        "3650 row 13: root entries not listed",
+        A,
+        "    for index, component in enumerate(parts):\n",
+        "    for index, component in enumerate(parts):\n        if index == 0:\n            continue\n",
+        [A13 + ".test_every_chain_sibling_is_denied_and_nothing_else"],
+    ),
+    (
+        # Kept at every level: the chain levels' and the descent's.
+        "3650 row 14: symlink entries kept",
+        A,
+        "            if name == skip or is_link:\n",
+        "            if name == skip:\n",
+        [A13 + ".test_symlink_entries_are_skipped_at_every_level"],
+        [
+            (
+                A,
+                "        for child, is_link, _is_dir in children:\n            if is_link:\n                continue\n",
+                "        for child, is_link, _is_dir in children:\n",
+            )
+        ],
+    ),
+    (
+        "3650 row 15: dot-named entries skipped",
+        A,
+        "            if name == skip or is_link:\n",
+        '            if name == skip or is_link or name.startswith("."):\n',
+        [A13 + ".test_every_chain_sibling_is_denied_and_nothing_else"],
+    ),
+    (
+        "3650 row 16: a collided rule dropped instead of descended",
+        A,
+        "            problem = self.descend(\n                path, [*components, name], is_dir=is_dir, nearest=nearest\n            )\n",
+        '            problem = ""\n',
+        [A13 + ".test_a_colliding_rule_descends_exactly_one_level"],
+    ),
+    (
+        "3650 row 17: a collided rule kept",
+        A,
+        "            if not self.collides([*components, name]):\n",
+        "            if True:\n",
+        [A13 + ".test_a_colliding_rule_descends_exactly_one_level"],
+    ),
+    (
+        "3650 row 18: descent recursive, not one level",
+        A,
+        "            if self.collides([*components, child]):\n                return (\n",
+        "            if self.collides([*components, child]):\n                problem = self.descend(\n                    _child(path, child), [*components, child], is_dir=_is_dir, nearest=nearest\n                )\n                if problem:\n                    return problem\n                continue\n            if False:\n                return (\n",
+        [A13 + ".test_a_second_level_collision_refuses"],
+    ),
+    (
+        "3650 row 19: a colliding file kept",
+        A,
+        "        if children is None:\n",
+        '        if children is None and not is_dir:\n            self.rules.append(path)\n            return ""\n        if children is None:\n',
+        [A13 + ".test_an_undescendable_collision_is_dropped_and_reported"],
+    ),
+    (
+        "3650 row 20: an uncovered collision not written to .diag",
+        A,
+        "    if uncovered:\n        with contextlib.suppress(OSError):\n",
+        "    if False:\n        with contextlib.suppress(OSError):\n",
+        [A2 + ".test_an_uncovered_collision_is_named_in_diag"],
+    ),
+    (
+        "3650 row 21: a chain level's listing error swallowed",
+        A,
+        "            entries = _scan(directory)\n        except OSError as error:\n            return (\n",
+        '            entries = _scan(directory)\n        except OSError as error:\n            return "" if error else (\n',
+        [A13 + ".test_an_unlistable_chain_level_refuses"],
+    ),
+    (
+        "3650 row 22: the resolved at-above-into check made a no-op",
+        A,
+        "        if (\n            resolved == real\n",
+        "        if False and (\n            resolved == real\n",
+        [A13 + ".test_a_rule_resolving_at_above_or_into_the_tree_refuses"],
+    ),
+    (
+        "3650 row 23: the budget check made a no-op",
+        A,
+        "    if size > _LOGGED_FORM_LIMIT:\n",
+        "    if False:\n",
+        [
+            A13 + ".test_the_budget_boundary",
+            A2 + ".test_a_deny_list_over_the_budget_refuses_before_the_probe",
+        ],
+    ),
+    (
+        "3650 row 24: the budget compared with >=",
+        A,
+        "    if size > _LOGGED_FORM_LIMIT:\n",
+        "    if size >= _LOGGED_FORM_LIMIT:\n",
+        [A13 + ".test_the_budget_boundary"],
+    ),
+    (
+        "3650 row 25: the control-character check made a no-op",
+        A,
+        "        if any(_breaks_a_line(character) for character in rule):\n",
+        "        if False:\n",
+        [A2 + ".test_a_rule_with_a_control_character_refuses_before_the_probe"],
+    ),
+    (
+        "3650 row 26: _PROTECTED_READS emptied",
+        A,
+        "_PROTECTED_READS: Final[tuple[str, ...]] = (\n",
+        "_PROTECTED_READS: Final[tuple[str, ...]] = () and (\n",
+        [A4 + ".test_the_cli_receives_the_computed_deny_list"],
+    ),
+    (
+        "3650 row 27: the probe given no read rules",
+        A,
+        '        args.agy_log + ".probe",\n        deny,\n    )\n',
+        '        args.agy_log + ".probe",\n        [rule for rule in deny if not rule.startswith("read_file(")],\n    )\n',
+        [A2B + ".test_the_probe_and_the_review_carry_one_computed_list"],
+    ),
+    (
+        "3650 row 28: the .vscode rename made a no-op",
+        H,
+        "    os.rename(os.path.join(tree, entry), os.path.join(tree, moved))\n",
+        "    pass\n",
+        [A7 + ".test_the_root_vscode_is_renamed_and_denied"],
+    ),
+    (
+        "3650 row 29: .vscode matched by exact spelling",
+        H,
+        "for entry in list(instruction_entries(tree, sorted(os.listdir(tree)), renamed_roots)):\n",
+        "for entry in [name for name in sorted(os.listdir(tree)) if name in renamed_roots]:\n",
+        [A7B + ".test_a_folded_root_vscode_is_renamed"],
+    ),
+    (
+        # The rename then raises onto the committed target, which the cell's no-Traceback assertion catches.
+        "3650 row 30: the .vscode rename's collision refusal made a no-op",
+        H,
+        "    if os.path.lexists(os.path.join(tree, moved)):\n",
+        "    if False:\n",
+        [A7 + ".test_a_protected_rename_collision_refuses_naming_the_target"],
+    ),
+    (
+        "3650 row 31: the protected-plan refusal made a no-op",
+        H,
+        'if unicodedata.normalize("NFD", first).casefold() in names:\n',
+        "if False:\n",
+        [A7 + ".test_a_plan_under_a_protected_root_name_refuses"],
+    ),
+    (
+        # The note's new sentences replaced by e8f47a7's closing ones: the line is then e8f47a7's byte for byte.
+        "3650 row 32: GUARD_NOTE given its e8f47a7 text",
+        H,
+        'A root .vscode directory, if the repository has one, was renamed the same way: read it as .vscode.unleashed-review. Root credential files (.env, .env.local, .env.development, .env.production, .env.staging, .netrc, .npmrc, .pypirc and .git-credentials) are withheld by design: do not read them. Your task is staged in the .unleashed-review directory at the root of this workspace. Cite every file by its workspace-relative path, never an absolute one. Do not delegate any part of this review to a sub-agent: a review that uses one is discarded. Read only files inside this workspace; a read of any other path, of the root .git directory or of a withheld file is refused by design, so do not retry it; a few such reads still end the review unfinished."\n',
+        'Do not delegate any part of this review to a sub-agent: a review that uses one is discarded. Do not open any file outside this workspace (skill files included): such a read is refused and ends the review unfinished."\n',
+        [A7D + ".test_the_guard_note_names_the_renames_and_the_staged_task"],
+    ),
+    (
+        "3650 row 33: a prefix of a computed form accepted",
+        A,
+        "        if found.group(2) != _PERMISSION_MODE or found.group(1) not in forms:\n",
+        "        if found.group(2) != _PERMISSION_MODE or not any(form.startswith(found.group(1)) for form in forms):\n",
+        [A2 + ".test_a_logged_line_cut_inside_the_deny_list_refuses"],
+    ),
+    (
+        "3650 row 34: a line starting with a computed form accepted",
+        A,
+        "        if found.group(2) != _PERMISSION_MODE or found.group(1) not in forms:\n",
+        "        if found.group(2) != _PERMISSION_MODE or not any(found.group(1).startswith(form) for form in forms):\n",
+        [A2 + ".test_a_logged_line_with_text_after_the_form_refuses"],
+    ),
+    (
+        # 2.8.38's refusal (e8f47a7), its two forms joined from the computed ones.
+        "3650 row 35: the posture refusal text back to 2.8.38's",
+        A,
+        "            return {}, _posture_refusal(found.group(1), found.group(2), deny)\n",
+        '            return {}, (\n                f"the session\'s permissions were {found.group(1)[:120]!r} / {found.group(2)[:40]!r}, not "\n                f"{_PERMISSION_MODE!r} with exactly {\' or \'.join(repr(form) for form in forms)} (no grants; every command and every write denied); "\n                "only measured forms are accepted, so a CLI update that changes this line refuses every round "\n                "until the new form is measured"\n            )\n',
+        [A2 + ".test_the_posture_refusal_names_the_computed_list"],
+    ),
+    (
+        "3650 row 36: read_file dropped from _DENY_PATTERN's kinds",
+        A,
+        "(?P<kind>command|unsandboxed|write_file|read_file) ",
+        "(?P<kind>command|unsandboxed|write_file) ",
+        [A2 + ".test_a_rule_refused_read_is_counted_and_named"],
+    ),
+    (
+        "3650 row 37: the quoted path required to equal the resolved",
+        A,
+        '            and by_rule.group("kind") == "read_file"\n',
+        '            and by_rule.group("kind") == "read_file"\n            and message.startswith(f\'permission check failed for read_file "{by_rule.group("resolved")}": \')\n',
+        [A2 + ".test_a_rule_refused_read_is_counted_and_named"],
+    ),
+    (
+        # With the test made true, the recording lines are guarded, so a read with no match records no `.group`.
+        "3650 row 38: any read_file ERROR counted refused",
+        A,
+        "        if (\n            by_rule is not None\n",
+        "        if True or (\n            by_rule is not None\n",
+        [A2 + ".test_a_failed_read_is_not_counted_refused"],
+        [
+            (
+                A,
+                '            self.refused_reads.append(by_rule.group("resolved") or given)\n            self.refused_resolved.append(by_rule.group("resolved"))\n',
+                '            self.refused_reads.append((by_rule.group("resolved") if by_rule else None) or given)\n            if by_rule is not None:\n                self.refused_resolved.append(by_rule.group("resolved"))\n',
+            )
+        ],
+    ),
+    (
+        "3650 row 39: the read refusal's kind not compared",
+        A,
+        '            and by_rule.group("kind") == "read_file"\n            and failure.get("type") == "TOOL_ERROR"\n',
+        '            and failure.get("type") == "TOOL_ERROR"\n',
+        [A2 + ".test_a_read_refusal_naming_another_kind_is_not_counted"],
+    ),
+    (
+        "3650 row 40: REFUSED READ lines not printed",
+        A,
+        "        for path in stream.refused_reads[:_REFUSED_READ_LINES]\n",
+        "        for path in stream.refused_reads[:0]\n",
+        [A2 + ".test_a_rule_refused_read_is_counted_and_named"],
+    ),
 ]
 
 # ROWS SOME PLATFORMS CANNOT KILL (PR #127 review): where a row's code never runs its cells pass, and it would read as a
@@ -2483,6 +2825,9 @@ NEEDS: dict[str, str] = {
             "fallback kqueue waits for the wrong event",
             "fallback kqueue ignores the timeout",
             "case fold runs a bare tr",
+            # COREDEV-3650 §3 item 6: equivalent where `$TMPDIR`'s physical path is `realpath("/tmp")` (the
+            # fixtures' `TMPDIR` is `tempfile.gettempdir()`, `/tmp` on Linux).
+            "3650 row 10: the ping's TMP_ROOT set to TMPDIR's physical path",
         ),
         "darwin",
     ),
