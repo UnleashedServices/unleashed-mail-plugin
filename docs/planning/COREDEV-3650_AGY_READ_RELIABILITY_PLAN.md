@@ -1333,6 +1333,55 @@ COREDEV-3644, COREDEV-3648 and COREDEV-3649 stay open and are not absorbed.
   line (12 in `mutate_antigravity_arm.py`, 21 in `test_antigravity_arm.py`, 1 in `test_gemini_cli_arm.py`), each the
   same path and digest as before; none is new; `--check` and the scan exit 0. The whole-suite re-time and V4 wait for
   M1's last cells.
+- **M1c, D3's and D4's 23 cells** (25–44, 50, 51, 59), each run alone (`python3 -m unittest -v <id>`) on e8f47a7's
+  production with M1a's fixtures; wall time in brackets, `~` for the home directory, `<rendered>` for a cell's expected
+  path.
+  - 25 [6 s] FAIL `'.vscode.unleashed-review/settings.json' not found in [… '.vscode', '.vscode/settings.json', …]`
+    and 26 [5 s] the same for `.VSCODE`: the root entry keeps its name (red: not renamed).
+  - 27 [5 s], 28 [8 s, both subTests `.vscode` and `.VSCODE`] and 51 [8 s, both subTests `.ENV` and `.Netrc`] FAIL
+    `1 != 0`: the round runs (red: rc 0).
+  - 29 [6 s] FAIL `Lists differ: [] != ['.vscode', 'withheld', '.env', …, 'staged', 'relative']`: thirteen of the
+    cell's tokens are absent from the staged guard (`.unleashed-review` is already there) (red: old text).
+  - 30 [2 s], 31 [2 s], 34 [2 s] and 35 [1 s] OK (green, row).
+  - 32 [2 s] FAIL in all three subTests: `base`, `'2 rules' not found in "GEMINI ARM FAILED […] — the session's
+    permissions were …"`; `env`, `'first difference at byte 41' not found`; `v2true`, `'first difference at byte 61'
+    not found` (red: old text).
+  - 33 [2 s] FAIL in both subTests (`1.5.27`, `1.5.30`) `'read_file(refused):2' not found in '… tools=read_file:2,…'`
+    (red: uncounted).
+  - 36 [2 s] FAIL in both subTests (`resolved`, `/tmp`) `'the CLI asked to confirm a read of <Path> (resolved
+    /private/tmp/qxdenied-…/secret.txt; reviewer-supplied, rendered) at step 4' not found in "GEMINI ARM FAILED […] —
+    headless mode denied …"`, and 37 [2 s] in both (`no output key`, `output ""`) for `the CLI asked to confirm a read
+    of /private/tmp/qxdenied-…/secret.txt` (red: no path).
+  - 38 [3 s] FAIL in all ten subTests (`in-tree`, `home`, `//`, `..`, `$USER`, `@`, `upper-cased`, `firmlink`,
+    `<home>-other`, `slash`) `Lists differ: ['<rendered>'] != []`; 39, 40 and 41 [1–2 s each] the same; 42 [2 s]
+    `[] is not true : no REFUSED READ line`; 43 [1 s] `1 != 0`, no `READ DENIES` line (red: no line).
+  - 44 [5 s] FAIL `' plan=docs/planning/FEATURE_PLAN.md prompt=.unleashed-review/<leaf>.prompt' != '…'`: the
+    `BACKEND` line ends `conversation=…` (red: no field).
+  - 50 [8 s] FAIL in both subTests `'read_file(.env)' not found in ['command(*)', 'write_file(*)']` (`.netrc` the same)
+    (red: two rules).
+  - 59 [6 s] FAIL `read`, `False is not true : the reviewer read the copy's .git/logs/HEAD (its content is not shown)`;
+    `kept`, `[] is not true : GATE FAILED — no bound plan snapshot beside the transcript: ~/…/direct.txt.planbytes`
+    (red: read; `kept`: no `.git/logs` line).
+- **M1c, what the cells fix that §2.3–§2.4 leave to M2** (no design, cell, row or count changed). The posture refusal
+  (cell 32) holds `<n> rules` (the computed list's count), `first difference at byte <i>` (0-based, against the closer
+  computed form, form B on a tie), `outside the workspace` and `protected root names`, and COREDEV-3641's two phrases;
+  its echo keeps `.env` whole with `USER` `env`. A refused read's line is `GEMINI ARM REFUSED READ (reviewer-supplied
+  path, rendered) <path>`; the line counting the rest also begins `GEMINI ARM REFUSED READ` and carries `1 more`; the
+  cut keeps the rendered path's first 160 characters with no marker; a newline shows as `\x0a` (either case). Cell 36
+  pins §2.4's auto-denied clause with `at step <step_index>`; cell 37, `the CLI asked to confirm a read of <Path>` and
+  `at step 4`. The `READ DENIES` line's `<r>` is the deny list's count, `<m>` form B's UTF-8 bytes, `<p>` under 100. The
+  `BACKEND` line ends ` plan=<PLAN_REL> prompt=.unleashed-review/<leaf>.prompt`. The guard note holds `.vscode`,
+  `withheld`, the nine credential names, `staged`, `.unleashed-review` and `relative`. Cell 28's `GATE FAILED` line
+  names the plan's path as bound, cell 51's the entry's spelling, cell 59's `kept` holds `could not remove the copy's
+  .git/logs`. Helpers: `_deny`, `REFUSED_READ`, `DENIED_READ_RESULT`, `CREDENTIAL_NAMES`, `_read_error`,
+  `_rule_refused_read`, `_user_denied_read`, `_refused_read_lines` (module); `_Fixture.tmp_spelling` (cell 33's other
+  spelling of the working directory, for cells 46 and 60); `_ReviewRepo.commit_files` and `committed`; A2's
+  `_with_steps`, `failed_line` and `_outside`.
+- **M1c, the touched module** (`python3 -m unittest scripts.tests.test_antigravity_arm`): 340 tests, 89 failures and
+  19 errors (subTests), 513 s wall; the 45 failing tests are exactly M1b's 26 red cells of this module and M1c's 19,
+  so no existing cell changed state. The callers manifest moved 22 records by line, all in `test_antigravity_arm.py`,
+  each the same path and digest as before; none is new; `--check` and the scan exit 0. No `qxdenied-*` directory was
+  left under `/private/tmp`.
 
 ## Files Changed
 

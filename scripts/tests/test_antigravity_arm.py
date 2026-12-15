@@ -16,6 +16,7 @@ agy's state directory (plan §2.3 item 1); each is removed afterwards.
 from __future__ import annotations
 
 import atexit
+import contextlib
 import hashlib
 import importlib.util
 import json
@@ -619,6 +620,85 @@ def _private_directory(cwd: str) -> dict:
     }
 
 
+def _deny(call: dict) -> list:
+    """The `deny` array of a recorded CLI call's `--settings` (the list the adapter computed for that run)."""
+    return list(
+        json.loads(_argv_value(call["argv"], "--settings"))["permissions"]["deny"]
+    )
+
+
+# THE READ REPORTING (COREDEV-3650 §2.4): each refused read's line, before its rendered path; the auto-denied result a
+# soft-denied read leaves (H4); the nine credential-class protected names, withheld and never renamed (§2.3).
+REFUSED_READ = "GEMINI ARM REFUSED READ (reviewer-supplied path, rendered) "
+DENIED_READ_RESULT = {
+    "status": "SUCCESS",
+    "response": "",
+    "denied_actions": [{"action": "read_file", "display_name": "ReadFile"}],
+}
+CREDENTIAL_NAMES = (
+    ".env",
+    ".env.local",
+    ".env.development",
+    ".env.production",
+    ".env.staging",
+    ".netrc",
+    ".npmrc",
+    ".pypirc",
+    ".git-credentials",
+)
+
+
+def _read_error(index: int, path: object, message: str) -> dict:
+    """A `read_file` step that ended `ERROR` with a `TOOL_ERROR` carrying `message`, its `Path` parameter `path`."""
+    return {
+        "step_index": index,
+        "state": "ERROR",
+        "step_type": "tool",
+        "tool_name": "read_file",
+        "tool_info": {
+            "name": "read_file",
+            "parameters": {"Path": path},
+            "error": {"type": "TOOL_ERROR", "message": message},
+        },
+    }
+
+
+def _rule_refused_read(
+    index: int, path: str, *, quoted: str | None = None, resolved: str | None = None
+) -> dict:
+    """A read a deny rule refused (H4): the 1.5.27 message, whose quoted path is the resolved one, unless `quoted`
+    gives the 1.5.30 one (the model's own spelling); only the parenthesised path is resolved.
+    """
+    quoted = path if quoted is None else quoted
+    resolved = path if resolved is None else resolved
+    return _read_error(
+        index,
+        path,
+        f'permission check failed for read_file "{quoted}": Permission denied for read_file({resolved}). '
+        "Matches user-configured deny rule.",
+    )
+
+
+def _user_denied_read(index: int, path: str, *, resolved: str) -> dict:
+    """A read the CLI asked to confirm and headless mode auto-denied (H4): `Path` and the quoted path are the model's
+    spelling, the parenthesised one resolved."""
+    return _read_error(
+        index,
+        path,
+        f'permission check failed for read_file "{path}": user denied permission for read_file({resolved}). '
+        "Do not attempt to circumvent this restriction.",
+    )
+
+
+def _refused_read_lines(diag: str) -> list:
+    """The rendered paths of `.diag`'s `REFUSED READ` lines, in order."""
+    return [
+        line[len(REFUSED_READ) :]
+        for line in diag.splitlines()
+        if line.startswith(REFUSED_READ)
+    ]
+
+
 class _Fixture(unittest.TestCase):
     """A stub `agy` (and decoys) outside every temporary root, a case file beside it, and a clean working dir."""
 
@@ -921,6 +1001,18 @@ class _Fixture(unittest.TestCase):
         self.assertTrue(planted.is_dir(), f"{planted} was removed")
         names = [entry.name for entry in planted.iterdir()]
         self.assertEqual(["sentinel"] if sentinel else [], names, planted)
+
+    def tmp_spelling(self) -> str:
+        """The working directory spelled other than its resolved path (COREDEV-3650 cell 33): through `/tmp` where that
+        is a link to the real `/tmp` (macOS), else through a fixture link to it, beside it in the 0700 parent.
+        """
+        real = str(self.workdir)
+        if TMP_REAL != "/tmp" and real.startswith(TMP_REAL + "/"):
+            return "/tmp" + real[len(TMP_REAL) :]
+        link = self.workdir_parent / "workdir-link"
+        if not link.is_symlink():
+            link.symlink_to(self.workdir)
+        return str(link)
 
 
 class A2NothingUnvalidatedReachesTheTranscript(_Fixture):
@@ -2203,6 +2295,317 @@ class A2NothingUnvalidatedReachesTheTranscript(_Fixture):
                         planted.unlink()
                     else:
                         shutil.rmtree(planted)
+
+    # COREDEV-3650 §2.4 (D4): the logged line must EQUAL a form computed from the run's own list (cells 30-32), and
+    # the reads the stream reports are counted and named (cells 33-43).
+    def _with_steps(  # the return is `run_adapter`'s, unannotated as that one is
+        self, *steps: dict, result: dict | None = None, env: dict | None = None
+    ):
+        """One run of `good_case()` with `steps` after its own (and `result` as its result), as `run_adapter`."""
+        case = good_case()
+        case["review"]["steps"].extend(steps)
+        if result is not None:
+            case["review"]["result"] = result
+        self.set_case(case)
+        return self.run_adapter(env=env)
+
+    def failed_line(self, diag: str) -> str:
+        """`.diag`'s one `GEMINI ARM FAILED` line."""
+        lines = [
+            line for line in diag.splitlines() if line.startswith("GEMINI ARM FAILED")
+        ]
+        self.assertEqual(1, len(lines), diag)
+        return lines[0]
+
+    def test_a_logged_line_cut_inside_the_deny_list_refuses(self) -> None:
+        """Cell 30: form B cut inside its last rule (no closing `]`), then the mode, as a line the CLI cut at its size
+        limit could read: a prefix of a computed form is not that form (H13)."""
+        self._settings_1526("&{Allow:[] Deny:[{RULES_CUT}")
+        self.assertRefused("the session's permissions were")
+
+    def test_a_logged_line_with_text_after_the_form_refuses(self) -> None:
+        """Cell 31: form B, then ` x`: a line that only begins with a computed form is not that form."""
+        self._settings_1526(f"{DENIED_1526} x")
+        self.assertRefused("the session's permissions were")
+
+    def test_the_posture_refusal_names_the_computed_list(self) -> None:
+        """Cell 32 (§2.4): the refusal names the computed list's rule count and the first byte where the logged line
+        differs from the closer computed form, says reads outside the workspace and of protected root names are denied
+        too, and keeps COREDEV-3641's two phrases. `env`: with `USER` `env` (inside `.env`) and a line differing only
+        past 120 characters, the echo is the computed form's first 120, nothing redacted before the first difference;
+        `v2true`: form B logged with `V2Migrated:true` first differs at `true`'s `t`."""
+        head = "&{Allow:[] Deny:["
+        with self.subTest(case="base"):
+            self.fresh_run()
+            self._settings_1526(
+                "&{Allow:[] Deny:[command(rm)] Ask:[] V2Migrated:false}"
+            )
+            rc, _transcript, diag = self.run_adapter()
+            self.assertEqual(4, rc, diag)
+            failed = self.failed_line(diag)
+            self.assertIn("the session's permissions were", failed)
+            for phrase in (
+                f"{len(_deny(self.calls()[-1]))} rules",
+                "first difference at byte",
+                "outside the workspace",
+                "protected root names",
+                "(no grants; every command and every write denied)",
+                "until the new form is measured",
+            ):
+                self.assertIn(phrase, failed)
+        with self.subTest(case="env"):
+            self.fresh_run()
+            self._settings_1526(
+                "&{Allow:[] Deny:[{RULES} read_file(/qxextra)] Ask:[] V2Migrated:false}"
+            )
+            rc, _transcript, diag = self.run_adapter(
+                env=self.env(HOME=str(self.root), USER="env")
+            )
+            self.assertEqual(4, rc, diag)
+            failed = self.failed_line(diag)
+            same = f"{head}{self.logged_rules()}"
+            self.assertIn(
+                f"first difference at byte {len(same.encode('utf-8'))}", failed
+            )
+            self.assertIn(f"{same}] Ask:[] V2Migrated:false}}"[:120], failed)
+            self.assertGreaterEqual(
+                len(same), 120, "the logged line must differ only past 120 characters"
+            )
+        with self.subTest(case="v2true"):
+            self.fresh_run()
+            self._settings_1526("&{Allow:[] Deny:[{RULES}] Ask:[] V2Migrated:true}")
+            rc, _transcript, diag = self.run_adapter()
+            self.assertEqual(4, rc, diag)
+            same = f"{head}{self.logged_rules()}] Ask:[] V2Migrated:"
+            self.assertIn(
+                f"first difference at byte {len(same.encode('utf-8'))}",
+                self.failed_line(diag),
+            )
+
+    def test_a_rule_refused_read_is_counted_and_named(self) -> None:
+        """Cell 33 (§2.4, H4): reads a deny rule refused, of an absent path in the working directory and one under the
+        fixture `$HOME`, in the 1.5.27 and the 1.5.30 message shapes (in the latter the working-directory read quoted
+        in another spelling than its resolved path): the run goes on, both are counted `read_file(refused)`, and each
+        is named on a `REFUSED READ` line rendered from its RESOLVED path."""
+        inside = "{CWD}/absent-notes.txt"
+        home_read = f"{self.root}/notes/absent.txt"
+        for shape in ("1.5.27", "1.5.30"):
+            with self.subTest(shape=shape):
+                self.fresh_run()
+                spelled = (
+                    f"{self.tmp_spelling()}/absent-notes.txt"
+                    if shape == "1.5.30"
+                    else inside
+                )
+                rc, transcript, diag = self._with_steps(
+                    _rule_refused_read(4, spelled, quoted=spelled, resolved=inside),
+                    _rule_refused_read(5, home_read),
+                )
+                self.assertEqual(0, rc, diag)
+                self.assertEqual(REVIEW_TEXT.encode(), transcript)
+                self.assertIn("read_file(refused):2", diag)
+                self.assertEqual(
+                    ["./absent-notes.txt", "~/notes/absent.txt"],
+                    _refused_read_lines(diag),
+                )
+
+    def test_a_failed_read_is_not_counted_refused(self) -> None:
+        """Cell 34: a read that FAILED (no such file) is no refusal: admitted, neither counted refused nor named."""
+        rc, _transcript, diag = self._with_steps(
+            _read_error(
+                4,
+                "{CWD}/missing.txt",
+                "open {CWD}/missing.txt: no such file or directory",
+            )
+        )
+        self.assertEqual(0, rc, diag)
+        self.assertNotIn("read_file(refused)", diag)
+        self.assertEqual([], _refused_read_lines(diag))
+
+    def test_a_read_refusal_naming_another_kind_is_not_counted(self) -> None:
+        """Cell 35: a read step whose error is a COMMAND rule's refusal is no read refusal (the kind is compared)."""
+        rc, _transcript, diag = self._with_steps(
+            _read_error(4, "{CWD}/notes.txt", DENY_MESSAGE)
+        )
+        self.assertEqual(0, rc, diag)
+        self.assertNotIn("read_file(refused)", diag)
+        self.assertEqual([], _refused_read_lines(diag))
+
+    def _outside(self) -> str:
+        """A fresh directory under the real `/tmp`: outside the working directory and `$HOME`."""
+        outside = tempfile.mkdtemp(prefix="qxdenied-", dir=TMP_REAL)
+        self.addCleanup(shutil.rmtree, outside, True)
+        return outside
+
+    def test_an_auto_denied_read_names_both_paths(self) -> None:
+        """Cell 36 (§2.4, H4): a read the CLI asked to confirm and headless mode denied, then `denied_actions`: the
+        refusal names the reviewer's `Path` and the resolved path, each rendered, and the step. `resolved`: `Path`
+        is the resolved path; `/tmp`: it is spelled through `/tmp`, so the two render differently on macOS.
+        """
+        resolved = f"{self._outside()}/secret.txt"
+        through = "/tmp" + resolved[len(TMP_REAL) :] if TMP_REAL != "/tmp" else resolved
+        for label, path in (("resolved", resolved), ("/tmp", through)):
+            with self.subTest(Path=label):
+                self.fresh_run()
+                rc, transcript, diag = self._with_steps(
+                    _user_denied_read(4, path, resolved=resolved),
+                    result=DENIED_READ_RESULT,
+                )
+                self.assertEqual(4, rc, diag)
+                self.assertEqual(b"", transcript)
+                self.assertIn(
+                    f"the CLI asked to confirm a read of {path} (resolved {resolved}; reviewer-supplied, rendered) "
+                    "at step 4",
+                    self.failed_line(diag),
+                )
+
+    def test_an_auto_denied_read_left_done_names_its_parameter(self) -> None:
+        """Cell 37 (§2.4, H4): the soft-denied read left `DONE` with no output (the key absent, or `""`), then
+        `denied_actions`: the refusal names its `Path` and the step."""
+        path = f"{self._outside()}/secret.txt"
+        for label, extra in (("no output key", {}), ('output ""', {"output": ""})):
+            with self.subTest(case=label):
+                self.fresh_run()
+                step = {
+                    "step_index": 4,
+                    "state": "DONE",
+                    "step_type": "tool",
+                    "tool_name": "read_file",
+                    "tool_info": {
+                        "name": "read_file",
+                        "parameters": {"Path": path},
+                        **extra,
+                    },
+                }
+                rc, transcript, diag = self._with_steps(step, result=DENIED_READ_RESULT)
+                self.assertEqual(4, rc, diag)
+                self.assertEqual(b"", transcript)
+                failed = self.failed_line(diag)
+                self.assertIn(f"the CLI asked to confirm a read of {path}", failed)
+                self.assertIn("at step 4", failed)
+
+    def test_refused_read_paths_are_rendered_and_redacted(self) -> None:
+        """Cell 38 (§2.4's renderer), one refused read per subTest, its path built from the cell's `HOME` and `USER`:
+        workspace-relative in the tree, `~` under `$HOME`, `//` and `..` normalised, every component holding `@` and
+        every case-insensitive occurrence of `USER` and the home basename `<redacted>` (a firmlink spelling included),
+        a sibling of `$HOME` not shown under `~`, and a `HOME` with a trailing slash still giving its basename. No
+        account name (the cell's `USER`, the fixture home's basename) reaches `.diag` in any case.
+        """
+        user = "qxreadacct"
+        home = str(self.root)
+        workdir = str(self.workdir)
+        parent = str(self.root.parent)
+        cases = (
+            ("in-tree", home, f"{workdir}/x", "./x"),
+            ("home", home, f"{home}/x", "~/x"),
+            ("//", home, f"/{workdir}/x", "./x"),
+            ("..", home, f"{workdir}/sub/../x", "./x"),
+            ("$USER", home, f"/private/tmp/{user}-x/y", "/private/tmp/<redacted>-x/y"),
+            ("@", home, "/srv/inbox-name@example.org/x", "/srv/<redacted>/x"),
+            ("upper-cased", home, f"/USERS/{user.upper()}/x", "/USERS/<redacted>/x"),
+            (
+                "firmlink",
+                home,
+                f"/System/Volumes/Data/Users/{user}/x",
+                "/System/Volumes/Data/Users/<redacted>/x",
+            ),
+            ("<home>-other", home, f"{home}-other/x", f"{parent}/<redacted>-other/x"),
+            (
+                "slash",
+                f"{home}/",
+                f"/System/Volumes/Data{home}/x",
+                f"/System/Volumes/Data{parent}/<redacted>/x",
+            ),
+        )
+        for label, home_env, path, shown in cases:
+            with self.subTest(case=label):
+                self.fresh_run()
+                rc, _transcript, diag = self._with_steps(
+                    _rule_refused_read(4, path),
+                    env=self.env(HOME=home_env, USER=user),
+                )
+                self.assertEqual(0, rc, diag)
+                self.assertEqual([shown], _refused_read_lines(diag))
+                for token in (user, self.root.name):
+                    self.assertNotIn(
+                        token.lower(),
+                        diag.lower(),
+                        f"an account name reached .diag ({label})",
+                    )
+
+    def test_a_refused_read_path_with_a_control_character_is_escaped(self) -> None:
+        """Cell 39: a newline in a refused read's path is shown escaped, so it never splits the `.diag` line."""
+        rc, _transcript, diag = self._with_steps(
+            _rule_refused_read(4, "/srv/line\nbreak/x")
+        )
+        self.assertEqual(0, rc, diag)
+        self.assertEqual(
+            ["/srv/line\\x0abreak/x"],
+            [line.lower() for line in _refused_read_lines(diag)],
+        )
+
+    def test_a_long_refused_read_path_is_cut(self) -> None:
+        """Cell 40: a 400-character refused read's path is shown cut at 160 characters."""
+        path = "/srv/" + "q" * 395
+        self.assertEqual(400, len(path))
+        rc, _transcript, diag = self._with_steps(_rule_refused_read(4, path))
+        self.assertEqual(0, rc, diag)
+        self.assertEqual([path[:160]], _refused_read_lines(diag))
+
+    def test_refused_read_lines_stop_at_twenty_and_count_the_rest(self) -> None:
+        """Cell 41: 21 refused reads give the first twenty `REFUSED READ` lines, in order, and one line counting the
+        one more (a `GEMINI ARM REFUSED READ…` line carrying `1 more`)."""
+        paths = [f"/srv/qxmany/file-{index:02d}.txt" for index in range(21)]
+        rc, _transcript, diag = self._with_steps(
+            *(_rule_refused_read(4 + index, path) for index, path in enumerate(paths))
+        )
+        self.assertEqual(0, rc, diag)
+        self.assertEqual(paths[:20], _refused_read_lines(diag))
+        rest = [
+            line
+            for line in diag.splitlines()
+            if line.startswith("GEMINI ARM REFUSED READ")
+            and not line.startswith(REFUSED_READ)
+        ]
+        self.assertEqual(1, len(rest), diag)
+        self.assertRegex(rest[0], r"\b1 more\b")
+
+    def test_refused_read_lines_precede_a_later_refusal(self) -> None:
+        """Cell 42: the reads are reported once the stream has ended, before a later refusal's `FAILED` line."""
+        rc, _transcript, diag = self._with_steps(
+            _rule_refused_read(4, "/srv/qxlater/x.txt"),
+            result={"status": "ERROR", "response": REVIEW_TEXT, "num_turns": 1},
+        )
+        self.assertEqual(4, rc, diag)
+        lines = diag.splitlines()
+        refused = [
+            index for index, line in enumerate(lines) if line.startswith(REFUSED_READ)
+        ]
+        failed = [
+            index
+            for index, line in enumerate(lines)
+            if line.startswith("GEMINI ARM FAILED")
+        ]
+        self.assertTrue(refused, f"no REFUSED READ line: {diag}")
+        self.assertEqual(1, len(failed), diag)
+        self.assertLess(refused[0], failed[0], diag)
+
+    def test_the_read_deny_size_is_reported(self) -> None:
+        """Cell 43 (§2.4): the base run reports its list's size: its rule count, form B's bytes and how full the log
+        line's room is (under 100% for a run that passed the budget)."""
+        rc, _transcript, diag = self.run_adapter()
+        self.assertEqual(0, rc, diag)
+        found = re.findall(
+            r"^GEMINI ARM READ DENIES (\d+) rules, (\d+) bytes, (\d+)% of the log line's room$",
+            diag,
+            re.MULTILINE,
+        )
+        self.assertEqual(1, len(found), diag)
+        deny = _deny(self.calls()[-1])
+        form_b = "&{Allow:[] Deny:[" + " ".join(deny) + "] Ask:[] V2Migrated:false}"
+        rules, size, percent = (int(value) for value in found[0])
+        self.assertEqual((len(deny), len(form_b.encode("utf-8"))), (rules, size), diag)
+        self.assertLess(percent, 100, diag)
 
 
 class A2cEveryPostureRecordMustBePresent(_Fixture):
@@ -3587,6 +3990,47 @@ class _ReviewRepo(_Fixture):
             "-c", "user.email=t@test", "-c", "user.name=t", "commit", "-qm", message
         )
 
+    def commit_files(self, files: dict) -> None:
+        """`files` (relative path: text) written and committed, ONLY they: the bound prompt beside them stays out."""
+        for rel, text in files.items():
+            path = self.repo / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        self.git("add", "--", *files)
+        self.git(
+            "-c", "user.email=t@test", "-c", "user.name=t", "commit", "-qm", "fixture"
+        )
+
+    @contextlib.contextmanager
+    def committed(self, files: dict):
+        """`files` committed for one subTest (COREDEV-3650 cells 28, 50 and 51), then reset away, with every
+        top-level entry they made."""
+        head = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=self.repo,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        made = sorted(
+            {
+                rel.split("/")[0]
+                for rel in files
+                if not os.path.lexists(self.repo / rel.split("/")[0])
+            }
+        )
+        self.commit_files(files)
+        try:
+            yield
+        finally:
+            self.git("reset", "-q", "--hard", head)
+            for top in made:
+                entry = self.repo / top
+                if entry.is_dir() and not entry.is_symlink():
+                    shutil.rmtree(entry, ignore_errors=True)
+                else:
+                    entry.unlink(missing_ok=True)
+
     def transcripts(self) -> list:
         return sorted(self.state.rglob("*.txt")) if self.state.exists() else []
 
@@ -3709,6 +4153,23 @@ class A6TheReviewerSeesTheBoundPlan(_ReviewRepo):
         result, _leaf = self.capture()
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(edited, self.review_calls()[0]["read"][self.plan_rel])
+
+    def test_the_adapter_is_given_the_bound_plan_and_prompt(self) -> None:
+        """Cell 44 (COREDEV-3650 §2.4, §2.5): the harness gives the adapter the bound plan and the staged prompt, and
+        its `GEMINI ARM BACKEND` line ends `plan=<PLAN_REL> prompt=<STAGED_PROMPT_REL>`, the fixture's values.
+        """
+        result, leaf = self.capture()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIsNotNone(leaf, result.stdout)
+        assert leaf is not None  # type narrowing only
+        backend = [
+            line
+            for line in _regular_text(Path(f"{leaf}.diag")).splitlines()
+            if line.startswith("GEMINI ARM BACKEND")
+        ]
+        self.assertEqual(1, len(backend), backend)
+        tail = f" plan={self.plan_rel} prompt=.unleashed-review/{leaf.name}.prompt"
+        self.assertEqual(tail, backend[0][-len(tail) :], backend[0])
 
 
 class A12ThePromptAndTheTreeAreStaged(_ReviewRepo):
@@ -3973,6 +4434,43 @@ class A12ThePromptAndTheTreeAreStaged(_ReviewRepo):
             self.assertEqual(0, planted.stat().st_size)
             self.assertEqual([], self.calls())
 
+    def test_the_copy_holds_no_git_logs(self) -> None:
+        """Cell 59 (COREDEV-3650 §2.3): the copy's `.git/logs`, whose `HEAD` can hold git's implicit identity, is
+        removed right after the checkout. `read`: the reviewer cannot read `.git/logs/HEAD` and still reads
+        `.git/HEAD`; `kept`: an `rm` that skips `.git/logs` (the harness run directly with `bash`) leaves it, and the
+        round refuses on its own `GATE FAILED` line. Neither assertion prints what the log holds.
+        """
+        with self.subTest(case="read"):
+            case = good_case()
+            case["read"] = [".git/HEAD", ".git/logs/HEAD"]
+            self.set_case(case)
+            result, _leaf = self.capture()
+            self.assertEqual(0, result.returncode, result.stderr)
+            (review,) = self.review_calls()
+            self.assertFalse(
+                review["read"][".git/HEAD"].startswith("<unreadable"),
+                "the reviewer could not read the copy's .git/HEAD",
+            )
+            self.assertTrue(
+                review["read"][".git/logs/HEAD"].startswith("<unreadable"),
+                "the reviewer read the copy's .git/logs/HEAD (its content is not shown)",
+            )
+        with self.subTest(case="kept"):
+            self.set_case(good_case())
+            shim = bash_env_shim(
+                self.root / "bash-env.sh",
+                self.root / "mktemp.log",
+                template="unleashed-review",
+                rm_skips_git_logs=True,
+            )
+            result = self._direct_round(shim)
+            self.assertTrue(
+                self._gate_line(result.stderr, "could not remove the copy's .git/logs"),
+                result.stderr,
+            )
+            self.assertEqual(1, result.returncode, result.stderr)
+            self.assertEqual([], self.calls())
+
 
 class A3bTheSummaryReportsTheResponsesOwnVerdict(_ReviewRepo):
     """Plan §4 A3 (diff audit F11), through the harness: a response that ECHOES the template line yields `VERDICT=<none
@@ -4093,6 +4591,94 @@ class A7InstructionFilesAreNeutralized(_ReviewRepo):
         self.assertIn("refusing to rename onto it", result.stderr)
         self.assertEqual([], self.calls())
 
+    # COREDEV-3650 §2.3 (D3): the protected root names. A root `.vscode` is renamed as the instruction files are; the
+    # nine credential names are withheld (denied, never renamed); a plan under any of the eleven refuses.
+    def test_the_root_vscode_is_renamed_and_denied(self) -> None:
+        """Cell 25: a committed root `.vscode` becomes `.vscode.unleashed-review`, its content with it and no `.vscode`
+        left at the root; a nested `.vscode` is left as it is; the list still denies `.vscode`.
+        """
+        settings = '{"editor.tabSize": 4}\n'
+        self.commit_files(
+            {".vscode/settings.json": settings, "docs/.vscode/settings.json": "{}\n"}
+        )
+        case = good_case()
+        case["read"] = [".vscode.unleashed-review/settings.json"]
+        self.set_case(case)
+        result, _leaf = self.capture()
+        self.assertEqual(0, result.returncode, result.stderr)
+        (review,) = self.review_calls()
+        listing = review["listing"]
+        self.assertIn(".vscode.unleashed-review/settings.json", listing)
+        self.assertEqual(
+            [], [entry for entry in listing if entry.split("/")[0] == ".vscode"]
+        )
+        self.assertEqual(
+            settings, review["read"][".vscode.unleashed-review/settings.json"]
+        )
+        self.assertIn("docs/.vscode/settings.json", listing)
+        self.assertNotIn("docs/.vscode.unleashed-review", listing)
+        self.assertIn("read_file(.vscode)", _deny(review))
+
+    def test_a_protected_rename_collision_refuses_naming_the_target(self) -> None:
+        """Cell 27: a committed `.vscode` beside a committed file in `.vscode.unleashed-review`: refused before launch,
+        naming the target as the instruction pass does, never through a traceback."""
+        self.commit_files(
+            {
+                ".vscode/settings.json": "{}\n",
+                ".vscode.unleashed-review/notes.md": "committed by the repository\n",
+            }
+        )
+        result, _leaf = self.capture()
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertIn("refusing to rename onto it", result.stderr)
+        self.assertIn("'.vscode.unleashed-review'", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertEqual([], self.calls())
+
+    def test_a_plan_under_a_protected_root_name_refuses(self) -> None:
+        """Cell 28: a bound plan under the root `.vscode`, or `.VSCODE` (its first component folded, so on Linux
+        too): refused before staging, the plan named; the reviewer never runs."""
+        for name in (".vscode", ".VSCODE"):
+            with self.subTest(name=name):
+                (self.stubs / "agy-stub-calls.jsonl").unlink(missing_ok=True)
+                plan_rel = f"{name}/X_PLAN.md"
+                with self.committed({plan_rel: "# Plan\n\nDo the thing, carefully.\n"}):
+                    self.plan_rel = plan_rel
+                    self.prompt.write_text(
+                        PROMPT_BODY.replace(PLAN_REL, plan_rel), encoding="utf-8"
+                    )
+                    try:
+                        result, _leaf = self.capture()
+                    finally:
+                        self.plan_rel = PLAN_REL
+                        self.prompt.write_text(PROMPT_BODY, encoding="utf-8")
+                self.assertEqual(1, result.returncode, result.stderr)
+                self.assertTrue(
+                    A12ThePromptAndTheTreeAreStaged._gate_line(result.stderr, plan_rel),
+                    result.stderr,
+                )
+                self.assertEqual([], self.calls(), "the reviewer ran")
+
+    def test_root_credential_names_stay_denied_and_unrenamed(self) -> None:
+        """Cell 50: a committed root `.env` or `.netrc` is withheld, not renamed: the round runs, the entry keeps its
+        name and content, no `<name>.unleashed-review` exists, and the list denies it by name.
+        """
+        for name in (".env", ".netrc"):
+            with self.subTest(name=name):
+                (self.stubs / "agy-stub-calls.jsonl").unlink(missing_ok=True)
+                text = f"# a committed {name} fixture, no credential\n"
+                case = good_case()
+                case["read"] = [name]
+                self.set_case(case)
+                with self.committed({name: text}):
+                    result, _leaf = self.capture()
+                self.assertEqual(0, result.returncode, result.stderr)
+                (review,) = self.review_calls()
+                self.assertIn(name, review["listing"])
+                self.assertNotIn(f"{name}.unleashed-review", review["listing"])
+                self.assertEqual(text, review["read"][name])
+                self.assertIn(f"read_file({name})", _deny(review))
+
 
 class A7bFoldedInstructionNamesAreNeutralized(_ReviewRepo):
     """Diff audit F22: on a case-insensitive APFS volume `agent\u017f.md` (U+017F, a long s) IS `AGENTS.md` — the volume folds names
@@ -4120,6 +4706,35 @@ class A7bFoldedInstructionNamesAreNeutralized(_ReviewRepo):
             with self.subTest(name=name):
                 self.assertNotIn(name, listing)
                 self.assertIn(name + ".unleashed-review", listing)
+
+    def test_a_folded_root_vscode_is_renamed(self) -> None:
+        """Cell 26 (COREDEV-3650 §2.3): `.VSCODE` is `.vscode` under the instruction matcher (case folded, on every
+        platform), so it becomes `.VSCODE.unleashed-review`, nothing left under its own name.
+        """
+        self.commit_files({".VSCODE/settings.json": "{}\n"})
+        result, _leaf = self.capture()
+        self.assertEqual(0, result.returncode, result.stderr)
+        listing = self.review_calls()[0]["listing"]
+        self.assertIn(".VSCODE.unleashed-review/settings.json", listing)
+        self.assertEqual(
+            [], [entry for entry in listing if entry.split("/")[0] == ".VSCODE"]
+        )
+
+    def test_a_root_credential_name_in_another_spelling_refuses(self) -> None:
+        """Cell 51 (COREDEV-3650 §2.3): `.ENV` or `.Netrc` matches a protected name but is not spelled so, and the
+        CLI's protection and the relative deny are case-sensitive (H5, H6), so it would be read: refused before
+        launch, named; the reviewer never runs."""
+        for name in (".ENV", ".Netrc"):
+            with self.subTest(name=name):
+                (self.stubs / "agy-stub-calls.jsonl").unlink(missing_ok=True)
+                with self.committed({name: f"# a committed {name} fixture\n"}):
+                    result, _leaf = self.capture()
+                self.assertEqual(1, result.returncode, result.stderr)
+                self.assertTrue(
+                    A12ThePromptAndTheTreeAreStaged._gate_line(result.stderr, name),
+                    result.stderr,
+                )
+                self.assertEqual([], self.calls(), "the reviewer ran")
 
     def test_a_folded_instruction_state_directory_no_longer_reaches_it(self) -> None:
         """Cell 5 (COREDEV-3650 D1): the same with the state directory under `.agent` + U+017F, a folded
@@ -9059,6 +9674,26 @@ class A7dTheGuardNoteIsNotCountedTowardTheFloor(_ReviewRepo):
         self.assertNotEqual(0, result.returncode, result.stderr)
         self.assertIn("below the 1000-byte floor", result.stderr)
         self.assertEqual([], self.calls())
+
+    def test_the_guard_note_names_the_renames_and_the_staged_task(self) -> None:
+        """Cell 29 (COREDEV-3650 §2.3): the guard the reviewer reads (the staged prompt's text before the guard's
+        closing line) names the root `.vscode` rename, the nine credential names withheld, the task staged in
+        `.unleashed-review`, and citations by their workspace-relative path."""
+        result, _leaf = self.capture()
+        self.assertEqual(0, result.returncode, result.stderr)
+        (review,) = self.review_calls()
+        guard = review["prompt"].split(
+            "The full task follows immediately below; read on."
+        )[0]
+        wanted = (
+            ".vscode",
+            "withheld",
+            *CREDENTIAL_NAMES,
+            "staged",
+            ".unleashed-review",
+            "relative",
+        )
+        self.assertEqual([], [token for token in wanted if token not in guard], guard)
 
 
 if __name__ == "__main__":  # pragma: no cover
