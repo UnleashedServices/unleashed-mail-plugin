@@ -53,6 +53,7 @@ A2B = T + "A2bTheSettingsProbeGatesTheReview"
 P = "scripts/review/preflight-antigravity.sh"
 A4 = T + "A4WhatTheCliReceives"
 A5 = T + "A5ThePreflight"
+A6 = T + "A6TheReviewerSeesTheBoundPlan"
 A7 = T + "A7InstructionFilesAreNeutralized"
 A7B = T + "A7bFoldedInstructionNamesAreNeutralized"
 A7D = T + "A7dTheGuardNoteIsNotCountedTowardTheFloor"
@@ -2799,6 +2800,322 @@ MUTANTS: list[tuple] = [
         "        for path in stream.refused_reads[:0]\n",
         [A2 + ".test_a_rule_refused_read_is_counted_and_named"],
     ),
+    # --- COREDEV-3650 §3 item 6, new rows 41-81, named and re-expressed as rows 1-40 are. ---
+    (
+        "3650 row 41: the auto-denied clause omitted",
+        A,
+        '            f"its output is not a review; {_asked_reads(stream, workspace)}"\n',
+        '            "its output is not a review"\n',
+        [A2 + ".test_an_auto_denied_read_names_both_paths"],
+    ),
+    (
+        # The parenthesised path's pattern captures the quoted spelling instead. Declared darwin in NEEDS.
+        "3650 row 42: the resolved path taken from the quoted spelling",
+        A,
+        '    r"user denied permission for read_file\\((?P<resolved>.*?)\\)\\.(?=\\s|\\Z)", re.DOTALL\n',
+        "    r'read_file \"(?P<resolved>.*?)\": user denied permission for read_file\\(.*?\\)\\.(?=\\s|\\Z)', re.DOTALL\n",
+        [A2 + ".test_an_auto_denied_read_names_both_paths"],
+    ),
+    (
+        "3650 row 43: an output-less DONE read not recorded",
+        A,
+        "            else:\n                self.asked_reads.append((given, None, step))\n",
+        "            else:\n                pass\n",
+        [A2 + ".test_an_auto_denied_read_left_done_names_its_parameter"],
+    ),
+    (
+        "3650 row 44: the renderer's step 1 dropped",
+        A,
+        "    text = _normal(path)\n",
+        "    text = path\n",
+        [A2 + ".test_refused_read_paths_are_rendered_and_redacted"],
+    ),
+    (
+        "3650 row 45: HOME not compared",
+        A,
+        '    homes = [_normal(home), os.path.realpath(home)] if home.startswith("/") else []\n',
+        "    homes: list[str] = []\n",
+        [A2 + ".test_refused_read_paths_are_rendered_and_redacted"],
+    ),
+    (
+        "3650 row 46: USER and the home basename not redacted",
+        A,
+        '    tokens = _identity_tokens(os.environ.get("USER"), home)\n',
+        "    tokens: list[str] = []\n",
+        [A2 + ".test_refused_read_paths_are_rendered_and_redacted"],
+    ),
+    (
+        "3650 row 47: @ and email-shaped tokens not redacted",
+        A,
+        '        if "@" in part:\n',
+        "        if False:\n",
+        [A2 + ".test_refused_read_paths_are_rendered_and_redacted"],
+    ),
+    (
+        "3650 row 48: control characters not escaped",
+        A,
+        "        if not _breaks_a_line(character):\n",
+        "        if True:\n",
+        [A2 + ".test_a_refused_read_path_with_a_control_character_is_escaped"],
+    ),
+    (
+        "3650 row 49: the 160-character cut dropped",
+        A,
+        "    return _escape(_redact(text, tokens))[:_RENDER_CUT]\n",
+        "    return _escape(_redact(text, tokens))\n",
+        [A2 + ".test_a_long_refused_read_path_is_cut"],
+    ),
+    (
+        "3650 row 50: the twenty-line cap dropped",
+        A,
+        "        for path in stream.refused_reads[:_REFUSED_READ_LINES]\n",
+        "        for path in stream.refused_reads\n",
+        [A2 + ".test_refused_read_lines_stop_at_twenty_and_count_the_rest"],
+    ),
+    (
+        # The lines printed at the interpreter's exit, after whichever refusal `_fail` printed.
+        "3650 row 51: REFUSED READ lines after the refusal",
+        A,
+        "    _report_reads(deny, stream, workspace)\n",
+        '    __import__("atexit").register(_report_reads, deny, stream, workspace)\n',
+        [A2 + ".test_refused_read_lines_precede_a_later_refusal"],
+    ),
+    (
+        "3650 row 52: the READ DENIES line not printed",
+        A,
+        '    lines = [\n        f"GEMINI ARM READ DENIES {len(deny)} rules, {size} bytes, {room}% of the log line\'s room"\n    ]\n',
+        "    lines: list[str] = []\n",
+        [A2 + ".test_the_read_deny_size_is_reported"],
+    ),
+    (
+        "3650 row 53: --plan not passed",
+        H,
+        '\t\tPLAN_OPTION=(--plan "${PLAN_REL}")\n',
+        "\t\tPLAN_OPTION=()\n",
+        [
+            A6 + ".test_the_adapter_is_given_the_bound_plan_and_prompt",
+            A10 + ".test_a_round_whose_reviewer_never_read_the_plan_is_missing",
+        ],
+    ),
+    (
+        "3650 row 54: the plan-read check made a no-op",
+        A,
+        "    if (\n        args.plan is not None\n",
+        "    if False and (\n        args.plan is not None\n",
+        [
+            A2 + ".test_a_review_that_never_read_the_plan_refuses",
+            A10 + ".test_a_round_whose_reviewer_never_read_the_plan_is_missing",
+        ],
+    ),
+    (
+        # The inside test keeps `realpath`; the path recorded for the plan-read check is the read's own `Path`.
+        # Declared darwin in NEEDS.
+        "3650 row 55: the plan's Path compared without realpath",
+        A,
+        "            self.read_paths.append(real)\n",
+        "            self.read_paths.append(given)\n",
+        [A2 + ".test_a_review_that_read_the_plan_passes"],
+    ),
+    (
+        # Both kinds recorded for the plan-read check: an output-less `DONE` read's `Path` and a rule-refused one's.
+        "3650 row 56: a refused or output-less read of the plan counted",
+        A,
+        "            else:\n                self.asked_reads.append((given, None, step))\n",
+        "            else:\n                self.asked_reads.append((given, None, step))\n                if given is not None:\n                    self.read_paths.append(os.path.realpath(given))\n",
+        [A2 + ".test_a_refused_or_output_less_read_of_the_plan_does_not_count"],
+        [
+            (
+                A,
+                '            self.refused_resolved.append(by_rule.group("resolved"))\n            return True\n',
+                '            self.refused_resolved.append(by_rule.group("resolved"))\n            if given is not None:\n                self.read_paths.append(os.path.realpath(given))\n            return True\n',
+            )
+        ],
+    ),
+    (
+        "3650 row 57: the plan matched by its basename",
+        A,
+        "        and os.path.realpath(Path(workspace) / args.plan) not in stream.read_paths\n",
+        "        and os.path.basename(args.plan)\n        not in {os.path.basename(path) for path in stream.read_paths}\n",
+        [A2 + ".test_a_read_of_another_file_named_like_the_plan_does_not_count"],
+    ),
+    (
+        "3650 row 58: in-tree paths not shown workspace-relative",
+        A,
+        "    inside = _beneath(text, _normal(workspace)) if workspace else None\n",
+        "    inside = None\n",
+        [A2 + ".test_refused_read_paths_are_rendered_and_redacted"],
+    ),
+    (
+        # Without the marker the fixture never finds the default backend's scratch: the moment is never reached.
+        "3650 row 59: SCR/round not written",
+        H,
+        '\tif ! printf \'%s\\n\' "${OUT##*/}" >"${SCR}/round"; then\n',
+        "\tif false; then\n",
+        [
+            A10 + ".test_a_hard_kill_during_verification_publishes_nothing",
+            A10 + ".test_a_term_during_verification_publishes_nothing",
+        ],
+    ),
+    (
+        "3650 row 60: every protected name but .git renamed",
+        H,
+        'renamed_roots = {".vscode"}\n',
+        "renamed_roots = set(sys.argv[3].split())\n",
+        [A7 + ".test_root_credential_names_stay_denied_and_unrenamed"],
+    ),
+    (
+        "3650 row 61: the credential-variant refusal made a no-op",
+        H,
+        "    if entry not in withheld:\n",
+        "    if False:\n",
+        [A7B + ".test_a_root_credential_name_in_another_spelling_refuses"],
+    ),
+    (
+        # The rename pass walks the whole tree, as the instruction pass does, instead of listing the root.
+        "3650 row 62: the .vscode rename applied at every depth",
+        H,
+        "for entry in list(instruction_entries(tree, sorted(os.listdir(tree)), renamed_roots)):\n",
+        "for entry in [os.path.relpath(os.path.join(top, name), tree) for top, dirs, files in os.walk(tree) for name in instruction_entries(top, sorted(dirs + files), renamed_roots)]:\n",
+        [A7 + ".test_the_root_vscode_is_renamed_and_denied"],
+    ),
+    (
+        "3650 row 63: an unlistable colliding directory kept",
+        A,
+        "        except OSError:\n            children = None\n",
+        '        except OSError:\n            self.rules.append(path)\n            return ""\n',
+        [A13 + ".test_an_undescendable_collision_is_dropped_and_reported"],
+    ),
+    (
+        # The walk before the probe; the post-run walk (row 70) is left, so each subTest fails on the CLI having run.
+        "3650 row 64: the ancestor check made a no-op",
+        A,
+        "    problem = _ancestor_problem(workspace)\n    if problem:\n        return _fail(problem, 1)\n",
+        '    problem = ""\n    if problem:\n        return _fail(problem, 1)\n',
+        [A2 + ".test_a_reviewer_name_above_the_workspace_refuses_before_probe"],
+    ),
+    (
+        "3650 row 65: ancestor names compared without case folding",
+        A,
+        '            folded = unicodedata.normalize("NFD", name).casefold()\n',
+        '            folded = unicodedata.normalize("NFD", name)\n',
+        [A2 + ".test_a_reviewer_name_above_the_workspace_refuses_before_probe"],
+    ),
+    (
+        "3650 row 66: the ping run in the scratch, not in ping",
+        P,
+        '(cd "${SCRATCH}/ping" && python3',
+        '(cd "${SCRATCH}" && python3',
+        [A5 + ".test_the_ping_runs_from_a_private_scratch_under_the_real_tmp"],
+    ),
+    (
+        "3650 row 67: the in-tree refusal made a no-op",
+        A,
+        "    problem = _in_tree_problem(stream, workspace)\n",
+        '    problem = ""\n',
+        [A2 + ".test_a_rule_refused_read_of_an_existing_tree_file_refuses"],
+    ),
+    (
+        "3650 row 68: a colliding /Users or /Volumes descended",
+        A,
+        "        if len(components) == 1 and components[0] in _UNDESCENDED_ROOT_NAMES:\n",
+        "        if False:\n",
+        [A13 + ".test_a_second_level_collision_refuses"],
+    ),
+    (
+        "3650 row 69: identity-bearing chain rules kept",
+        A,
+        "            if nearest and _identity_bearing(name, self.user, self.home):\n",
+        "            if False:\n",
+        [A13 + ".test_a_sibling_name_carrying_an_identity_token_is_left_out"],
+    ),
+    (
+        # The walk after the run (`_fail(problem)`; the one before the probe exits 1).
+        "3650 row 70: the post-run ancestor walk dropped",
+        A,
+        "    problem = _ancestor_problem(workspace)\n    if problem:\n        return _fail(problem)\n",
+        "",
+        [A2 + ".test_a_name_appearing_above_the_workspace_mid_run_refuses"],
+    ),
+    # Rows 71-81 (cells 56 and 57): row 71 kills `empty` on the checkout failure at `/tree` replacing the shape
+    # refusal; rows 72, 74 and 75 on the foreign directory the cleanup removes; row 73 on the shape refusal replacing
+    # the `mktemp` line; rows 76-81 (and 71's and 74's `leaf`) on their subTest's directory removed and no shape refusal.
+    (
+        "3650 row 71: the run directory's whole shape check dropped, TREE_RUN set unchecked",
+        H,
+        '\tif ! [[ ${CANDIDATE%/*} == "${TMP_ROOT}" && ${CANDIDATE##*/} =~ ^unleashed-review\\.[A-Za-z0-9]{8}$ && -d ${CANDIDATE} && ! -L ${CANDIDATE} && -O ${CANDIDATE} ]] ||\n\t\t! MODE="$(find "${CANDIDATE}" -maxdepth 0 -perm 0700 -print)" || [[ ${MODE} != "${CANDIDATE}" ]] ||\n\t\t! FIRST="$(find "${CANDIDATE}" -mindepth 1 -print -quit)" || [[ -n ${FIRST} ]]; then\n',
+        "\tif false; then\n",
+        [A12 + ".test_a_failed_or_foreign_run_directory_refuses_and_is_kept"],
+    ),
+    (
+        "3650 row 72: TREE_RUN assigned before the shape check",
+        H,
+        '\tif ! [[ ${CANDIDATE%/*} == "${TMP_ROOT}" && ${CANDIDATE##*/} =~ ^unleashed-review',
+        '\tTREE_RUN="${CANDIDATE}"\n\tif ! [[ ${CANDIDATE%/*} == "${TMP_ROOT}" && ${CANDIDATE##*/} =~ ^unleashed-review',
+        [A12 + ".test_a_failed_or_foreign_run_directory_refuses_and_is_kept"],
+    ),
+    (
+        "3650 row 73: the run directory's mktemp failure made a no-op",
+        H,
+        '\tif ! CANDIDATE="$(mktemp -d "${TMP_ROOT}/unleashed-review.XXXXXXXX")"; then\n',
+        '\tCANDIDATE="$(mktemp -d "${TMP_ROOT}/unleashed-review.XXXXXXXX")"\n\tif false; then\n',
+        [A12 + ".test_a_failed_or_foreign_run_directory_refuses_and_is_kept"],
+    ),
+    (
+        "3650 row 74: the ping scratch's whole shape check dropped, SCRATCH set unchecked",
+        P,
+        'if ! [[ ${CANDIDATE%/*} == "${TMP_ROOT}" && ${CANDIDATE##*/} =~ ^unleashed-preflight\\.[A-Za-z0-9]{8}$ && -d ${CANDIDATE} && ! -L ${CANDIDATE} && -O ${CANDIDATE} ]] ||\n\t! MODE="$(find "${CANDIDATE}" -maxdepth 0 -perm 0700 -print)" || [[ ${MODE} != "${CANDIDATE}" ]] ||\n\t! FIRST="$(find "${CANDIDATE}" -mindepth 1 -print -quit)" || [[ -n ${FIRST} ]]; then\n',
+        "if false; then\n",
+        [A5 + ".test_a_foreign_ping_scratch_refuses_and_is_kept"],
+    ),
+    (
+        "3650 row 75: SCRATCH assigned before the shape check",
+        P,
+        'if ! [[ ${CANDIDATE%/*} == "${TMP_ROOT}" && ${CANDIDATE##*/} =~ ^unleashed-preflight',
+        'SCRATCH="${CANDIDATE}"\nif ! [[ ${CANDIDATE%/*} == "${TMP_ROOT}" && ${CANDIDATE##*/} =~ ^unleashed-preflight',
+        [A5 + ".test_a_foreign_ping_scratch_refuses_and_is_kept"],
+    ),
+    (
+        "3650 row 76: the run directory's parent anchor dropped",
+        H,
+        '[[ ${CANDIDATE%/*} == "${TMP_ROOT}" && ${CANDIDATE##*/} =~ ^unleashed-review',
+        "[[ ${CANDIDATE##*/} =~ ^unleashed-review",
+        [A12 + ".test_a_failed_or_foreign_run_directory_refuses_and_is_kept"],
+    ),
+    (
+        "3650 row 77: the leaf anchor loosened to unleashed-review.*",
+        H,
+        "${CANDIDATE##*/} =~ ^unleashed-review\\.[A-Za-z0-9]{8}$ &&",
+        "${CANDIDATE##*/} == unleashed-review.* &&",
+        [A12 + ".test_a_failed_or_foreign_run_directory_refuses_and_is_kept"],
+    ),
+    (
+        "3650 row 78: the run directory's emptiness test dropped",
+        H,
+        ' ||\n\t\t! FIRST="$(find "${CANDIDATE}" -mindepth 1 -print -quit)" || [[ -n ${FIRST} ]]; then\n',
+        "; then\n",
+        [A12 + ".test_a_failed_or_foreign_run_directory_refuses_and_is_kept"],
+    ),
+    (
+        "3650 row 79: the ping scratch's parent anchor dropped",
+        P,
+        '[[ ${CANDIDATE%/*} == "${TMP_ROOT}" && ${CANDIDATE##*/} =~ ^unleashed-preflight',
+        "[[ ${CANDIDATE##*/} =~ ^unleashed-preflight",
+        [A5 + ".test_a_foreign_ping_scratch_refuses_and_is_kept"],
+    ),
+    (
+        "3650 row 80: the ping leaf anchor loosened to a prefix glob",
+        P,
+        "${CANDIDATE##*/} =~ ^unleashed-preflight\\.[A-Za-z0-9]{8}$ &&",
+        "${CANDIDATE##*/} == unleashed-preflight.* &&",
+        [A5 + ".test_a_foreign_ping_scratch_refuses_and_is_kept"],
+    ),
+    (
+        "3650 row 81: the ping scratch's emptiness test dropped",
+        P,
+        ' ||\n\t! FIRST="$(find "${CANDIDATE}" -mindepth 1 -print -quit)" || [[ -n ${FIRST} ]]; then\n',
+        "; then\n",
+        [A5 + ".test_a_foreign_ping_scratch_refuses_and_is_kept"],
+    ),
 ]
 
 # ROWS SOME PLATFORMS CANNOT KILL (PR #127 review): where a row's code never runs its cells pass, and it would read as a
@@ -2828,6 +3145,10 @@ NEEDS: dict[str, str] = {
             # COREDEV-3650 §3 item 6: equivalent where `$TMPDIR`'s physical path is `realpath("/tmp")` (the
             # fixtures' `TMPDIR` is `tempfile.gettempdir()`, `/tmp` on Linux).
             "3650 row 10: the ping's TMP_ROOT set to TMPDIR's physical path",
+            # Rows 42 and 55: equivalent where `realpath("/tmp")` is `/tmp` (cell 36's two spellings then coincide;
+            # cell 46's `/tmp` subTest skips while its cell runs, so the baseline would not report the row NOT RUN).
+            "3650 row 42: the resolved path taken from the quoted spelling",
+            "3650 row 55: the plan's Path compared without realpath",
         ),
         "darwin",
     ),

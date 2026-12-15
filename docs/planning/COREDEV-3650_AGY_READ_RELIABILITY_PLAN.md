@@ -1790,6 +1790,102 @@ COREDEV-3644, COREDEV-3648 and COREDEV-3649 stay open and are not absorbed.
     (`feature_version=(3, 9)`). No test changed. The logs are kept outside the repository.
   - The manifest moved 23 of the table's records by line (twelve constant lines above them), each the same path and
     digest; none is new, so it holds 685; `--check` and the scan exit 0.
+- **M2g, new rows 41–81** (§3 item 6, §4 V2–V3; `scripts/tests/mutate_antigravity_arm.py` only). The table ran under
+  the default `python3`, 3.14.2.
+  - Written after row 40 and named the same way. `A6` (`A6TheReviewerSeesTheBoundPlan`) joins the constants. Rows 42
+    and 55 are declared `darwin` in `NEEDS`, as the notes give them; row 93, the last the notes declare, belongs to
+    rows 82–122. A comment on rows 71–81 carries the notes' kill reasons.
+  - Re-expressed on M2's code, each the row's own change (no row's target, cells or count changed):
+    - row 41 drops the `_asked_reads` clause from the `denied_actions` refusal; row 42 makes `_ASKED_READ` capture the
+      quoted spelling in place of the parenthesised path; row 43 drops the output-less `DONE` read's `asked_reads`
+      entry;
+    - rows 44–49 and 58 change one renderer step each: `text = path` (step 1); `homes` empty; `_render`'s tokens
+      empty; `_redact`'s `@` test false; `_escape` keeping every character; `_render`'s `[:_RENDER_CUT]` dropped;
+      `inside = None` (step 2);
+    - row 50 drops `[:_REFUSED_READ_LINES]`; row 51 registers `_report_reads` with `atexit` in place of the call, so
+      its lines follow whichever `FAILED` line `_fail` printed; row 52 starts `lines` empty;
+    - row 53 leaves `PLAN_OPTION` empty; row 54 prefixes the plan-read test with `False and`; row 55 records the
+      completed read's `Path`, not its `realpath`, for the plan-read check (the inside test keeps `realpath`); row 56
+      also records the `realpath` of an output-less `DONE` read's `Path` and, by one extra edit, a rule-refused one's;
+      row 57 compares basenames;
+    - row 59 makes the `round` write's test false; row 60 renames every protected name the harness passes (all but
+      `.git`); row 61 makes the credential-variant test false; row 62 walks the whole tree for the `.vscode` rename;
+    - row 63 keeps an unlistable colliding directory as a rule; row 64 replaces the pre-probe `_ancestor_problem`
+      call with `""` (the post-run walk, row 70's, is left); row 65 drops `_ancestor_problem`'s `.casefold()`; row 66
+      runs the ping in `${SCRATCH}`; row 67 replaces the `_in_tree_problem` call with `""`; row 68 makes the
+      `Users`/`Volumes` test false; row 69 makes the chain level's identity test false; row 70 removes the post-run
+      walk (its anchor ends `_fail(problem)`, unique against the pre-probe `_fail(problem, 1)`);
+    - row 71 makes the run directory's whole shape condition `false`; row 72 sets `TREE_RUN` before it; row 73 runs
+      `mktemp` unchecked; rows 76–78 drop the parent comparison, loosen the leaf test to `== unleashed-review.*`, and
+      drop the emptiness terms; rows 74, 75 and 79–81 are their preflight twins on `SCRATCH` and
+      `unleashed-preflight.*`.
+  - Static anchor pass: 337 and 78 rows, every count 1.
+  - Per row (§4 V3), in a scratch copy made with `git archive HEAD` plus the working table, one row at a time, as
+    M2f's: `bash -n` or `py_compile` (rc 0), each named cell alone through the `.diag`-recording wrapper, the files
+    restored. All 41 restorations matched their SHA-256; every named cell exited 1 on `FAIL` entries (no `ERROR`), each
+    named subTest on its own; no recorded `.diag` held `Traceback` and no output held `ENVIRONMENT:`. Up to 16 s a row
+    (row 59's); nothing was left under `/private/tmp`.
+
+    | Row | Named cells: FAIL (short) |
+    | --- | --- |
+    | 41 | cell 36: both subTests, the `FAILED` line ends `its output is not a review` |
+    | 42 | cell 36 (`/tmp`): the clause reads `resolved /tmp/…` where `/private/tmp/…` is expected |
+    | 43 | cell 37: both subTests, `the stream named no path` |
+    | 44 | cell 38: `//`, `//private/tmp/…/x`; `..`, `./sub/../x`; each for `./x` |
+    | 45 | cell 38 (`home`): the home path, its basename `<redacted>`, for `~/x` |
+    | 46 | cell 38 (`$USER`, `firmlink`; also `upper-cased`, `<home>-other`, `slash`): the account name shown |
+    | 47 | cell 38 (`@`): `/srv/inbox-name@example.org/x` shown |
+    | 48 | cell 39: `['/srv/line']` (the line split) |
+    | 49 | cell 40: the whole 400-character path |
+    | 50 | cell 41: 21 `REFUSED READ` lines for 20 |
+    | 51 | cell 42: `4 not less than 2` (the `REFUSED READ` line after `FAILED`) |
+    | 52 | cell 43: `1 != 0` (no `READ DENIES` line) |
+    | 53 | cell 44: `plan=-`; cell 49: `4 != 0` (the round passed) |
+    | 54 | cells 45 and 49: `4 != 0` |
+    | 55 | cell 46 (`/tmp`): `0 != 4`, the plan-read refusal |
+    | 56 | cell 47: `refused`, the in-tree refusal in place of the plan-read one; `output absent`, `null`, `""`: `4 != 0` |
+    | 57 | cell 48: `4 != 0` |
+    | 58 | cell 38 (`in-tree`; also `//`, `..`): the real path for `./x` |
+    | 59 | A10's two kill cells: `the harness finished before the moment to interrupt` |
+    | 60 | cell 50 (`.env`, `.netrc`): the name missing from the listing, `<name>.unleashed-review` in it |
+    | 61 | cell 51 (`.ENV`, `.Netrc`): `1 != 0` (the round ran) |
+    | 62 | cell 25: `docs/.vscode/settings.json` not in the listing |
+    | 63 | cell 17 (`unlistable`): `Lists differ` (`hosts` kept) |
+    | 64 | cell 52: all 16 subTests, `the CLI ran` (the post-run walk then refused, host-supplied) |
+    | 65 | cell 52: the nine upper-case spellings (`grandparent` among them), `the CLI ran` |
+    | 66 | cell 11: the ping's working directory is the scratch, not its `ping` |
+    | 67 | cell 53 (`present`; also `//`): `4 != 0` |
+    | 68 | cell 16 (`Users/x`): `a colliding Users was not refused` |
+    | 69 | cell 55 (`at`, `user`, `home`; also `descended`, `slash`): `Lists differ` (the sibling kept) |
+    | 70 | cell 54 (`parent`, `grandparent`, `0o111`): `4 != 0` |
+    | 71 | cell 56: `empty`, no shape refusal, `could not create the private review checkout`; `leaf`, no shape refusal (the round reached the missing snapshot); 8 of 11 subTests |
+    | 72 | cell 56 (`foreign`; all seven printed): `… was removed` |
+    | 73 | cell 56 (`fail`): the shape refusal of `''` in place of the `mktemp` line |
+    | 74 | cell 57 (`foreign`, `leaf`; all six printed): no shape refusal (`foreign` rc 1, the adapter refusing a reviewer-configuration name above its workspace under `~`; `leaf` `1 != 0`, the ping ran) |
+    | 75 | cell 57 (`foreign`; all six): `… was removed` |
+    | 76 | cell 56 (`dotdot`): no shape refusal |
+    | 77 | cell 56 (`leaf`): no shape refusal |
+    | 78 | cell 56 (`sibling`; also `find-fails`): no shape refusal |
+    | 79 | cell 57 (`dotdot`): no shape refusal |
+    | 80 | cell 57 (`leaf`): `1 != 0` (the ping ran) |
+    | 81 | cell 57 (`sibling`; also `find-fails`): `1 != 0` |
+
+  - The notes' "directory removed" for rows 71–81, seen directly. Cells 56 and 57 assert the shape refusal (and
+    rc) before `assertKept`, so that is where each fails first, except rows 72 and 75, whose refusal is printed. A
+    second run of rows 71–81, through a scratch wrapper that records after each direct run whether each planted
+    candidate still exists (the test module unchanged), showed the named subTest's directory removed by its own run
+    in every row but 73, which kept all six.
+  - Then the table by name in the worktree, the 41 rows in one invocation: baseline green (28 cell ids, 0 skipped),
+    each row `RED (killed)`, `survivors/broken/not run: 0 of 41`, exit 0, 253 s; the adapter's, the harness's, the
+    preflight's and the table's SHA-256 unchanged after it; nothing left under `/private/tmp`.
+  - §4 V2 for these rows: cells 45–48 (red at e8f47a7 for the absent `--plan` option) and 55 (absent functions) are
+    each shown red for their own reason above, under rows 54–57 and 69, and cell 44 under row 53. The "green, row"
+    cells were all rows 1–40's.
+  - `trunk check --no-fix` on the table: no issues. It parses under `/usr/bin/python3` 3.9.6
+    (`feature_version=(3, 9)`). `test_mutation_platform` ran 10 tests, OK; `test_python39_floor` 26, OK;
+    `test_doc_gates` 65, OK. No test changed. The logs are kept outside the repository.
+  - The manifest moved 23 of the table's records by line (the `A6` line above them), each the same path and digest;
+    none is new, so it holds 685; `--check` and the scan exit 0.
 
 ## Files Changed
 
