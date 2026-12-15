@@ -17,9 +17,11 @@ Every fact cited as F<n> is in `docs/planning/COREDEV-3527_AGY_NEON_ARM_PLAN.md`
    `Model resolved via default` line that opens EVERY run, correct ones included, is provider routing and is NOT a
    refusal (F5). Only lines carrying a glog header count, so text quoted inside another line cannot pose as one.
 3. THE PERMISSION POSTURE IS FIXED AND ASSERTED. `--sandbox --mode plan` with `toolPermission: proceed-in-sandbox`
-   and NO allow rules (plan §2.5): a `command(*)` grant lets the model run commands OUTSIDE the sandbox (F13). The log
-   and the stream must both show that posture, and an operator's global or project permission grant, which widens
-   every run (F16), refuses the round.
+   and NO allow rules (plan §2.5): a `command(*)` grant lets the model run commands OUTSIDE the sandbox (F13). The deny
+   list is computed per invocation (COREDEV-3650 §2.2): every command, every write, the protected root names, and a
+   read rule for every sibling along the workspace's real path, so a read outside the workspace is refused, not asked.
+   The log and the stream must both show that posture, and an operator's global or project permission grant, which
+   widens every run (F16), refuses the round.
 4. A RUN THE CLI CUT SHORT IS NOT A REVIEW. Headless mode ends a run that needed a denied permission with rc 0,
    status SUCCESS and an EMPTY response (F12); `denied_actions`, any `error`, any `finished_reason`, a non-SUCCESS
    status or an empty response refuses. The CLI's own exit status is named, never returned: its 3 (a timeout or an
@@ -32,8 +34,9 @@ Every fact cited as F<n> is in `docs/planning/COREDEV-3527_AGY_NEON_ARM_PLAN.md`
 Usage: antigravity-review-run.py --model M --diagnostics PATH --agy-log PATH --response PATH --print-timeout SECONDS
                                  [--reviewed-root DIR ...] [--plan REL] [--staged-prompt REL] -- <prompt text>
        Run it as `python3 -I -B`: the working directory is the reviewed checkout.
-Exit:  0 a confirmed review was written to `--response` · 4 anything else (the reason is ONE line in the
-       diagnostics file)
+Exit:  0 a confirmed review was written to `--response` · 1 a read-deny-list or ancestor refusal before the probe
+       (§2.2 item 4) · 4 anything else, including the adapter's other refusals before the CLI starts
+       (§2.2 is COREDEV-3650's; every refusal's reason is ONE line in the diagnostics file)
 """
 
 from __future__ import annotations
@@ -51,6 +54,7 @@ import subprocess  # nosec B404 — the reviewer CLI is run with a fixed argv li
 import sys
 import threading
 import time
+import unicodedata
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
@@ -68,25 +72,36 @@ _PROBE_PROMPT = "Settings probe: this run is expected to stop before any model t
 # The version every fact in the plan was measured on (plan §2.6). Older builds are refused; newer ones run, and a
 # changed log format fails closed because each assertion below requires its line to be present.
 _MIN_VERSION = (1, 5, 21)
-# The permission posture (plan §2.5): no allow rules, and TWO deny rules — every command, sandboxed or not (F29), and
-# every file write or edit, plan mode's own artifact included (F31). The sandbox lets a command write `~/.cache` and
-# `~/Library/Caches`, where other tools keep executables they run unsandboxed (F28), and agy's file tools are not in
-# that sandbox at all; a rule-denied call returns a tool error and the run goes on, for a delegate too (F30, F31).
-_SETTINGS = '{"toolPermission":"proceed-in-sandbox","permissions":{"deny":["command(*)","write_file(*)"]}}'
-_PERMISSION_MODE = "proceed-in-sandbox"
-# How the CLI logs exactly that rule set (F29, F31). It is the RAW rule strings, not their parse (F31: an unparsable
-# entry is logged here verbatim, and the probe draws no warning), so this pins what was asked for, not that it holds.
-# A CLOSED SET of two WHOLE strings, each measured (COREDEV-3641 §2.1), compared by EQUALITY: never a prefix, a pattern
-# or a parse. The CLI prints its permissions struct with Go's `%+v`, every field in the struct's own order (G3, G21),
-# so another field, another value or another order is another struct, whose meaning is unmeasured. `V2Migrated:true`
-# was never measured and refuses. It stays a TUPLE, annotated so mypy rejects a str: `in` on one joined string is a
-# substring test, and a comma lost between the two literals would join them into one.
-_PERMISSIONS_LOGGED: Final[tuple[str, str]] = (
-    # Form A, measured on 1.5.21 and 1.5.22 (F29, F31).
-    "&{Allow:[] Deny:[command(*) write_file(*)] Ask:[]}",
-    # Form B, measured on 1.5.26 (COREDEV-3641 G5, G13-G16): the struct's fourth field, printed at its zero value.
-    "&{Allow:[] Deny:[command(*) write_file(*)] Ask:[] V2Migrated:false}",
+# The permission posture (plan §2.5; COREDEV-3650 §2.2 item 3): no allow rules, and a deny list computed once per
+# invocation (`_read_denies`, `_settings`), given identically to the probe and the review. It OPENS with these two
+# rules (COREDEV-3650 H16's `deny` head): every command, sandboxed or not (F29), and every file write or edit, plan
+# mode's own artifact included (F31). The sandbox lets a command write `~/.cache` and `~/Library/Caches`, where other
+# tools keep executables they run unsandboxed (F28), and agy's file tools are not in that sandbox at all; a
+# rule-denied call returns a tool error and the run goes on, for a delegate too (F30, F31).
+_FIXED_DENIES: Final[tuple[str, ...]] = ("command(*)", "write_file(*)")
+# THE ELEVEN PROTECTED ROOT NAMES (COREDEV-3650 H5, §2.3; H16's `PROTECTED`), next in every list, in H5's order, as
+# RELATIVE read denies (H6: a relative rule resolves against the workspace root). A read of one at the root, or under
+# `.git` or `.vscode`, asks and is cut, present or missing; under its deny rule it is refused and the run goes on.
+# Protection and the rules are case-sensitive (H5, H6): a case variant is §6's.
+_PROTECTED_READS: Final[tuple[str, ...]] = (
+    "read_file(.git)",
+    "read_file(.vscode)",
+    "read_file(.env)",
+    "read_file(.env.local)",
+    "read_file(.env.development)",
+    "read_file(.env.production)",
+    "read_file(.env.staging)",
+    "read_file(.netrc)",
+    "read_file(.npmrc)",
+    "read_file(.pypirc)",
+    "read_file(.git-credentials)",
 )
+# THE LOGGED FORM'S BUDGET (COREDEV-3650 H13, H16; §2.2 item 4): the CLI's log cuts each line at 15,000 bytes, and the
+# prefix before the logged permissions form (96 bytes in every measured log) and the tail after it (35) leave that form
+# 14,868 bytes; less an 868-byte margin for a longer prefix, form B of the computed list (`_permissions_logged`) must
+# fit this many UTF-8 bytes, or the round refuses before the probe. A line cut anyway fails closed at the posture check.
+_LOGGED_FORM_LIMIT = 14_000
+_PERMISSION_MODE = "proceed-in-sandbox"
 # What a rule-denied call's error IS (F29-F31), matched WHOLE: agy's permission checker writes this exact sentence,
 # quoting the reviewer's command or path inside it, so a substring test could be met by a command whose own text holds
 # the phrase and whose failure repeats it (final check). Per tool, the permission kinds its refusal may name: a
@@ -247,6 +262,34 @@ def _review(args: argparse.Namespace) -> int:  # noqa: PLR0911, PLR0912, PLR0915
             "(relative entries are skipped)"
         )
     invoked, cli = resolved
+
+    # THE WORKSPACE AND ITS READ-DENY LIST (COREDEV-3650 §2.2 items 3-4), before anything runs: the real ancestors are
+    # walked for a name the CLI could load, then the list is computed from the workspace's real path, checked, and
+    # given to the probe and the review alike. Each refusal here exits 1, with no CLI started.
+    workspace = os.path.realpath(Path.cwd())
+    problem = _ancestor_problem(workspace)
+    if problem:
+        return _fail(problem, 1)
+    rules, uncovered, problem = _read_denies(workspace)
+    if problem:
+        return _fail(problem, 1)
+    deny = [
+        *_FIXED_DENIES,
+        *_PROTECTED_READS,
+        *(f"read_file({rule})" for rule in rules),
+    ]
+    problem = _list_problem(deny, workspace)
+    if problem:
+        return _fail(problem, 1)
+    if uncovered:
+        with contextlib.suppress(OSError):
+            print(
+                f"GEMINI ARM UNCOVERED {len(uncovered)} outside path(s) left uncovered by the read-deny list (an "
+                "identity-bearing name, or a re-rooted collision that cannot descend; rendered), whose read asks "
+                "and ends the round: "
+                + " · ".join(_render(path, workspace) for path in uncovered),
+                file=sys.stderr,
+            )
     identity = _identity(cli)
     if identity is None:
         return _fail(f"could not stat the Antigravity CLI {cli!r}")
@@ -274,6 +317,7 @@ def _review(args: argparse.Namespace) -> int:  # noqa: PLR0911, PLR0912, PLR0915
         _PROBE_EFFORT,
         args.print_timeout,
         args.agy_log + ".probe",
+        deny,
     )
     probe, probe_rc, problem = _run(probe_argv, cli, env)
     if problem:
@@ -297,9 +341,8 @@ def _review(args: argparse.Namespace) -> int:  # noqa: PLR0911, PLR0912, PLR0915
             f"settings probe: expected an invalid-model refusal, got rc {probe_rc} / {str(probe.result.get('status'))[:40]!r}"
         )
     config = os.path.realpath(Path(env["HOME"]) / ".gemini" / "config" / "config.json")
-    workspace = os.path.realpath(Path.cwd())
     probe_facts, problem = _read_log(
-        args.agy_log + ".probe", None, None, config, workspace
+        args.agy_log + ".probe", None, None, config, workspace, deny
     )
     if problem:
         return _fail(f"settings probe: {problem}")
@@ -312,7 +355,13 @@ def _review(args: argparse.Namespace) -> int:  # noqa: PLR0911, PLR0912, PLR0915
             "the Antigravity CLI binary changed between the settings probe and the review; nothing was reviewed"
         )
     argv = _argv(
-        invoked, prompt, args.model, effort.group(1), args.print_timeout, args.agy_log
+        invoked,
+        prompt,
+        args.model,
+        effort.group(1),
+        args.print_timeout,
+        args.agy_log,
+        deny,
     )
     stream, returncode, problem = _run(argv, cli, env)
     if problem:
@@ -376,7 +425,9 @@ def _review(args: argparse.Namespace) -> int:  # noqa: PLR0911, PLR0912, PLR0915
             "the response opens with the provider's safety-filter block notice; nothing was reviewed"
         )
 
-    facts, problem = _read_log(args.agy_log, args.model, args.label, config, workspace)
+    facts, problem = _read_log(
+        args.agy_log, args.model, args.label, config, workspace, deny
+    )
     if problem:
         return _fail(problem)
     if facts["version"] != probe_facts["version"]:
@@ -406,10 +457,20 @@ def _review(args: argparse.Namespace) -> int:  # noqa: PLR0911, PLR0912, PLR0915
     return 0
 
 
-def _argv(  # noqa: PLR0913, PLR0917 — the fixed argv's six variable parts
-    invoked: str, prompt: str, model: str, effort: str, timeout: int, log: str
+def _argv(  # noqa: PLR0913, PLR0917 — the fixed argv's seven variable parts
+    invoked: str,
+    prompt: str,
+    model: str,
+    effort: str,
+    timeout: int,
+    log: str,
+    deny: list[str],
 ) -> list[str]:
-    """The CLI's fixed argv (plan §2.2 item 5); the probe differs only in its prompt, effort and log."""
+    """The CLI's fixed argv (plan §2.2 item 5); the probe differs only in its prompt, effort and log.
+
+    `deny` is the invocation's one computed list (COREDEV-3650 §2.2 item 3), so the probe and the review are given
+    the same settings string.
+    """
     return [
         invoked,
         "--print",
@@ -422,7 +483,7 @@ def _argv(  # noqa: PLR0913, PLR0917 — the fixed argv's six variable parts
         "plan",
         "--sandbox",
         "--settings",
-        _SETTINGS,
+        _settings(deny),
         "--output-format",
         "stream-json",
         "--print-timeout",
@@ -430,6 +491,449 @@ def _argv(  # noqa: PLR0913, PLR0917 — the fixed argv's six variable parts
         "--log-file",
         log,
     ]
+
+
+def _settings(deny: list[str]) -> str:
+    """The `--settings` string for `deny` (COREDEV-3650 H16's `settings`): the mode and a deny list, no allow rules.
+
+    Compact and unescaped: the CLI logs the raw rule strings it was given (F31), which `_permissions_logged` spells.
+    """
+    return json.dumps(
+        {"toolPermission": _PERMISSION_MODE, "permissions": {"deny": list(deny)}},
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+
+
+def _permissions_logged(deny: list[str]) -> tuple[str, str]:
+    """How the CLI logs `deny` (COREDEV-3650 §2.4, H16's `logged`): (form A, form B), compared by EQUALITY.
+
+    The RAW rule strings, space-joined, not their parse (F31: an unparsable entry is logged verbatim, and the probe
+    draws no warning), so this pins what was asked for, not that it holds. A CLOSED SET of two WHOLE strings, each
+    measured (COREDEV-3641 §2.1), never a prefix, a pattern or a parse: the CLI prints its permissions struct with Go's
+    `%+v`, every field in the struct's own order (G3, G21), so another field, another value or another order is
+    another struct, whose meaning is unmeasured. `V2Migrated:true` was never measured and refuses. A TUPLE, annotated
+    so mypy rejects a str: `in` on one joined string would be a substring test.
+    """
+    rules = " ".join(deny)
+    return (
+        # Form A, measured on 1.5.21 and 1.5.22 (F29, F31).
+        f"&{{Allow:[] Deny:[{rules}] Ask:[]}}",
+        # Form B, measured on 1.5.26 (COREDEV-3641 G5, G13-G16): the struct's fourth field, printed at its zero value.
+        f"&{{Allow:[] Deny:[{rules}] Ask:[] V2Migrated:false}}",
+    )
+
+
+# THE LEXICAL RENDERER (COREDEV-3650 §2.4): every path the adapter prints goes through `_render`, which never resolves
+# or stats what it prints. Step 1 collapses a leading run of slashes and normalises (`//`, `/./`, `..`); step 2 shows a
+# path in the workspace as `./<rel>` and one under `$HOME` (as given, normalised, or resolved) as `~/<rest>`; step 3
+# redacts each component holding `@` and each case-insensitive occurrence of an identity token; step 4 escapes control
+# and line-break characters and cuts the result.
+_RENDER_CUT = 160
+_REDACTED = "<redacted>"
+_LEADING_SLASHES = re.compile(r"\A/+")
+# Below this code point an escaped character is `\xNN`, from it `\uNNNN` (every Cc and line-break character is BMP).
+_BYTE_ESCAPE_BELOW = 0x100
+
+
+def _normal(path: str) -> str:
+    """Renderer step 1: a leading run of slashes collapsed to one (POSIX `normpath` keeps `//`), then `normpath`."""
+    return os.path.normpath(_LEADING_SLASHES.sub("/", path))
+
+
+def _identity_tokens(user: str | None, home: str | None) -> list[str]:
+    """COREDEV-3650 §2.2 item 3's identity tokens: a non-empty `USER`, and the basename of `HOME` after renderer step 1.
+
+    A `HOME` that is empty, relative or normalises to `/` gives none (never the basename of `normpath("")`, `.`).
+    """
+    tokens = [user] if user else []
+    if home and home.startswith("/"):
+        normal = _normal(home)
+        if normal != "/":
+            tokens.append(normal.rsplit("/", 1)[-1])
+    return tokens
+
+
+def _identity_bearing(name: str, user: str | None, home: str | None) -> bool:
+    """Whether `name`, the part of a chain rule beneath its chain level, carries an identity (COREDEV-3650 §2.2 item 3).
+
+    It does when it holds `@` (which every email-shaped token holds) or, case-insensitively and NFC-normalised, one of
+    `_identity_tokens(user, home)`.
+    """
+    if "@" in name:
+        return True
+    folded = unicodedata.normalize("NFC", name).casefold()
+    return any(
+        unicodedata.normalize("NFC", token).casefold() in folded
+        for token in _identity_tokens(user, home)
+    )
+
+
+def _breaks_a_line(character: str) -> bool:
+    """A control character (Unicode Cc) or any other character `str.splitlines` breaks on (U+2028, U+2029)."""
+    return (
+        unicodedata.category(character) == "Cc"
+        or len(f"a{character}b".splitlines()) > 1
+    )
+
+
+def _escape(text: str) -> str:
+    """Renderer step 4's escape, without the cut: each `_breaks_a_line` character as an `xNN` or `uNNNN` escape."""
+    shown = []
+    for character in text:
+        code = ord(character)
+        if not _breaks_a_line(character):
+            shown.append(character)
+        elif code < _BYTE_ESCAPE_BELOW:
+            shown.append(f"\\x{code:02x}")
+        else:
+            shown.append(f"\\u{code:04x}")
+    return "".join(shown)
+
+
+def _redact(text: str, tokens: list[str]) -> str:
+    """Renderer step 3 on a path, `tokens` being `_identity_tokens`.
+
+    Each `/` component holding `@` (an email-shaped token included), then each case-insensitive occurrence of a token
+    (NFC or NFD) in what is left, becomes `<redacted>`, in one pass, so a replacement is never matched again. A
+    component in which `_identity_bearing`'s full case folding still finds a token (`ß` against `ss`, which the
+    pattern's simple folding misses) goes whole.
+    """
+    variants = {
+        unicodedata.normalize(form, token)
+        for token in tokens
+        if token
+        for form in ("NFC", "NFD")
+    }
+    pattern = (
+        re.compile(
+            "|".join(
+                re.escape(variant)
+                for variant in sorted(variants, key=len, reverse=True)
+            ),
+            re.IGNORECASE,
+        )
+        if variants
+        else None
+    )
+    folded = [
+        unicodedata.normalize("NFC", token).casefold() for token in tokens if token
+    ]
+    shown = []
+    for part in text.split("/"):
+        if "@" in part:
+            shown.append(_REDACTED)
+            continue
+        replaced = (
+            _REDACTED.join(
+                pattern.sub(_REDACTED, piece) for piece in part.split(_REDACTED)
+            )
+            if pattern is not None
+            else part
+        )
+        rest = unicodedata.normalize("NFC", replaced.replace(_REDACTED, "/")).casefold()
+        shown.append(_REDACTED if any(token in rest for token in folded) else replaced)
+    return "/".join(shown)
+
+
+def _beneath(path: str, base: str) -> str | None:
+    """`path` relative to `base` ("" when equal), or None when it is neither; a base that is empty or `/` is none."""
+    if not base or base == "/":
+        return None
+    if path == base:
+        return ""
+    if path.startswith(base + "/"):
+        return path[len(base) + 1 :]
+    return None
+
+
+def _render(path: str, workspace: str = "") -> str:
+    """COREDEV-3650 §2.4's renderer for one path the adapter prints, steps 1-4; `workspace` is step 2's base.
+
+    The identity tokens and `$HOME` are this process's `USER` and `HOME`.
+    """
+    text = _normal(path)
+    home = os.environ.get("HOME") or ""
+    homes = [_normal(home), os.path.realpath(home)] if home.startswith("/") else []
+    inside = _beneath(text, _normal(workspace)) if workspace else None
+    if inside is not None:
+        text = f"./{inside}" if inside else "."
+    else:
+        for base in homes:
+            rest = _beneath(text, base)
+            if rest is not None:
+                text = f"~/{rest}" if rest else "~"
+                break
+    tokens = _identity_tokens(os.environ.get("USER"), home)
+    return _escape(_redact(text, tokens))[:_RENDER_CUT]
+
+
+# THE READ-DENY LIST (COREDEV-3650 §2.2 items 3-4, H16). Every non-symlink entry of every level of the workspace's real
+# path, `/` down to the run directory, except the chain's own component, becomes an absolute read rule; since a deny
+# only narrows (E3), the rules make nothing newly readable. An absolute rule also applies to the same path re-rooted
+# under the workspace (H6), so a rule whose spelling exists in the tree COLLIDES and is replaced by its own entries,
+# ONE level (H11; C4e, P5). Identity-bearing names at the two nearest levels stay out of the list (§2.2 item 3).
+# The levels whose entry names are tested for identity: the run directory's and `TMP_ROOT`'s, in production.
+_IDENTITY_LEVELS = 2
+# Root entries whose entries are account and volume names: a colliding one refuses instead of descending.
+_UNDESCENDED_ROOT_NAMES = frozenset({"Users", "Volumes"})
+# How many of the heaviest levels a budget refusal names.
+_HEAVIEST_LEVELS = 3
+# THE NAMES ABOVE THE WORKSPACE THAT REFUSE A ROUND (COREDEV-3650 §2.2 item 4; H22), compared NFD-normalised and
+# case-folded, as the harness compares its instruction names: those names (the harness's INSTRUCTION_NAMES), the
+# reviewer-configuration names, and `.git` (a planted one would become the non-git ping's git root). Any local account
+# can write the shared `/private/tmp` level.
+_ANCESTOR_NAMES: Final[frozenset[str]] = frozenset(
+    {
+        "agents.md",
+        "gemini.md",
+        "claude.md",
+        ".agents",
+        ".agent",
+        "_agents",
+        "_agent",
+        ".gemini",
+        ".antigravity",
+        ".antigravitycli",
+        "hooks.json",
+        "mcp_config.json",
+        ".env",
+        ".git",
+    }
+)
+# ... and any name beginning so.
+_ANCESTOR_PREFIXES: Final[tuple[str, ...]] = (".env.",)
+
+
+def _scan(directory: str) -> list[tuple[str, bool, bool]]:
+    """`directory`'s entries sorted by name, each (name, is a symlink, is a directory not followed); raises OSError."""
+    with os.scandir(directory) as found:
+        return sorted(
+            (entry.name, entry.is_symlink(), entry.is_dir(follow_symlinks=False))
+            for entry in found
+        )
+
+
+def _child(directory: str, name: str) -> str:
+    """`directory`'s entry `name`, as an absolute path (`/` joined without doubling)."""
+    return f"{directory.rstrip('/')}/{name}"
+
+
+class _ReadDenies:
+    """One computation of the list (`_read_denies`): the rules and the uncovered paths, raw, in chain order."""
+
+    def __init__(self, real: str, base: str) -> None:
+        self.real = real
+        self.base = base
+        self.user = os.environ.get("USER")
+        self.home = os.environ.get("HOME")
+        self.rules: list[str] = []
+        self.uncovered: list[str] = []
+        self._names: dict[str, frozenset[str]] = {}
+
+    def level(self, components: list[str], skip: str, *, nearest: bool) -> str:
+        """Add the rules of the chain level `components` (below the base), whose chain component is `skip`."""
+        directory = "/".join([self.base, *components]) or "/"
+        try:
+            entries = _scan(directory)
+        except OSError as error:
+            return (
+                f"unlistable chain level {_render(directory, self.real)} ({error.strerror or 'unreadable'}): "
+                "its entries cannot be denied, so a read of one would ask and end the round; refusing before the probe"
+            )
+        for name, is_link, is_dir in entries:
+            if name == skip or is_link:
+                continue
+            path = _child(directory, name)
+            if nearest and _identity_bearing(name, self.user, self.home):
+                self.uncovered.append(path)
+                continue
+            if not self.collides([*components, name]):
+                self.rules.append(path)
+                continue
+            problem = self.descend(
+                path, [*components, name], is_dir=is_dir, nearest=nearest
+            )
+            if problem:
+                return problem
+        return ""
+
+    def descend(
+        self, path: str, components: list[str], *, is_dir: bool, nearest: bool
+    ) -> str:
+        """Replace the colliding rule `path` by its entries, one level (H11); a child still colliding refuses."""
+        if len(components) == 1 and components[0] in _UNDESCENDED_ROOT_NAMES:
+            return (
+                f"the reviewed tree holds {_render(self.tree_entry(components), self.real)}, the re-rooted spelling of "
+                f"the outside rule {_render(path, self.real)}, whose entries are account or volume names and are not "
+                "descended; refusing before the probe"
+            )
+        try:
+            children = _scan(path) if is_dir else None
+        except OSError:
+            children = None
+        if children is None:
+            # Not a directory, or not listable: dropped, and named uncovered (§6).
+            self.uncovered.append(path)
+            return ""
+        for child, is_link, _is_dir in children:
+            if is_link:
+                continue
+            if nearest and _identity_bearing(
+                f"{components[-1]}/{child}", self.user, self.home
+            ):
+                self.uncovered.append(_child(path, child))
+                continue
+            if self.collides([*components, child]):
+                return (
+                    f"the reviewed tree holds {_render(self.tree_entry([*components, child]), self.real)}, which "
+                    f"collides with the outside rule {_render(_child(path, child), self.real)} after one level of "
+                    "descent; refusing before the probe"
+                )
+            self.rules.append(_child(path, child))
+        return ""
+
+    def tree_entry(self, components: list[str]) -> str:
+        """The path `components` name re-rooted under the workspace."""
+        return "/".join([self.real.rstrip("/"), *components])
+
+    def collides(self, components: list[str]) -> bool:
+        """Whether `components` exists under the workspace by EXACT name (H6).
+
+        Each component is found in its parent's listing, never by `lexists`, which a case-insensitive volume answers
+        for another case; a directory that cannot be listed holds nothing found.
+        """
+        current = self.real
+        for component in components:
+            names = self._names.get(current)
+            if names is None:
+                try:
+                    names = frozenset(name for name, _link, _dir in _scan(current))
+                except OSError:
+                    names = frozenset()
+                self._names[current] = names
+            if component not in names:
+                return False
+            current = _child(current, component)
+        return True
+
+
+def _read_denies(workspace: str, root: str = "/") -> tuple[list[str], list[str], str]:
+    """COREDEV-3650 §2.2 item 3's chain rules for `workspace`: (rules, uncovered, problem).
+
+    `rules` are bare absolute paths in chain order (each level's entries sorted; a descended rule's entries in its
+    place); `uncovered` the paths left out, RAW (render before printing): identity-bearing names at the two nearest
+    levels, and colliding rules that cannot descend. `problem` is "" or a refusal: an unlistable chain level, a
+    second-level collision, or a colliding `Users` or `Volumes` at the root. `root` stands for `/` (unit cells pass a
+    synthetic one); the identity tokens are this process's `USER` and `HOME`.
+    """
+    real = os.path.realpath(workspace)
+    base = root.rstrip("/")
+    if real != base and not real.startswith(base + "/"):
+        return (
+            [],
+            [],
+            f"the workspace {_render(real)} is not under {_render(root)}; a fault in the list's computation",
+        )
+    parts = [part for part in real[len(base) :].split("/") if part]
+    computed = _ReadDenies(real, base)
+    for index, component in enumerate(parts):
+        problem = computed.level(
+            parts[:index],
+            component,
+            nearest=index >= len(parts) - _IDENTITY_LEVELS,
+        )
+        if problem:
+            return computed.rules, computed.uncovered, problem
+    return computed.rules, computed.uncovered, ""
+
+
+def _rule_path(rule: str) -> str | None:
+    """The target of a `read_file(<target>)` rule, else None."""
+    if rule.startswith("read_file(") and rule.endswith(")"):
+        return rule[len("read_file(") : -1]
+    return None
+
+
+def _shown_rule(rule: str, real: str) -> str:
+    """A rule as a refusal names it: a read rule's target rendered, any other rule escaped and cut."""
+    target = _rule_path(rule)
+    if target is None:
+        return _escape(rule)[:_RENDER_CUT]
+    return f"read_file({_render(target, real)})"
+
+
+def _list_problem(deny: list[str], real: str) -> str:
+    """The checks on a computed list before the probe (COREDEV-3650 §2.2 item 4): "" or a refusal.
+
+    A rule holding a control or line-break character (it would split the logged line where `_read_log` splits it); a
+    computed chain rule (an absolute `read_file(/…)` entry after `_FIXED_DENIES` and `_PROTECTED_READS`) whose target,
+    resolved, is the workspace `real`, an ancestor of it or inside it (a fault in the computation); a form B over
+    `_LOGGED_FORM_LIMIT` bytes, naming the rule count, the bytes and the levels contributing most.
+    """
+    for rule in deny:
+        if any(_breaks_a_line(character) for character in rule):
+            return (
+                f"the read-deny rule {_shown_rule(rule, real)} holds a control or line-break character, which would "
+                "split the CLI's logged settings line; refusing before the probe"
+            )
+    weights: dict[str, int] = {}
+    for rule in deny[len(_FIXED_DENIES) + len(_PROTECTED_READS) :]:
+        target = _rule_path(rule)
+        if target is None or not target.startswith("/"):
+            continue
+        resolved = os.path.realpath(target)
+        if (
+            resolved == real
+            or real.startswith(resolved.rstrip("/") + "/")
+            or resolved.startswith(real.rstrip("/") + "/")
+        ):
+            return (
+                f"the computed read rule {_shown_rule(rule, real)} resolves to {_render(resolved, real)}, the "
+                "workspace, one of its ancestors or a path inside it; a fault in the list's computation"
+            )
+        level = target.rsplit("/", 1)[0] or "/"
+        weights[level] = weights.get(level, 0) + len(rule.encode("utf-8")) + 1
+    size = len(_permissions_logged(deny)[1].encode("utf-8"))
+    if size > _LOGGED_FORM_LIMIT:
+        heaviest = sorted(weights.items(), key=lambda item: (-item[1], item[0]))
+        levels = ", ".join(
+            f"{_render(level, real)} ({weight} bytes)"
+            for level, weight in heaviest[:_HEAVIEST_LEVELS]
+        )
+        return (
+            f"read-deny budget exceeded: {len(deny)} rules make the logged permissions form {size} bytes, over the "
+            f"{_LOGGED_FORM_LIMIT}-byte budget under the CLI's 15,000-byte log line, so its posture could not be "
+            f"confirmed; the levels contributing most: {levels}; refusing before the probe"
+        )
+    return ""
+
+
+def _ancestor_problem(real: str) -> str:
+    """A refusal naming an entry above the workspace `real` the CLI could load, else "" (COREDEV-3650 §2.2 item 4).
+
+    Every real ancestor is listed, the nearest first, up to `/`; an entry whose NFD-normalised, case-folded name is one
+    of `_ANCESTOR_NAMES` (or begins `.env.`) refuses, named rendered and labelled host-supplied, and so does an
+    ancestor that cannot be listed.
+    """
+    current = real
+    while current != "/":
+        current = current.rsplit("/", 1)[0] or "/"
+        try:
+            entries = _scan(current)
+        except OSError as error:
+            return (
+                f"unlistable chain level {_render(current, real)} above the workspace "
+                f"({error.strerror or 'unreadable'}): what it holds cannot be checked for a name the CLI could load"
+            )
+        for name, _is_link, _is_dir in entries:
+            folded = unicodedata.normalize("NFD", name).casefold()
+            if folded in _ANCESTOR_NAMES or folded.startswith(_ANCESTOR_PREFIXES):
+                return (
+                    f"{_render(_child(current, name), real)} (host-supplied, rendered) is an instruction, "
+                    "reviewer-configuration or git name above the workspace, which the CLI could load"
+                )
+    return ""
 
 
 def _run(argv: list[str], cli: str, env: dict[str, str]) -> tuple[_Stream, int, str]:
@@ -671,15 +1175,22 @@ class _Stream:
         return False
 
 
-def _read_log(  # noqa: PLR0911, PLR0912, PLR0915 — one return per named refusal
-    path: str, model: str | None, label: str | None, config: str, workspace: str
+def _read_log(  # noqa: PLR0911, PLR0912, PLR0913, PLR0915, PLR0917 — one return per named refusal
+    path: str,
+    model: str | None,
+    label: str | None,
+    config: str,
+    workspace: str,
+    deny: list[str],
 ) -> tuple[dict[str, Any], str]:
     """Assert the posture and version (always) and the model (for the review: `model` and `label` given).
 
     Returns (facts, "") or ({}, the refusal reason). The probe passes neither: it stops at model selection, so only its
     posture is asserted. `config` is the shared-settings file the adapter read (its realpath); `workspace` is the
-    realpath of the working directory, the ONE workspace the Antigravity CLI may open.
+    realpath of the working directory, the ONE workspace the Antigravity CLI may open; `deny` is the invocation's
+    computed list, whose two logged forms (`_permissions_logged`) the settings line must equal.
     """
+    forms = _permissions_logged(deny)
     try:
         with Path(path).open("rb") as handle:
             raw = handle.read(_LOG_CAP + 1)
@@ -796,15 +1307,12 @@ def _read_log(  # noqa: PLR0911, PLR0912, PLR0915 — one return per named refus
     if not settings:
         return {}, "the CLI log does not show the session's permission settings"
     for found in settings:
-        if (
-            found.group(2) != _PERMISSION_MODE
-            or found.group(1) not in _PERMISSIONS_LOGGED
-        ):
+        if found.group(2) != _PERMISSION_MODE or found.group(1) not in forms:
             # Both accepted forms, read from the set itself; the reason stays one line.
-            forms = " or ".join(repr(form) for form in _PERMISSIONS_LOGGED)
+            accepted = " or ".join(repr(form) for form in forms)
             return {}, (
                 f"the session's permissions were {found.group(1)[:120]!r} / {found.group(2)[:40]!r}, not "
-                f"{_PERMISSION_MODE!r} with exactly {forms} (no grants; every command and every write denied); "
+                f"{_PERMISSION_MODE!r} with exactly {accepted} (no grants; every command and every write denied); "
                 "only measured forms are accepted, so a CLI update that changes this line refuses every round "
                 "until the new form is measured"
             )
@@ -828,7 +1336,7 @@ def _read_log(  # noqa: PLR0911, PLR0912, PLR0915 — one return per named refus
     # never only the loop's last. Form A requires neither, so 1.5.21 and 1.5.22 logs stay valid. NOT guarded by
     # `model`, unlike the project-grants check below: the probe's process logs these lines too, so a switched-on
     # migration it logs stops the round before the review starts.
-    form_b = any(found.group(1) in _PERMISSIONS_LOGGED[1:] for found in settings)
+    form_b = any(found.group(1) in forms[1:] for found in settings)
     disabled = {found.group(1) for found in migrations}
     missing = [
         identifier

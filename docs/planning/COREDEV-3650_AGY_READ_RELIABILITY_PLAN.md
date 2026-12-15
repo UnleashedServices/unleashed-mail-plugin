@@ -1474,6 +1474,38 @@ COREDEV-3644, COREDEV-3648 and COREDEV-3649 stay open and are not absorbed.
 - **Gate and manifest.** `trunk check --no-fix` on the four code files and this plan: no new issues. The manifest
   moved 6 records by line, all in the harness, each the same path and digest; none is new; `--check` and the scan exit
   0. No `unleashed-review.*` or `unleashed-preflight.*` directory was left under `/private/tmp`.
+- **M2b, D2's read-deny list** (§2.2 items 3–5; §3 item 2 but §2.4's and §2.5's sites).
+  - The adapter: `_FIXED_DENIES`, `_PROTECTED_READS` (the eleven as `read_file(<name>)`, H5's order) and
+    `_LOGGED_FORM_LIMIT = 14_000`, under comments citing H5, H13 and H16; `_settings(deny)` and
+    `_permissions_logged(deny)` replace `_SETTINGS` and `_PERMISSIONS_LOGGED`. `_read_denies(workspace, root="/")`
+    (a `_ReadDenies` helper: `level`, `descend`, `collides`), `_identity_bearing(name, user, home)`,
+    `_list_problem(deny, real)`, `_ANCESTOR_NAMES` (14 names; `.env.` in `_ANCESTOR_PREFIXES`), `_ancestor_problem(real)`
+    and §2.4's renderer, `_render(path, workspace="")` (with `_normal`, `_identity_tokens`, `_redact`, `_escape`,
+    `_breaks_a_line`). In `_review`, right after `_resolve_cli`: `workspace`, the ancestor walk, the list, its check
+    (each refusal `_fail(…, 1)`), then one `GEMINI ARM UNCOVERED` line when anything is left out; the list goes to both
+    `_argv` calls (a seventh argument) and both `_read_log` calls (a sixth; `forms = _permissions_logged(deny)`, the
+    membership test `found.group(1) not in forms`, black's one-line `if`, and `forms[1:]`). The docstring's exit line
+    as §3 item 2 quotes it.
+  - Below the design (no design change): `uncovered` holds raw paths, rendered only when printed; the `.diag` line is
+    one line, the paths joined by ` · `; `_render` shows the workspace itself as `.`; `_redact` also blanks a whole
+    component in which full case folding still finds a token (`ß` against `ss`), which the pattern's simple folding
+    misses; the posture refusal keeps 2.8.38's text, now naming the computed forms (cell 32's text is §2.4's).
+  - A comment naming the harness file drew one new callers record (prose); it was reworded to avoid the name, so the
+    manifest is unchanged: `--check` reports 684 records up to date and the scan exits 0.
+- **Cells, each alone** (`python3 -m unittest <id>`), green: 12–19 [0.2 s each; 14, 15, 16, 17 and 19 with all their
+  subTests], 20 [1.5 s], 21 [1.6 s, three subTests], 22 [1.6 s], 23 [1.7 s], 24 [1.8 s, forms A and B], 52 [2.2 s,
+  sixteen subTests] and 55 [0.2 s, eight subTests]; A2's `test_the_valid_base_run_passes` [1.6 s] stays green.
+  `setUpModule` prints `READ DENIES 66 rules, 2196 bytes, 15% of the 14000-byte budget (1 uncovered)` on this machine.
+- **The suite** (`python3 -m unittest discover -s scripts/tests`): 2010 tests, 64 failures (subTests), 0 errors, 1
+  skipped, 1470 s wall. Sixty-two are in the 26 failing tests of `test_antigravity_arm`, exactly later items' red cells
+  25–29, 32, 33, 36–45, 47–49, 51, 53, 54 and 58–60; `test_gemini_cli_arm` has none. Cell 50
+  (`A7.test_root_credential_names_stay_denied_and_unrenamed`), red at M1 only for "two rules", passes now that the
+  list holds the protected rules; D3's rename pass must keep it green. The other two were `test_callers_scan`'s
+  manifest cells, red on the record above; after the rewording the module ran 36 tests, OK, 171 s. No other cell
+  changed state, and no `ENVIRONMENT:` line appeared.
+- **Gate.** `trunk check --no-fix` on the adapter: no issues. The adapter imports and computes a list under the stock
+  Python 3.9.6. No `antigravity-run-*`, `unleashed-review.*`, `unleashed-preflight.*` or `qxdenied-*` directory was
+  left under `/private/tmp`.
 
 ## Files Changed
 
