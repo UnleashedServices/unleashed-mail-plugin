@@ -118,7 +118,7 @@ hard-wedge the dev loop with no escape.
 - **Preflight (run first):** `bash "${CLAUDE_PLUGIN_ROOT}/scripts/review/preflight-gemini.sh"` — the one
   granted form. It allocates the ping path PER RUN (a shared one lets a preflight that died before writing
   leave the previous `pong` for the next reader, so a dead CLI reads as healthy), pings through the SAME
-  adapter a review runs through — so the answering model is asserted — from a private scratch directory under the real `/tmp` with the
+  adapter a review runs through — so the answering model is asserted — from a private scratch directory (on the default backend, under the real `/tmp`) with the
   checkout fingerprinted before and after, and is healthy only on a WHOLE-answer `pong` from the gate's
   model. Every failure line names the model. It pings whichever backend `UNLEASHED_GEMINI_BACKEND` selects
   (unset: the Antigravity default, whose ping also runs the settings probe, so a stored permission grant fails
@@ -135,7 +135,7 @@ hard-wedge the dev loop with no escape.
   a compacted round is refused); the harness NEVER falls back on its own.
 - **A non-zero capture is `MISSING` for that reviewer**, whatever its transcript holds: 3 is a VOID (the
   reviewer changed the tree or the staged basis), 4 a refused run (by the adapter or the harness), 124 a
-  timeout, 125 an output overflow, 128+n a signal, anything else a setup failure (the adapter's read-deny-list and ancestor refusals, exit 1, included) or the CLI's own.
+  timeout, 125 an output overflow, 128+n a signal, anything else a setup failure (the adapter's read-deny-list and pre-probe ancestor refusals, exit 1, included) or the CLI's own.
   Nothing downstream reads the capture status — `review-synthesis` reads only the transcript and
   `persist-verdict.sh` refuses only an empty or absent one — so never pass a non-zero capture's transcript
   to synthesis. (Persistence requiring proof of a clean round is COREDEV-2888.)
