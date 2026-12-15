@@ -1232,7 +1232,7 @@ COREDEV-3644, COREDEV-3648 and COREDEV-3649 stay open and are not absorbed.
 
 ## Milestones
 
-- [ ] M1: §5 item 2's gate check; §3 item 5's fixtures, the `post-staging` row's edit, and the 62 cells, as §4 V1
+- [x] M1: §5 item 2's gate check; §3 item 5's fixtures, the `post-staging` row's edit, and the 62 cells, as §4 V1
       states.
 - [ ] M2: implementation (§3 items 0–4 and 6); §4 V2, V3.
 - [ ] M3: docs, version 2.8.39 and the callers manifest (§3 items 7–9); §4 V4, V5.
@@ -1435,6 +1435,45 @@ COREDEV-3644, COREDEV-3648 and COREDEV-3649 stay open and are not absorbed.
   this entry), each the same path and digest as before; none is new; `--check` and the scan exit 0. No fixture
   directory (`antigravity-run-*`, `qxdenied-*`, `unleashed-review.*`, `unleashed-preflight.*`) was left under
   `/private/tmp`.
+
+### 2026-12-14 (M2)
+
+- **Record-keeping (check:M1 finding 1).** be53fc7 added one callers record, for this plan's line 1260 (M1a's bullet
+  listing the files found clean, the harness among them by name), which M1's notes did not list as new. Read and
+  confirmed prose.
+- **M2a, D1 and D2's tree location** (§2.1; §2.2 items 1–2; §3 items 1, 3 and 4, and item 2's two parser options).
+  - The harness: `STAGED_PROMPT_REL` (`.unleashed-review/<leaf>.prompt`) given to `stage-prompt.py --rel`; the default
+    launch `Read and follow ${STAGED_PROMPT_REL}`, the fallback's `${TREE}/${STAGED_PROMPT_REL}`, the digest check on
+    it; right after the checkout, on both backends, a root entry whose NFD-normalised, case-folded name is
+    `.unleashed-review` refuses (exit 1, the entry named); the post-staging refusal without its store-path clause; the
+    `fileFiltering` comment, the copy-location comment (`:435`) and the header's operand line. On the default backend,
+    right after `trap cleanup EXIT`: `TMP_ROOT`, `mktemp -d` on `unleashed-review.XXXXXXXX`, the shape check (`[[ ]]`,
+    then `MODE` and `FIRST` with their statuses), `TREE_RUN`, the inside-checkout refusal, `${SCR}/round`; `TREE_BASE`
+    (`${SCR}` on the fallback); `TREE_RUN=""` beside `RESERVED` and `PUBLISHED`, and `cleanup()`'s line right after
+    `rm -rf "${SCR}"`. No signal trap is added: TERM, INT and HUP reach the EXIT trap (cells 9, 61, 62).
+  - `preflight-antigravity.sh`: `SCRATCH=""` and the guarded trap before the `mktemp -d` on
+    `unleashed-preflight.XXXXXXXX` under `TMP_ROOT`, the same shape check, the ping run in `ping`.
+  - `scripts/pty-capture.py:30-31`, comment only: `$PROMPT_REL` is the prompt staged in `$TREE`. 1279 lines; `:27`,
+    `:32` and `:592` unchanged.
+  - The adapter's parser takes `--plan` and `--staged-prompt` (optional, unused until §2.4's and §2.5's items), and its
+    Usage line names them. The harness does not pass them yet: that is §2.5's, with the plan-read check.
+  - Below the design (no design change): `TMP_ROOT` also refuses, on the same line, a value that is not absolute. The
+    refusals carry M1b's three phrases; the inside-checkout line reads `the run directory <TREE_RUN> is inside the
+    checkout <REPO>`.
+- **Cells, each alone** (`python3 -m unittest <id>`), green: 1 [6 s], 2 [6 s], 4 [5 s], 5 [5 s], 6 [2 s], 7 [2 s],
+  8 [10 s], 9 [7 s], 11 [9 s], 56 [6 s, all eleven subTests], 57 [4 s, all seven], 61 [7 s] and 62 [8 s]; 3 [5 s] and
+  10 [2 s] stay green.
+- **Both touched modules** (`python3 -m unittest scripts.tests.test_antigravity_arm scripts.tests.test_gemini_cli_arm`):
+  435 tests, 88 failures and 19 errors (subTests), 612 s wall. The 42 failing tests are exactly later items' red cells:
+  12–29, 32, 33, 36–45, 47–55 and 58–60. Cell 46 (`A2.test_a_review_that_read_the_plan_passes`), red at M1 only for
+  "no option", passes now that the parser takes `--plan`; it is §2.5's positive control and must stay green. No other
+  cell changed state.
+- **Every other module** (`python3 -m unittest` over each other `scripts/tests/test_*.py`; `test_doc_gates` and
+  `test_config_freeze_battery`, which import siblings, through `discover -s scripts/tests -p <file>`): 1575 tests, OK,
+  1 skipped, 855 s wall. With the two modules, 2010 tests, as at M1.
+- **Gate and manifest.** `trunk check --no-fix` on the four code files and this plan: no new issues. The manifest
+  moved 6 records by line, all in the harness, each the same path and digest; none is new; `--check` and the scan exit
+  0. No `unleashed-review.*` or `unleashed-preflight.*` directory was left under `/private/tmp`.
 
 ## Files Changed
 

@@ -27,7 +27,8 @@
 # workspace (`.gemini/settings.json`, staged below).
 #
 # Usage: isolated-gemini-review.sh <prompt-file> <allocated-path> [timeout-seconds] [plan-file]
-#   <prompt-file>  path to the review prompt, RELATIVE TO THE REPO ROOT (e.g. .agy-prompt-2597r4.md)
+#   <prompt-file>  the bound prompt in the transcript store (`<allocated-path>.prompt`, the capture wrapper's operand);
+#                  it is staged into the copy at `.unleashed-review/<leaf>.prompt` (COREDEV-3650 §2.1)
 #   <allocated-path>  exact reserved transcript leaf received from allocate-transcript.sh
 # Exit: 0 review captured · 1 setup/prompt failure — before the launch, or after it when the capture could not be
 #       written or an adapter crashed · 3 round VOID — the reviewer mutated the working
@@ -189,9 +190,11 @@ SCR="$(mktemp -d)"
 # Set when the reservation pass starts (the leaf is then known empty) and when publication succeeds.
 RESERVED=""
 PUBLISHED=""
+TREE_RUN="" # the default backend's private run directory, set only once it passed the shape check below
 # shellcheck disable=SC2329 # invoked by the EXIT trap below
 cleanup() {
 	rm -rf "${SCR}"
+	[[ -n ${TREE_RUN} ]] && rm -rf -- "${TREE_RUN}"
 	# A LEAF NOTHING PUBLISHED IS EMPTY (COREDEV-3527 plan §2.3; round 13 pre-gate review). Only publication writes
 	# the leaf, so on any exit that did not publish, bytes in it were written by something else during the round —
 	# they must not survive as evidence of a round that failed. A single-linked regular leaf is emptied through one
@@ -227,6 +230,48 @@ PY
 }
 trap cleanup EXIT
 
+# THE DEFAULT BACKEND'S TREE LIVES ALONE IN A PRIVATE RUN DIRECTORY UNDER THE REAL /tmp (COREDEV-3650 §2.2 item 1).
+# The adapter denies reads of every sibling along the tree's real path, so each level above the tree must be short
+# (`$TMPDIR`'s is not) and outside the operator's trusted `$HOME`: `/private/tmp` on macOS, emptied at boot. The run
+# directory is this round's own 0700 directory, holding only `tree`. What `mktemp` gives is checked before it is used —
+# its parent compared whole (no `..`, nothing nested), the template's leaf, a directory and not a link, this user's,
+# mode 0700 and empty, each `find`'s status checked, since a `find` that fails prints nothing — because under
+# `set -uo pipefail` without `-e` an empty or foreign value must never become `/tree` or `rm -rf`'s target. So
+# `TREE_RUN` is set only after every check, the EXIT trap removes only what it names, and a directory this round did
+# not make is left as it is. A SIGKILL or a power loss skips the trap and leaves the run directory until the next boot,
+# as the scratch above is left; TERM, INT and HUP run the trap. The fallback keeps its tree in that scratch (D6).
+if [[ ${BACKEND} == antigravity ]]; then
+	if ! TMP_ROOT="$(CDPATH='' cd -P /tmp && pwd -P)" || [[ ${TMP_ROOT} != /* ]]; then
+		echo "GATE FAILED — could not resolve the physical path of /tmp, where the review's private run directory is made" >&2
+		exit 1
+	fi
+	if ! CANDIDATE="$(mktemp -d "${TMP_ROOT}/unleashed-review.XXXXXXXX")"; then
+		echo "GATE FAILED — could not create a private directory under ${TMP_ROOT} for the review's tree" >&2
+		exit 1
+	fi
+	if ! [[ ${CANDIDATE%/*} == "${TMP_ROOT}" && ${CANDIDATE##*/} =~ ^unleashed-review\.[A-Za-z0-9]{8}$ && -d ${CANDIDATE} && ! -L ${CANDIDATE} && -O ${CANDIDATE} ]] ||
+		! MODE="$(find "${CANDIDATE}" -maxdepth 0 -perm 0700 -print)" || [[ ${MODE} != "${CANDIDATE}" ]] ||
+		! FIRST="$(find "${CANDIDATE}" -mindepth 1 -print -quit)" || [[ -n ${FIRST} ]]; then
+		printf 'GATE FAILED — %q is not a fresh private directory this run created; it is left as it is\n' "${CANDIDATE}" >&2
+		exit 1
+	fi
+	TREE_RUN="${CANDIDATE}"
+	# NEVER INSIDE THE CHECKOUT: the reviewer's tree would sit inside the tree being fingerprinted. Its own line, since
+	# `TMPDIR` (checked above) is not where this directory is made; the trap removes it (`TREE_RUN` is set).
+	if _re_under "${TREE_RUN}" "${REPO}"; then
+		echo "GATE FAILED — the run directory ${TREE_RUN} is inside the checkout ${REPO}; /tmp must resolve outside it to run the gate" >&2
+		exit 1
+	fi
+	# The round's leaf, by which a reader of the scratch (the test fixtures) finds this round's: its tree is elsewhere.
+	if ! printf '%s\n' "${OUT##*/}" >"${SCR}/round"; then
+		echo "GATE FAILED — could not record the round in its scratch ${SCR}" >&2
+		exit 1
+	fi
+	TREE_BASE="${TREE_RUN}"
+else
+	TREE_BASE="${SCR}"
+fi
+
 # --- before: fingerprint the real tree --------------------------------------------------------
 # CONTENT-AWARE, NOT STATUS-CATEGORY-ONLY (PR #63 recheck, P1). `git status --porcelain` emits one
 # line per path, so a reviewer editing an ALREADY-DIRTY tracked file left the line byte-identical
@@ -246,12 +291,35 @@ SHA="$(git rev-parse HEAD)"
 # A PRIVATE clone, never a linked worktree — a linked worktree's `.git` points into the maintainer's
 # real repository and every git operation the reviewer runs lands there (see disposable_checkout in
 # tree-fingerprint.sh; adversarial verification, PR #67 pass 6).
-disposable_checkout "${REPO}" "${SHA}" "${SCR}/tree" ||
+disposable_checkout "${REPO}" "${SHA}" "${TREE_BASE}/tree" ||
 	{
 		echo "could not create the private review checkout" >&2
 		exit 1
 	}
-TREE="${SCR}/tree"
+TREE="${TREE_BASE}/tree"
+
+# THE PROMPT IS STAGED IN `.unleashed-review` ON BOTH BACKENDS (COREDEV-3650 §2.1), so a committed root entry of that
+# name refuses, checked right after the checkout: staging would write into a committed entry. NFD-normalised and
+# case-FOLDED, not looked up: on a case-insensitive volume `.UNLEASHED-REVIEW` is the same entry, and on a
+# case-sensitive one it is refused all the same, so the rule does not depend on the volume.
+if ! python3 - "${TREE}" <<'PY'; then
+import os
+import sys
+import unicodedata
+
+try:
+    entries = sorted(os.listdir(sys.argv[1]))
+except OSError as error:
+    sys.exit(f"GATE FAILED — could not list the reviewed tree's root for a committed .unleashed-review: {error}")
+for entry in entries:
+    if unicodedata.normalize("NFD", entry).casefold() == ".unleashed-review":
+        sys.exit(
+            f"GATE FAILED — the reviewed tree commits a root entry {entry!r}; the review's prompt is staged in "
+            ".unleashed-review, and staging would write into a committed entry"
+        )
+PY
+	exit 1
+fi
 
 if [[ ${BACKEND} == gemini-cli ]]; then
 	# A REVIEWED TREE CANNOT CONFIGURE ITS REVIEWER, checked FIRST — before the plan or the prompt is staged
@@ -432,7 +500,9 @@ else
 	#    write under the temporary roots and denies writes under `$HOME` (plan §1 F15). So the transcript store (the leaf,
 	#    its sidecars), the live checkout and this plugin's own scripts must each resolve under `$HOME` and outside every
 	#    temporary root; otherwise a reviewer command could rewrite its own transcript, the checkout, or the harness a
-	#    later round runs. The disposable copy stays under `$TMPDIR`: the fingerprints below are its guarantee.
+	#    later round runs. The disposable copy lives in this round's private 0700 run directory under the real `/tmp`
+	#    (above; COREDEV-3650 §2.2 item 1), where the levels above it are short enough to deny every sibling: the
+	#    fingerprints below are its guarantee.
 	# 2. INSTRUCTION FILES ARE RENAMED IN THE COPY, NOT REFUSED (plan §1 F17). The CLI loads a workspace's `AGENTS.md`,
 	#    `GEMINI.md` and `CLAUDE.md` (per directory) and its `.agents/` (`.agent/`, `_agents/`, `_agent/`) rules, skills,
 	#    hooks and plugins as instructions to the reviewer, and both this repository and UnleashedMail commit such files,
@@ -593,9 +663,14 @@ if [[ ! -r "${OUT}.promptsha256" ]]; then
 	echo "(the binder writes it with .prompt; absence means it was removed. Re-capture the round.)" >&2
 	exit 1
 fi
+# STAGED INSIDE THE WORKSPACE, NAMED BY THE ROUND (COREDEV-3650 §2.1): `.unleashed-review/<leaf>.prompt`, never the
+# store path mirrored under the tree, whose absolute twin outside the workspace baited reviewers into reading it. The
+# leaf ties the copy to its round; the helper's no-follow walk creates the directory. Before the baseline below, so a
+# reviewer's edit still voids the round.
+STAGED_PROMPT_REL=".unleashed-review/${OUT##*/}.prompt"
 PROMPT_TREE_SHA="$(python3 "${SCRIPT_DIR}/stage-prompt.py" \
 	--snapshot "${PROMPT_REL}" --record "${OUT}.promptsha256" \
-	--tree "${TREE}" --rel "${PROMPT_REL}" --repo "${REPO}" --guard --guard-note "${GUARD_NOTE}" --min-bytes 1000)" || exit 1
+	--tree "${TREE}" --rel "${STAGED_PROMPT_REL}" --repo "${REPO}" --guard --guard-note "${GUARD_NOTE}" --min-bytes 1000)" || exit 1
 
 if [[ ${BACKEND} == antigravity ]]; then
 	# STAGING CANNOT RECREATE AN INSTRUCTION LOCATION (plan §2.3 item 2; round 9, codex Q2). Binding requires only that
@@ -643,10 +718,8 @@ for top, dirs, files in os.walk(tree, topdown=True, followlinks=False):
         dirs.remove(".git")
     for name in instruction_entries(top, dirs + files, names):
         where = os.path.relpath(os.path.join(top, name), tree)
-        sys.exit(f"GATE FAILED — the staged copy has an instruction-file location {where!r}; the plan or the prompt "
-                 "was staged under one, which the Antigravity CLI would load as instructions (the prompt is staged at "
-                 "its transcript-store path: a state directory under such a name — move XDG_STATE_HOME — refuses "
-                 "every round)")
+        sys.exit(f"GATE FAILED — the staged copy has an instruction-file location {where!r}; the plan was staged "
+                 "under one, which the Antigravity CLI would load as instructions")
 PY
 		exit 1
 	fi
@@ -675,11 +748,11 @@ if [[ ${BACKEND} == gemini-cli ]]; then
 	# baseline below, so it is part of what the harness placed and a reviewer edit to it still voids the round.
 	# A committed `.gemini` entry was refused right after the checkout was created, above.
 	# FILE FILTERING OFF TOO (local codex diff review, P2). The CLI's file tools honour `.gitignore` and
-	# `.geminiignore` by default, and the staged prompt sits at its state-directory path mirrored under the tree:
-	# with `XDG_STATE_HOME=$HOME/logs` a reviewed repo's `logs/` rule hid it, and the reviewer could not read its
-	# own task (reproduced: `UNREADABLE` by default, the file's word with filtering off). This checkout holds only
-	# committed files plus what the harness staged, so nothing in it is legitimately ignored — and a committed
-	# `.geminiignore` must not be able to hide the plan from the reviewer either.
+	# `.geminiignore` by default, so a reviewed repository's ignore rules could hide what the harness staged — the plan,
+	# or `.unleashed-review`, where the prompt is (COREDEV-3650 §2.1) — and the reviewer could not read its own task
+	# (reproduced with an ignored prompt: `UNREADABLE` by default, the file's word with filtering off). This checkout
+	# holds only committed files plus what the harness staged, so nothing in it is legitimately ignored — and a
+	# committed `.geminiignore` must not be able to hide the plan from the reviewer either.
 	# USER SKILLS OFF (PR #124 review, P1): `skills.enabled` defaults to true, and the CLI offers the operator's user skills
 	# (`~/.gemini/skills`, `~/.agents/skills`) to the model, which may activate one in plan mode; the committed workspace
 	# tier (`.agents`) is refused above. A system-settings override of either setting is the administrator's decision.
@@ -824,14 +897,14 @@ if [[ ${BACKEND} == antigravity ]]; then
 	(cd "${TREE}" && export PYTHONDONTWRITEBYTECODE=1 && python3 "${PLUGIN_WRITER}" --timeout "${TIMEOUT}" "${RAW}" -- \
 		python3 -I -B "${SCRIPT_DIR}/antigravity-review-run.py" --model "${MODEL}" --label "${DEFAULT_MODEL_LABEL}" \
 		--print-timeout "$((TIMEOUT - 60))" --diagnostics "${OUT}.diag" --agy-log "${OUT}.agylog" --response "${OUT}.response" --reviewed-root "${REPO}" -- \
-		"Read and follow ${TREE}/${PROMPT_REL}") >/dev/null
+		"Read and follow ${STAGED_PROMPT_REL}") >/dev/null
 	RC=$?
 else
 	# shellcheck disable=SC2031
 	(cd "${TREE}" && export PYTHONDONTWRITEBYTECODE=1 && python3 "${PLUGIN_WRITER}" --timeout "${TIMEOUT}" "${RAW}" -- \
 		python3 -I -B "${SCRIPT_DIR}/gemini-review-run.py" --model "${MODEL}" --policy "${SCRIPT_DIR}/gemini-review-policy.toml" \
 		--reviewed-root "${REPO}" --diagnostics "${OUT}.diag" --response "${OUT}.response" -- \
-		"Read and follow ${TREE}/${PROMPT_REL}") >/dev/null
+		"Read and follow ${TREE}/${STAGED_PROMPT_REL}") >/dev/null
 	RC=$?
 fi
 # WHAT CROSSED THE TERMINAL IS DIAGNOSTICS, NEVER EVIDENCE (round 13, codex Q1). Both adapters write nothing to the
@@ -919,7 +992,7 @@ if [[ -n ${PLAN_REL} ]]; then
 		exit 3
 	fi
 fi
-ACTUAL_PROMPT_SHA="$(_sha256 "${TREE}/${PROMPT_REL}" 2>/dev/null)" || ACTUAL_PROMPT_SHA="unreadable"
+ACTUAL_PROMPT_SHA="$(_sha256 "${TREE}/${STAGED_PROMPT_REL}" 2>/dev/null)" || ACTUAL_PROMPT_SHA="unreadable"
 if [[ ${ACTUAL_PROMPT_SHA} != "${PROMPT_TREE_SHA}" ]]; then
 	echo "GATE FAILED — the assembled PROMPT was modified during the review (round void)" >&2
 	exit 3

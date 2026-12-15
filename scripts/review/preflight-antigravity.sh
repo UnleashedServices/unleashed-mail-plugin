@@ -10,7 +10,7 @@
 # THE PING'S EVIDENCE IS PROTECTED (round 1, codex Q2): the ping transcript, its diagnostics and both CLI logs live in
 # a per-run directory under the transcript store's parent — never under `$TMPDIR`, which a reviewer command can write
 # (plan §1 F15) — and the location rule (`antigravity-location.py`) is applied first. Only the ping's EMPTY working
-# directory is a scratch directory.
+# directory is a scratch directory, the only entry of a private directory under the real `/tmp` (COREDEV-3650 §2.2).
 #
 # Exit: 0 Neon xhigh answered `pong` · 1 anything else. A non-zero exit is NOT a waiver: the gate is fail-closed and
 # the operator chooses the recovery.
@@ -69,10 +69,28 @@ runs.sort(reverse=True)
 for _, path in runs[9:]:
     shutil.rmtree(path, ignore_errors=True)' "${STORE}" || die "could not prune ${STORE}"
 RUN_DIR="$(umask 077 && mktemp -d "${STORE}/run.XXXXXX")" || die "could not create a per-run evidence directory under ${STORE}"
-SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/antigravity-preflight.XXXXXX")" || die "could not allocate a scratch dir"
+# THE PING'S WORKING DIRECTORY IS MADE AS A REVIEW'S RUN DIRECTORY IS (COREDEV-3650 §2.2 item 2): a private 0700
+# `unleashed-preflight.XXXXXXXX` under the real `/tmp`, checked by the harness's shape check on this template before it
+# is used, its only entry the empty `ping` the CLI runs in — so the ping's workspace sits where a review's does, its
+# parent private. `SCRATCH` is set only after every check, and the trap, set first, removes only what it names: a
+# directory this run did not make is left as it is.
+SCRATCH=""
 # shellcheck disable=SC2329 # invoked by the EXIT trap on the next line
-cleanup_scratch() { rm -rf "${SCRATCH}"; }
+cleanup_scratch() { [[ -n ${SCRATCH} ]] && rm -rf -- "${SCRATCH}"; }
 trap cleanup_scratch EXIT
+if ! TMP_ROOT="$(CDPATH='' cd -P /tmp && pwd -P)" || [[ ${TMP_ROOT} != /* ]]; then
+	die "could not resolve the physical path of /tmp, where the ping's private scratch is made; nothing was pinged"
+fi
+CANDIDATE="$(mktemp -d "${TMP_ROOT}/unleashed-preflight.XXXXXXXX")" ||
+	die "could not create a private directory under ${TMP_ROOT} for the ping; nothing was pinged"
+if ! [[ ${CANDIDATE%/*} == "${TMP_ROOT}" && ${CANDIDATE##*/} =~ ^unleashed-preflight\.[A-Za-z0-9]{8}$ && -d ${CANDIDATE} && ! -L ${CANDIDATE} && -O ${CANDIDATE} ]] ||
+	! MODE="$(find "${CANDIDATE}" -maxdepth 0 -perm 0700 -print)" || [[ ${MODE} != "${CANDIDATE}" ]] ||
+	! FIRST="$(find "${CANDIDATE}" -mindepth 1 -print -quit)" || [[ -n ${FIRST} ]]; then
+	printf -v CANDIDATE '%q' "${CANDIDATE}"
+	die "${CANDIDATE} is not a fresh private directory this run created; it is left as it is, and nothing was pinged"
+fi
+SCRATCH="${CANDIDATE}"
+mkdir "${SCRATCH}/ping" || die "could not create the ping's working directory in ${SCRATCH}; nothing was pinged"
 
 BEFORE=""
 BEFORE_STATUS=""
@@ -93,7 +111,7 @@ while :; do
 	PING="$(mktemp "${RUN_DIR}/antigravity-ping.XXXXXX")" || die "could not allocate a ping path"
 	printf '%s\n' "${PING}"
 	CAPTURE_RC=0
-	(cd "${SCRATCH}" && python3 "${SCRIPTS_DIR}/pty-capture.py" --timeout 300 "${PING}" -- \
+	(cd "${SCRATCH}/ping" && python3 "${SCRIPTS_DIR}/pty-capture.py" --timeout 300 "${PING}" -- \
 		python3 -I -B "${SCRIPT_DIR}/antigravity-review-run.py" --model "${MODEL}" --label "${LABEL}" \
 		--print-timeout 240 --diagnostics "${PING}.diag" --agy-log "${PING}.agylog" --response "${PING}.response" \
 		${REPO_ROOT:+--reviewed-root "${REPO_ROOT}"} -- "${PROMPT}") || CAPTURE_RC=$?

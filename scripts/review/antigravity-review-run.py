@@ -30,7 +30,7 @@ Every fact cited as F<n> is in `docs/planning/COREDEV-3527_AGY_NEON_ARM_PLAN.md`
    that runs is a real file outside every reviewed tree, however PATH and symlinks reach it.
 
 Usage: antigravity-review-run.py --model M --diagnostics PATH --agy-log PATH --response PATH --print-timeout SECONDS
-                                 [--reviewed-root DIR ...] -- <prompt text>
+                                 [--reviewed-root DIR ...] [--plan REL] [--staged-prompt REL] -- <prompt text>
        Run it as `python3 -I -B`: the working directory is the reviewed checkout.
 Exit:  0 a confirmed review was written to `--response` · 4 anything else (the reason is ONE line in the
        diagnostics file)
@@ -183,6 +183,16 @@ def main() -> int:
     )
     parser.add_argument("--print-timeout", required=True, type=int)
     parser.add_argument("--reviewed-root", action="append", default=[])
+    # THE ROUND'S BOUND FILES, relative to the working directory (COREDEV-3650 §2.4, §2.5): the harness passes the bound
+    # plan when one is bound and the prompt it staged in `.unleashed-review`; the preflight passes neither.
+    parser.add_argument(
+        "--plan", default=None, help="the bound plan, relative to the workspace"
+    )
+    parser.add_argument(
+        "--staged-prompt",
+        default=None,
+        help="the staged prompt, relative to the workspace",
+    )
     parser.add_argument("prompt", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     global _REQUESTED  # noqa: PLW0603 — every refusal names the model it was asked to confirm

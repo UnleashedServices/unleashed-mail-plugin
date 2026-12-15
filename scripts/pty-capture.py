@@ -27,8 +27,8 @@ Examples
     python3 pty-capture.py --allocated "$CODEX_TRANSCRIPT" -- \
         codex exec -c model_reasoning_effort=xhigh -s read-only "$(cat .codex-prompt-$TICKET-r$ROUND.md)"
 
-    # Gemini review, as the isolation harness runs it inside its disposable checkout ($TREE), with ADAPTER and
-    # POLICY the arm's adapter and deny policy (both in review/). Never a raw `gemini`: it is not read-only headless.
+    # Gemini review, as the harness runs it in its disposable checkout $TREE ($PROMPT_REL: the prompt staged in it),
+    # ADAPTER and POLICY the arm's adapter and deny policy (in review/). Never a raw `gemini`: not read-only headless.
     python3 pty-capture.py --allocated "$GEMINI_TRANSCRIPT" -- true && python3 pty-capture.py "$SCR/pty.txt" -- python3 "$ADAPTER" --model "$MODEL" --policy "$POLICY" --diagnostics "$GEMINI_TRANSCRIPT.diag" --response "$GEMINI_TRANSCRIPT.response" -- "Read and follow $TREE/$PROMPT_REL"
 
 Exit codes: the wrapped command's exit code propagates (0 = success; non-zero
