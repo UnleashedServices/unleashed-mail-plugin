@@ -1560,6 +1560,84 @@ COREDEV-3644, COREDEV-3648 and COREDEV-3649 stay open and are not absorbed.
   M2b broke wait for §3 item 6). The manifest moved 24 records by line (19 in the test module, 5 in the harness),
   each the same path and digest; none is new. No `antigravity-run-*`, `unleashed-review.*`, `unleashed-preflight.*`
   or `qxdenied-*` directory was left under `/private/tmp`.
+- **M2d, D5: what a verdict must rest on** (§2.5; §3 item 2 at its sites; the harness's `--plan` was M2c's).
+  - The read branch: a `read_file` step ending in neither `ACTIVE` nor `ERROR` completed. `DONE` with an output and a
+    usable `Path` is judged at its event (`_Stream._completed`): `realpath`'d, never joined to the workspace, and held
+    to `_inside(p, ws)`, §2.5's one predicate (`bool(ws) and (p == ws or p.startswith(ws + "/"))`; the probe's
+    `_Stream` holds `""`). Inside, it is kept for the plan-read check; outside, it stops the run (`_stop`, through
+    `_event`'s False) with §2.5's Outside reason. Every other completed read (an output-less `DONE`, a state no rule
+    names, an unusable `Path`) is kept for after the run, and each rule-refused read's resolved path for In-tree.
+  - The post-stop scan: `read()` keeps what a stop left unparsed; after any stop, `_scan_after_stop` names its complete
+    lines, then those `_drained` reads (to EOF, at most one second, within `_STREAM_CAP`), through `_name_after_stop`,
+    which skips a line it cannot parse (`ValueError`, `RecursionError`) or classify and never judges: a further
+    completed outside read, and a `run_command`, `write_file` or `edit_file` step ending in a state but `ACTIVE`
+    without its kind's refusal (`_refused_by_rule`, spelled so no deny-kind anchor gains a match); at its end, each
+    step seen `ACTIVE` and never ended. `_step`'s breach now drops its own step from `pending`, so it is never named
+    unended.
+  - Reporting: `_stop_lines` (one `COMPLETED OUTSIDE READ` line per completed outside read, the scan's included, then
+    the `UNREFUSED TOOL AFTER STOP` lines) ends `_report_reads`; `_report_stop(probe, "")` prints them for the probe,
+    right after its `_run`.
+  - In `_review`, after the `denied_actions` refusal, in order (exit 4): `_unjudged_problem` (`a completed read carried
+    no absolute path`, or the Outside reason); the plan-read check (`--plan` given: `realpath(Path(workspace) /
+    args.plan)` among the completed reads, else §2.5's sentence, the plan through `_render`); `_in_tree_problem` (the
+    resolved path through `_normal`, under the workspace, `os.path.lexists`, its first component not one of
+    `_PROTECTED_NAMES`); `_ancestor_problem(workspace)` again.
+  - Hooks: `_read_log` keys the family (`_HOOKS_FAMILY`: the word `loaded` first, the words `named hooks from` in it);
+    each line must fullmatch `_HOOKS_SHAPE`, else `the CLI log has an unrecognised hooks line '<echo>' (CLI-supplied,
+    rendered); what it says is unknown`, the echo through `_echo` (renderer steps 3–4). It returns `hook_pairs`, the
+    set of `(N, K)`, beside `hooks`, now its largest N (the same value). Right after the version comparison, `_review`
+    refuses `if facts["hook_pairs"] != probe_facts["hook_pairs"]:` with §2.5's sentence, each side `(N, K), …` sorted
+    (`_pairs`), `none` for a log with no hooks line. The docstring's item 4 gains one sentence citing §2.5.
+  - Below the design (no design change): In-tree's "under" is strict (the workspace is no entry in itself; step 2
+    separates "equal to or under"); the plan-read check runs whenever `--plan` is given, so an empty value fails
+    closed; the `UNREFUSED` line takes step 4's escape whole and its cut on the variable parts (the step at 12
+    characters, as the read lines; the state at 20, quoted), since the line runs to about 230 characters and a
+    160-character cut would drop its fixed tail; the probe's stop lines are printed too (§2.4, "whichever refusal
+    wins"); the scan reads a remainder at EOF as the stream's last line, as `read()` does, and a partial line past
+    `_LINE_CAP` ends the drain; `_echo` splits words at whitespace for the `@` rule only and runs `_redact` over the
+    whole text, so an identity token holding a space is still found. For the rows stage: `:1284`'s dict needs
+    `"hook_pairs": {(2, 1)}`, and `:1262`'s third extra edit guards the comparison line above.
+  - No test changed.
+- **Cells, D5's nine** (each alone, in the pass below), green: 45 [1.7 s], 46 [1.8 s, both subTests], 47 [2.1 s, four],
+  48 [1.7 s], 49 [5.5 s], 53 [2.1 s, four], 54 [2.0 s, three], 58 [1.8 s, two] and 60 [3.3 s, fourteen].
+- **The build, closed.**
+  - All 62 cells, each alone, in one scripted pass (`python3 -m unittest -v <id>`, `CLAUDE_CONFIG_DIR` unset): 62
+    pass, none skipped, 203 s wall; the outcome table is kept outside the repository.
+  - `python3 -m unittest scripts.tests.test_antigravity_arm scripts.tests.test_gemini_cli_arm
+    scripts.tests.test_mutation_platform`: 445 tests, OK, 601 s wall. Its one `BrokenPipeError` trace is a fixture
+    child's, as in M1d's and M2a–c's logs.
+  - The text gates, each through `discover -s scripts/tests -p <file>`: `test_doc_gates` 65 OK,
+    `test_transcript_path_inventory` 19 OK (8.6 s), `test_agy_recipe_gate` 7 OK; `test_python39_floor` 26 OK (1.8 s).
+  - `/usr/bin/python3` (3.9.6) parses the adapter (`ast`, `feature_version=(3, 9)`), imports it and runs D5's new paths
+    once: the scan over a pipe (a line that is not JSON and one nested 5,000 deep skipped), `_inside`, `_pairs`,
+    `_echo` and `_unjudged_problem`.
+  - Static anchor pass (§4 V3's first step; the rows are the rows stage's): a counting script over both tables, each
+    extra edit applied in turn as `_run_one` does: 334 rows (256 and 78), every count as at M2c (0 rows differ).
+    Sixteen are not at 1, all in the adapter: the fifteen §3 item 6 expects broken (`:119`, `:134`, `:141`, `:151`,
+    `:161`, `:172`, `:179`, `:921`, `:928`, `:935`, `:1107`, `:1284`, `:1871`, `:1262`'s extra edit and `:1850`, as
+    the plan cites them; past `:900` each sits two lines earlier now), and `:186`, whose anchor
+    (`found.group(2) != _PERMISSION_MODE` on its own line) went with M2b's one-line posture test, so it joins the
+    re-anchored set, cells unchanged. `:256` stays at 1.
+  - No `antigravity-run-*`, `unleashed-review.*`, `unleashed-preflight.*` or `qxdenied-*` directory was left under
+    `/private/tmp`.
+- **§4 V2, held by inspection** (no cell pins them):
+  - the shape check's `-O`: `isolated-gemini-review.sh:256` and `preflight-antigravity.sh:86`, a term of the `[[ ]]`
+    test beside `-d` and `! -L`;
+  - the preflight's trap before its `mktemp`: `preflight-antigravity.sh:77-80` (`SCRATCH=""`, `cleanup_scratch`,
+    `trap cleanup_scratch EXIT`), then `TMP_ROOT` (`:81`) and the `mktemp -d` (`:84`), `SCRATCH` set only after the
+    check (`:92`);
+  - §2.5's post-stop drain: `antigravity-review-run.py:1376-1418` (`_scan_after_stop`, a one-second deadline) and
+    `:1093-1101` (`_drained`: at most `_STREAM_CAP` less what was read, `b""` at EOF, `None` past the deadline or on
+    an `OSError`), called after every stop at `:1369`;
+  - the ping scratch's `-d` term: `preflight-antigravity.sh:86` (`-d ${CANDIDATE}`).
+- **Finding, outside this plan** (present at e8f47a7): `_Stream._event` catches only `ValueError` from `json.loads`; a
+  stream line nested past the recursion limit raises `RecursionError` (3.9.6 and 3.14.2 measured), which ends the
+  adapter with a traceback and exit 1, the status this plan gives the pre-probe refusals; the transcript stays empty
+  (MISSING). For a ticket after this plan; the post-stop scan catches both.
+- **Gate and manifest.** `trunk check --no-fix` on every file M2 touched (the adapter, the harness, the preflight,
+  `scripts/pty-capture.py`, the test module, the manifest and this plan): no new issues. The adapter moves and adds no
+  record; this entry adds one, its bullet naming the shape check's two sites (prose), so the manifest holds 685;
+  `--check` and the scan exit 0.
 
 ## Files Changed
 

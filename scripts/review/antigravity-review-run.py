@@ -25,7 +25,9 @@ Every fact cited as F<n> is in `docs/planning/COREDEV-3527_AGY_NEON_ARM_PLAN.md`
 4. A RUN THE CLI CUT SHORT IS NOT A REVIEW. Headless mode ends a run that needed a denied permission with rc 0,
    status SUCCESS and an EMPTY response (F12); `denied_actions`, any `error`, any `finished_reason`, a non-SUCCESS
    status or an empty response refuses. The CLI's own exit status is named, never returned: its 3 (a timeout or an
-   API failure, F4) would read as the harness's VOID.
+   API failure, F4) would read as the harness's VOID. A verdict also rests on a completed read of the bound plan,
+   and a completed read outside the workspace, a rule refusing a present tree entry, a name appearing above the
+   workspace, or a hooks file changing between the probe and the review refuses (COREDEV-3650 §2.5).
 5. A DELEGATE IS NOT NEON. A sub-agent's model is asserted nowhere (F3), so the first sub-agent step kills the CLI
    and refuses the run.
 6. NOTHING THE CLI OR ITS COMMANDS SEE COMES FROM THE CALLER'S ENVIRONMENT BUT AN ALLOWLIST (F15, F20), and the CLI
@@ -122,6 +124,14 @@ _ASKED_READ = re.compile(
 )
 # At most this many refused reads are named, one line each; one more line counts the rest (§2.4).
 _REFUSED_READ_LINES = 20
+# THE ELEVEN PROTECTED ROOT NAMES themselves (COREDEV-3650 §2.5, In-tree): a rule's refusal of a read under one of them
+# is the rule working, never a sign of a listed entry swapped for a link into the tree.
+_PROTECTED_NAMES = frozenset(rule[len("read_file(") : -1] for rule in _PROTECTED_READS)
+# THE HOOKS LINES (COREDEV-3650 §2.5, Hooks; H18), keyed as a family with `keyed()`'s discipline: every log line whose
+# message begins with the word `loaded` and holds the words `named hooks from` must be WHOLLY the measured shape.
+_HOOKS_FAMILY = re.compile(r"\Aloaded\b.*\bnamed hooks from\b", re.DOTALL)
+_HOOKS_SHAPE = re.compile(r"loaded (\d+) named hooks from (\d+) hooks\.json file\(s\)")
+_WHITESPACE_RUN = re.compile(r"(\s+)")
 _DENY_KINDS = {
     "run_command": ("command", "unsandboxed"),
     "write_file": ("write_file",),
@@ -330,6 +340,9 @@ def _review(args: argparse.Namespace) -> int:  # noqa: PLR0911, PLR0912, PLR0915
         deny,
     )
     probe, probe_rc, problem = _run(probe_argv, cli, env)
+    # The probe's stream has no workspace, so any read it completed is outside (COREDEV-3650 §2.5): named, as the
+    # review's are, before its refusal.
+    _report_stop(probe, "")
     if problem:
         return _fail(f"settings probe: {problem}")
     if probe.init is not None or probe.steps:
@@ -414,6 +427,27 @@ def _review(args: argparse.Namespace) -> int:  # noqa: PLR0911, PLR0912, PLR0915
             f"headless mode denied {json.dumps(result.get('denied_actions'))[:300]} and cut the run short; "
             f"its output is not a review; {_asked_reads(stream, workspace)}"
         )
+    # WHAT A VERDICT MUST REST ON (COREDEV-3650 §2.5), after the `denied_actions` refusal, so a soft-denied read keeps
+    # its clause. First the completed reads the stream could not judge at their events (Outside: an output-less `DONE`,
+    # a state no rule names, a `Path` that is not usable), then a completed read of the bound plan, by `realpath`;
+    # then a rule's refusal of a present tree entry (In-tree) and a name above the workspace (the walk, again).
+    problem = _unjudged_problem(stream, workspace)
+    if problem:
+        return _fail(problem)
+    if (
+        args.plan is not None
+        and os.path.realpath(Path(workspace) / args.plan) not in stream.read_paths
+    ):
+        return _fail(
+            f"the reviewer never completed a read of the bound plan {_render(args.plan)}; a verdict on it rests on "
+            "nothing read"
+        )
+    problem = _in_tree_problem(stream, workspace)
+    if problem:
+        return _fail(problem)
+    problem = _ancestor_problem(workspace)
+    if problem:
+        return _fail(problem)
     response = result.get("response")
     if not isinstance(response, str):
         return _fail("the CLI returned no response text")
@@ -447,6 +481,13 @@ def _review(args: argparse.Namespace) -> int:  # noqa: PLR0911, PLR0912, PLR0915
         return _fail(
             f"the settings probe ran Antigravity CLI {probe_facts['version']} and the review ran {facts['version']}; the review's "
             "posture was never probed"
+        )
+    # THE SAME HOOKS (COREDEV-3650 §2.5): the (N, K) pairs of the two logs' hooks lines, as sets, so a repeated line is
+    # no change.
+    if facts["hook_pairs"] != probe_facts["hook_pairs"]:
+        return _fail(
+            f"the settings probe loaded hooks {_pairs(probe_facts['hook_pairs'])} and the review loaded "
+            f"{_pairs(facts['hook_pairs'])}; a hooks file changed between them"
         )
 
     tools = (
@@ -682,6 +723,20 @@ def _render(path: str, workspace: str = "") -> str:
                 break
     tokens = _identity_tokens(os.environ.get("USER"), home)
     return _escape(_redact(text, tokens))[:_RENDER_CUT]
+
+
+def _echo(text: str) -> str:
+    """Renderer steps 3-4 for CLI-supplied text that is not one path (the hooks-line echo, COREDEV-3650 §2.4).
+
+    Its components are its whitespace-separated words, each holding `@` becoming `<redacted>`; then every identity
+    token anywhere in the rest (`_redact`, which also splits at `/`), so a token holding a space is still found; then
+    the escape and the cut.
+    """
+    words = "".join(
+        _REDACTED if "@" in word else word for word in _WHITESPACE_RUN.split(text)
+    )
+    tokens = _identity_tokens(os.environ.get("USER"), os.environ.get("HOME"))
+    return _escape(_redact(words, tokens))[:_RENDER_CUT]
 
 
 # THE READ-DENY LIST (COREDEV-3650 §2.2 items 3-4, H16). Every non-symlink entry of every level of the workspace's real
@@ -991,8 +1046,124 @@ def _report_reads(deny: list[str], stream: _Stream, workspace: str) -> None:
         lines.append(
             f"GEMINI ARM REFUSED READS NOT NAMED: {rest} more, past the first {_REFUSED_READ_LINES}"
         )
+    lines += _stop_lines(stream, workspace)
     with contextlib.suppress(OSError):
         print("\n".join(lines), file=sys.stderr)
+
+
+def _stop_lines(stream: _Stream, workspace: str) -> list[str]:
+    """COREDEV-3650 §2.4's lines for §2.5's Outside stop and post-stop scan, whichever refusal wins.
+
+    One `COMPLETED OUTSIDE READ` line per completed read (an output, a usable `Path`) found outside the workspace, in
+    stream order, the post-stop scan's included; then one `UNREFUSED TOOL AFTER STOP` line per denied tool's step
+    that scan names, through renderer step 4 (its escape; the step and the state are cut where they are recorded, so
+    the fixed tail is never cut away).
+    """
+    lines = [
+        f"GEMINI ARM COMPLETED OUTSIDE READ (reviewer-supplied path, rendered) {_render(path, workspace)}"
+        for path in stream.outside_reads
+    ]
+    lines += [
+        _escape(
+            f"GEMINI ARM UNREFUSED TOOL AFTER STOP {named}; it may have run ({_WRITABLE_NOTE}); inspect before "
+            "another round"
+        )
+        for named in stream.unrefused
+    ]
+    return lines
+
+
+def _report_stop(stream: _Stream, workspace: str) -> None:
+    """`_stop_lines` printed on their own (the settings probe's stream, which has no `READ DENIES` line)."""
+    lines = _stop_lines(stream, workspace)
+    if lines:
+        with contextlib.suppress(OSError):
+            print("\n".join(lines), file=sys.stderr)
+
+
+def _inside(p: str, ws: str) -> bool:
+    """COREDEV-3650 §2.5's one containment predicate, at the event and after the run.
+
+    `p` (a `realpath`) is the workspace `ws` or under it. An empty workspace (the probe's) holds nothing, so every
+    read there is outside; it is never `realpath`'d, which would give the working directory.
+    """
+    return bool(ws) and (p == ws or p.startswith(ws + "/"))
+
+
+def _drained(descriptor: int, room: int, wait: float) -> bytes | None:
+    """The post-stop drain's next chunk (§2.5): at most `room` bytes within `wait` seconds, b"" at EOF, else None."""
+    if room <= 0 or wait <= 0:
+        return None
+    try:
+        ready, _, _ = select.select([descriptor], [], [], wait)
+        return os.read(descriptor, min(1 << 16, room)) if ready else None
+    except OSError:
+        return None
+
+
+def _outside_reason(real: str, workspace: str) -> str:
+    """The Outside refusal (§2.5) for a completed read whose `realpath` is `real`, rendered."""
+    return (
+        f"the reviewer completed a read of {_render(real, workspace)} (reviewer-supplied, rendered) outside the "
+        "workspace; the read-deny list did not hold; its content may have reached the model provider; inspect before "
+        "another round"
+    )
+
+
+def _refused_by_rule(name: str, state: object, info: dict[str, Any]) -> bool:
+    """Whether a denied tool's step ended in its kind's WHOLE deny-rule refusal, a `TOOL_ERROR` (the post-stop scan)."""
+    raw = info.get("error")
+    failure: dict[str, Any] = raw if isinstance(raw, dict) else {}
+    denial = _DENY_PATTERN.match(str(failure.get("message") or ""))
+    return (
+        state == "ERROR"
+        and failure.get("type") == "TOOL_ERROR"
+        and denial is not None
+        and denial.group("kind") in _DENY_KINDS[name]
+    )
+
+
+def _unjudged_problem(stream: _Stream, workspace: str) -> str:
+    """§2.5's Outside, after the run, for the completed reads the stream could not judge at their events; else "".
+
+    In stream order, one with no usable `Path` refuses as such, and one whose `realpath` lies outside the workspace
+    refuses as the stop does.
+    """
+    for given in stream.unjudged:
+        if given is None:
+            return "a completed read carried no absolute path"
+        real = os.path.realpath(given)
+        if not _inside(real, workspace):
+            return _outside_reason(real, workspace)
+    return ""
+
+
+def _in_tree_problem(stream: _Stream, workspace: str) -> str:
+    """§2.5's In-tree refusal, else "": a rule-refused read of a present tree entry.
+
+    Its resolved path (renderer step 1) lies under the workspace, names an entry present there (the reviewer cannot
+    write the tree, H15), and does not begin with one of the eleven protected names: only a listed entry swapped for
+    a link into the tree, or a glob-matching CLI, explains it.
+    """
+    for resolved in stream.refused_resolved:
+        path = _normal(resolved)
+        rest = _beneath(path, workspace)
+        if (
+            not rest
+            or not os.path.lexists(path)
+            or rest.split("/", 1)[0] in _PROTECTED_NAMES
+        ):
+            continue
+        return (
+            f"the read-deny list refused a read of {_render(path, workspace)} (reviewer-supplied, rendered) inside the "
+            "workspace; a listed entry may have become a link into it"
+        )
+    return ""
+
+
+def _pairs(pairs: set[tuple[int, int]]) -> str:
+    """A log's hooks pairs (§2.5), each `(N, K)`, sorted; `none` when it has no hooks line."""
+    return ", ".join(f"({named}, {files})" for named, files in sorted(pairs)) or "none"
 
 
 def _asked_reads(stream: _Stream, workspace: str) -> str:
@@ -1131,6 +1302,15 @@ class _Stream:
         self.workspace = workspace
         self.refused_reads: list[str | None] = []
         self.asked_reads: list[tuple[str | None, str | None, str]] = []
+        # WHAT A VERDICT RESTS ON (COREDEV-3650 §2.5): the realpath of each completed read (`DONE`, an output, a usable
+        # `Path`) inside the workspace; each other completed read, judged after the run, by its usable `Path` (None
+        # when it has none); each refused read's resolved path, for the In-tree check; each completed read found
+        # outside the workspace, at the stop or by the post-stop scan; and each denied tool's step that scan names.
+        self.read_paths: list[str] = []
+        self.unjudged: list[str | None] = []
+        self.refused_resolved: list[str] = []
+        self.outside_reads: list[str] = []
+        self.unrefused: list[str] = []
 
     def read(self, proc: subprocess.Popen[bytes]) -> None:
         """Read the stream until EOF — or until the LEADER has exited and its buffered output is drained.
@@ -1175,6 +1355,8 @@ class _Stream:
                         proc,
                         f"one line of the CLI's stream exceeded {_LINE_CAP} bytes; it was stopped",
                     )
+        # What a stop left unparsed (COREDEV-3650 §2.5): named after the stream's own ending, never judged.
+        left = pending if self.refusal else b""
         if not self.refusal and pending.strip():
             self._event(pending)
         if not self.refusal and self.pending:
@@ -1184,11 +1366,84 @@ class _Stream:
                 f"a reviewer {name!r} call (step {index[:12]}) started and never ended in the deny rule's refusal, so it "
                 f"may have run ({_WRITABLE_NOTE})",
             )
+        self._scan_after_stop(descriptor, left, total)
         proc.stdout.close()
 
     def _stop(self, proc: subprocess.Popen[bytes], reason: str) -> None:
         self.refusal = self.refusal or reason
         _kill_group(proc)
+
+    def _scan_after_stop(self, descriptor: int, left: bytes, total: int) -> None:
+        """COREDEV-3650 §2.5's post-stop scan, once a run was stopped: what its stream still held, parsed only to name.
+
+        The complete lines a stop left unparsed, then those a drain reads (to EOF, for at most one second, within
+        `_STREAM_CAP`; `_drained`), each through `_name_after_stop`, which never judges, never replaces the first
+        refusal and never raises; a line still incomplete at EOF is the stream's last. Then each denied tool's step
+        seen `ACTIVE`, before or after the stop, that the stream never ended. What the kill misses is §6's.
+        """
+        if not self.refusal:
+            return
+        buffered = left
+        deadline = time.monotonic() + 1.0
+        while True:
+            *lines, buffered = buffered.split(b"\n")
+            for line in lines:
+                self._name_after_stop(line)
+            chunk = (
+                None
+                if len(buffered) > _LINE_CAP
+                else _drained(
+                    descriptor, _STREAM_CAP - total, deadline - time.monotonic()
+                )
+            )
+            if not chunk:
+                break
+            total += len(chunk)
+            buffered += chunk
+        if chunk == b"":
+            self._name_after_stop(buffered)
+        self.unrefused.extend(
+            f"{name} step {_escape(index)[:12]} never ended"
+            for name, index in sorted(self.pending)
+        )
+
+    def _name_after_stop(self, line: bytes) -> None:
+        """One line after a stop (§2.5), parsed only to name.
+
+        A completed read outside the workspace is recorded for its line, and a denied tool's step that ended without
+        its kind's refusal is named; a line that cannot be parsed or classified is skipped.
+        """
+        try:
+            event = json.loads(line.decode("utf-8"))
+        except (ValueError, RecursionError):
+            return
+        body = event.get("step_update") if isinstance(event, dict) else None
+        if not isinstance(body, dict) or event.get("event") != "step_update":
+            return
+        tool_info = body.get("tool_info")
+        info: dict[str, Any] = tool_info if isinstance(tool_info, dict) else {}
+        name = str(body.get("tool_name") or info.get("name") or "")
+        state = body.get("state")
+        if name in _READ_TOOLS:
+            output = info.get("output")
+            parameters = info.get("parameters")
+            given = _usable_path(
+                parameters.get("Path") if isinstance(parameters, dict) else None
+            )
+            if state == "DONE" and isinstance(output, str) and output and given:
+                real = os.path.realpath(given)
+                if not _inside(real, self.workspace):
+                    self.outside_reads.append(real)
+        elif name in _DENIED_TOOLS:
+            key = (name, str(body.get("step_index")))
+            if state == "ACTIVE":
+                self.pending.add(key)
+                return
+            self.pending.discard(key)
+            if not _refused_by_rule(name, state, info):
+                self.unrefused.append(
+                    f"{name} step {_escape(key[1])[:12]} ended {str(state)[:20]!r}"
+                )
 
     def _event(self, line: bytes) -> bool:  # noqa: PLR0911
         """Record one event; False (with `refusal` set) when the run must stop."""
@@ -1302,6 +1557,8 @@ class _Stream:
                     self.tools.get(f"{name}(refused)", 0) + 1
                 )
                 return True
+            # Ended (its own breach), so the post-stop scan never names it as unended (COREDEV-3650 §2.5).
+            self.pending.discard((name, str(index)))
             self.refusal = (
                 f"a reviewer {name!r} call ended {str(state)[:20]!r} without the deny rule's refusal, so it may have "
                 f"run; the permission posture did not hold ({_WRITABLE_NOTE}) — inspect before another round"
@@ -1323,6 +1580,10 @@ class _Stream:
         path. A read the CLI asked to confirm, which headless mode denied, is recorded for the `denied_actions` refusal
         to name: an `ERROR` whose message says the user denied it, or a `DONE` with no output (H4). Anything else (a
         failed read, a refusal of another kind, a state no rule names) is admitted uncounted, as before.
+
+        WHAT A VERDICT RESTS ON (§2.5): a step ending in neither `ACTIVE` nor `ERROR` completed. With an output and a
+        usable `Path` it is judged here, at its event (`_completed`), and an outside one stops the run (False); any
+        other is judged after the run (`_unjudged_problem`).
         """
         parameters = info.get("parameters")
         given = _usable_path(
@@ -1333,10 +1594,15 @@ class _Stream:
             output = info.get("output")
             if isinstance(output, str) and output:
                 self.tools[name] = self.tools.get(name, 0) + 1
+                if given is not None:
+                    return self._completed(given)
             else:
                 self.asked_reads.append((given, None, step))
+            self.unjudged.append(given)
             return True
         if state != "ERROR":
+            if state != "ACTIVE":
+                self.unjudged.append(given)
             return True
         raw_failure = info.get("error")
         failure: dict[str, Any] = raw_failure if isinstance(raw_failure, dict) else {}
@@ -1350,6 +1616,7 @@ class _Stream:
             counted = f"{name}(refused)"
             self.tools[counted] = self.tools.get(counted, 0) + 1
             self.refused_reads.append(by_rule.group("resolved") or given)
+            self.refused_resolved.append(by_rule.group("resolved"))
             return True
         if _ASKED_READ_PHRASE in message:
             asked = _ASKED_READ.search(message)
@@ -1357,6 +1624,21 @@ class _Stream:
                 (given, (asked.group("resolved") or None) if asked else None, step)
             )
         return True
+
+    def _completed(self, given: str) -> bool:
+        """§2.5's Outside, at the event: a completed read with an output and a usable `Path`.
+
+        Its `Path` is `realpath`'d, never joined to the workspace. Inside the workspace it is recorded for the plan-read
+        check; outside (always, for the probe's empty workspace) it is recorded for its line, and the run stops at the
+        first one (False, `refusal` set).
+        """
+        real = os.path.realpath(given)
+        if _inside(real, self.workspace):
+            self.read_paths.append(real)
+            return True
+        self.outside_reads.append(real)
+        self.refusal = _outside_reason(real, self.workspace)
+        return False
 
 
 def _read_log(  # noqa: PLR0911, PLR0912, PLR0913, PLR0915, PLR0917 — one return per named refusal
@@ -1656,11 +1938,27 @@ def _read_log(  # noqa: PLR0911, PLR0912, PLR0913, PLR0915, PLR0917 — one retu
     auth = next(
         (found.group(1) for found in every(r"applyAuthResult: .*authMethod=(\w+)")), "-"
     )
-    hooks = max(
-        (int(found.group(1)) for found in every(r"loaded (\d+) named hooks from")),
-        default=0,
-    )
-    return {"version": version, "auth": auth[:40], "hooks": hooks}, ""
+    # THE HOOKS LINES, KEYED AS A FAMILY (COREDEV-3650 §2.5): each must be WHOLLY the measured shape, or what it says is
+    # unknown; the refusal echoes the CLI's line through renderer steps 3-4 (§2.4). Their (N, K) pairs, a set, go to
+    # `_review`, which requires the probe's and the review's to be equal; `hooks=` stays the largest N (H18).
+    pairs: set[tuple[int, int]] = set()
+    for message in messages:
+        if not _HOOKS_FAMILY.match(message):
+            continue
+        hooked = _HOOKS_SHAPE.fullmatch(message)
+        if hooked is None:
+            return {}, (
+                f"the CLI log has an unrecognised hooks line '{_echo(message)}' (CLI-supplied, rendered); what it "
+                "says is unknown"
+            )
+        pairs.add((int(hooked.group(1)), int(hooked.group(2))))
+    hooks = max((named for named, _files in pairs), default=0)
+    return {
+        "version": version,
+        "auth": auth[:40],
+        "hooks": hooks,
+        "hook_pairs": pairs,
+    }, ""
 
 
 # Keys, normalized (lower case, no `_`), that must appear ONLY in their canonical spelling: protojson accepts both
