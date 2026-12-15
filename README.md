@@ -15,15 +15,18 @@ review's deny rules is now named in the output and the round carries on, where b
 The arm still asserts the computed read posture before it trusts a round.
 
 - **Still ends a round:** a read the CLI stops to ask about because no deny rule covers it (a path created after
-  the list was built, a directory above the workspace, an uncovered collision); a read the CLI completes outside
+  the list was built, a case variant of a covered outside path, a directory above the workspace, an uncovered
+  collision); a read the CLI completes outside
   the workspace; a refused read of a path inside the workspace that a listed entry now links into; a hooks file
   that appeared or went between the settings probe and the review; and a review that never completed a read of
   the plan it was asked about.
 - **A case variant of a protected root name is read, not refused.** `.GIT/...` is read, and on a
   case-insensitive volume it reaches the clone's `.git`.
-- **Version floor:** unchanged at 1.5.21. The read posture was measured on 1.5.30, and the read messages first
-  appear on 1.5.27. An older build may ignore the rules, so a read it completes outside the workspace is still
-  refused after the fact.
+- **Version floor:** unchanged at 1.5.21. The read posture was measured on 1.5.30, and the read messages were
+  first measured on 1.5.27 (earlier versions were not measured). An older build may ignore the rules, and then a
+  stray read asks and ends the round as in 2.8.38, or may end the run on a refused read; a read any build
+  completes outside the workspace still ends the round, though its content may already have reached the model
+  provider.
 
 ### v2.8.38
 
