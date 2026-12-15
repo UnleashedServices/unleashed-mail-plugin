@@ -3116,6 +3116,436 @@ MUTANTS: list[tuple] = [
         "; then\n",
         [A5 + ".test_a_foreign_ping_scratch_refuses_and_is_kept"],
     ),
+    # --- COREDEV-3650 §3 item 6, new rows 82-122, named and re-expressed as rows 1-81 are. ---
+    (
+        "3650 row 82: the probe-to-review hooks comparison dropped",
+        A,
+        '    if facts["hook_pairs"] != probe_facts["hook_pairs"]:\n',
+        "    if False:\n",
+        [A2B + ".test_a_hooks_file_appearing_after_the_probe_refuses"],
+    ),
+    (
+        # The removal together with the absence test that reads its result (row 98 drops that test alone), so the copy
+        # keeps `.git/logs` and the round goes on: the reviewer reads `logs/HEAD`.
+        "3650 row 83: the .git/logs removal dropped",
+        H,
+        '\tif ! rm -rf -- "${TREE}/.git/logs" || [[ -e ${TREE}/.git/logs || -L ${TREE}/.git/logs ]]; then\n',
+        "\tif false; then\n",
+        [A12 + ".test_the_copy_holds_no_git_logs"],
+    ),
+    (
+        "3650 row 84: hooks.json dropped from _ANCESTOR_NAMES",
+        A,
+        '        "hooks.json",\n',
+        "",
+        [A2 + ".test_a_reviewer_name_above_the_workspace_refuses_before_probe"],
+    ),
+    # Rows 85-88, 102, 103 and 113 (cells 56 and 57): rows 85-88 kill on their subTest's directory removed and no shape
+    # refusal; rows 102 and 103 on a template `mktemp` call and its line replacing `TMP_ROOT`'s; row 113 on the
+    # checkout failure and the file removed.
+    (
+        "3650 row 85: the run directory's mode test dropped",
+        H,
+        '\t\t! MODE="$(find "${CANDIDATE}" -maxdepth 0 -perm 0700 -print)" || [[ ${MODE} != "${CANDIDATE}" ]] ||\n',
+        "",
+        [A12 + ".test_a_failed_or_foreign_run_directory_refuses_and_is_kept"],
+    ),
+    (
+        # `[[ -n $(…) ]]` keeps the emptiness test and ignores the `find`'s status.
+        "3650 row 86: the run directory's emptiness find status ignored",
+        H,
+        '\t\t! FIRST="$(find "${CANDIDATE}" -mindepth 1 -print -quit)" || [[ -n ${FIRST} ]]; then\n',
+        '\t\t[[ -n $(find "${CANDIDATE}" -mindepth 1 -print -quit) ]]; then\n',
+        [A12 + ".test_a_failed_or_foreign_run_directory_refuses_and_is_kept"],
+    ),
+    (
+        "3650 row 87: the ping scratch's mode test dropped",
+        P,
+        '\t! MODE="$(find "${CANDIDATE}" -maxdepth 0 -perm 0700 -print)" || [[ ${MODE} != "${CANDIDATE}" ]] ||\n',
+        "",
+        [A5 + ".test_a_foreign_ping_scratch_refuses_and_is_kept"],
+    ),
+    (
+        "3650 row 88: the ping scratch's emptiness find status ignored",
+        P,
+        '\t! FIRST="$(find "${CANDIDATE}" -mindepth 1 -print -quit)" || [[ -n ${FIRST} ]]; then\n',
+        '\t[[ -n $(find "${CANDIDATE}" -mindepth 1 -print -quit) ]]; then\n',
+        [A5 + ".test_a_foreign_ping_scratch_refuses_and_is_kept"],
+    ),
+    (
+        # An unset `USER` and a `HOME` normalising to `/` each give an empty token, which every name holds.
+        "3650 row 89: empty identity tokens not skipped",
+        A,
+        '    tokens = [user] if user else []\n    if home and home.startswith("/"):\n        normal = _normal(home)\n        if normal != "/":\n',
+        '    tokens = [user or ""]\n    if home and home.startswith("/"):\n        normal = _normal(home)\n        if True:\n',
+        [A13 + ".test_a_sibling_name_carrying_an_identity_token_is_left_out"],
+    ),
+    (
+        # Renderer step 1 (row 121 is the in-tree check's own).
+        "3650 row 90: leading slashes not collapsed",
+        A,
+        "    text = _normal(path)\n",
+        "    text = os.path.normpath(path)\n",
+        [A2 + ".test_refused_read_paths_are_rendered_and_redacted"],
+    ),
+    (
+        # Killed by cell 55's subTest with `USER` `user` beside the synthetic `Users` (the cell labels it `root`).
+        "3650 row 91: identity tested on rules above the two nearest levels",
+        A,
+        "            nearest=index >= len(parts) - _IDENTITY_LEVELS,\n",
+        "            nearest=True,\n",
+        [A13 + ".test_a_sibling_name_carrying_an_identity_token_is_left_out"],
+    ),
+    (
+        "3650 row 92: step 2's base tested as a bare string prefix",
+        A,
+        '    if path.startswith(base + "/"):\n        return path[len(base) + 1 :]\n',
+        '    if path.startswith(base):\n        return path[len(base) :].lstrip("/")\n',
+        [A2 + ".test_refused_read_paths_are_rendered_and_redacted"],
+    ),
+    (
+        # Declared darwin in NEEDS: its subTest skips where the synthetic root's volume is case-sensitive.
+        "3650 row 93: collisions tested with lexists",
+        A,
+        "        current = self.real\n        for component in components:\n",
+        '        return os.path.lexists("/".join([self.real, *components]))\n        current = self.real\n        for component in components:\n',
+        [A13 + ".test_a_colliding_rule_descends_exactly_one_level"],
+    ),
+    (
+        # The walk after the run only (the one before the probe keeps its refusal): an ancestor it cannot list is
+        # passed over and the walk goes on.
+        "3650 row 94: the post-run ancestor listing error swallowed",
+        A,
+        "    problem = _ancestor_problem(workspace)\n    if problem:\n        return _fail(problem)\n",
+        "    problem = _ancestor_problem(workspace, swallow=True)\n    if problem:\n        return _fail(problem)\n",
+        [A2 + ".test_a_name_appearing_above_the_workspace_mid_run_refuses"],
+        [
+            (
+                A,
+                "def _ancestor_problem(real: str) -> str:\n",
+                "def _ancestor_problem(real: str, swallow: bool = False) -> str:\n",
+            ),
+            (
+                A,
+                '        except OSError as error:\n            return (\n                f"unlistable chain level {_render(current, real)} above the workspace "\n',
+                '        except OSError as error:\n            if swallow:\n                continue\n            return (\n                f"unlistable chain level {_render(current, real)} above the workspace "\n',
+            ),
+        ],
+    ),
+    (
+        # Only lines of the measured shape are read; any other line of the family is passed over.
+        "3650 row 95: hooks lines not keyed as a family",
+        A,
+        "        if not _HOOKS_FAMILY.match(message):\n            continue\n        hooked = _HOOKS_SHAPE.fullmatch(message)\n        if hooked is None:\n",
+        "        hooked = _HOOKS_SHAPE.fullmatch(message)\n        if hooked is None:\n            continue\n        if hooked is None:\n",
+        [A2B + ".test_a_hooks_file_appearing_after_the_probe_refuses"],
+    ),
+    (
+        # At the event, after the run (the unjudged reads, a missing `Path` included) and in the post-stop scan.
+        "3650 row 96: the Outside check made a no-op",
+        A,
+        "        if _inside(real, self.workspace):\n            self.read_paths.append(real)\n",
+        "        if True:\n            self.read_paths.append(real)\n",
+        [A2 + ".test_a_completed_read_outside_the_workspace_refuses"],
+        [
+            (
+                A,
+                "    problem = _unjudged_problem(stream, workspace)\n",
+                '    problem = ""\n',
+            ),
+            (
+                A,
+                "                if not _inside(real, self.workspace):\n                    self.outside_reads.append(real)\n",
+                "                if False:\n                    self.outside_reads.append(real)\n",
+            ),
+        ],
+    ),
+    (
+        # The read's own `Path` compared, at the event, after the run and in the post-stop scan.
+        "3650 row 97: the Outside check compared without realpath",
+        A,
+        "        if _inside(real, self.workspace):\n",
+        "        if _inside(given, self.workspace):\n",
+        [A2 + ".test_a_completed_read_outside_the_workspace_refuses"],
+        [
+            (
+                A,
+                "        if not _inside(real, workspace):\n",
+                "        if not _inside(given, workspace):\n",
+            ),
+            (
+                A,
+                "                if not _inside(real, self.workspace):\n",
+                "                if not _inside(given, self.workspace):\n",
+            ),
+        ],
+    ),
+    (
+        "3650 row 98: the .git/logs absence check made a no-op",
+        H,
+        '\tif ! rm -rf -- "${TREE}/.git/logs" || [[ -e ${TREE}/.git/logs || -L ${TREE}/.git/logs ]]; then\n',
+        '\tif ! rm -rf -- "${TREE}/.git/logs"; then\n',
+        [A12 + ".test_the_copy_holds_no_git_logs"],
+    ),
+    (
+        "3650 row 99: an output-less DONE read skipped by the Outside check",
+        A,
+        "                self.asked_reads.append((given, None, step))\n            self.unjudged.append(given)\n",
+        "                self.asked_reads.append((given, None, step))\n                return True\n            self.unjudged.append(given)\n",
+        [A2 + ".test_a_completed_read_outside_the_workspace_refuses"],
+    ),
+    (
+        "3650 row 100: the Outside check applied to DONE reads only",
+        A,
+        '            if state != "ACTIVE":\n                self.unjudged.append(given)\n',
+        "            if False:\n                self.unjudged.append(given)\n",
+        [A2 + ".test_a_completed_read_outside_the_workspace_refuses"],
+    ),
+    (
+        # D4's capture (the Outside check only ever sees what D4 kept): `realpath` then resolves `""` and `src/x`
+        # against the adapter's working directory, the workspace, so they pass.
+        "3650 row 101: the usable-Path test accepting a non-absolute Path at capture",
+        A,
+        '        and value\n        and "\\0" not in value\n        and Path(value).is_absolute()\n',
+        '        and "\\0" not in value\n',
+        [A2 + ".test_a_completed_read_outside_the_workspace_refuses"],
+    ),
+    (
+        "3650 row 102: the run directory's TMP_ROOT failure made a no-op",
+        H,
+        "\tif ! TMP_ROOT=\"$(CDPATH='' cd -P /tmp && pwd -P)\" || [[ ${TMP_ROOT} != /* ]]; then\n",
+        "\tTMP_ROOT=\"$(CDPATH='' cd -P /tmp && pwd -P)\"\n\tif false; then\n",
+        [A12 + ".test_a_failed_or_foreign_run_directory_refuses_and_is_kept"],
+    ),
+    (
+        "3650 row 103: the ping scratch's TMP_ROOT failure made a no-op",
+        P,
+        "if ! TMP_ROOT=\"$(CDPATH='' cd -P /tmp && pwd -P)\" || [[ ${TMP_ROOT} != /* ]]; then\n",
+        "TMP_ROOT=\"$(CDPATH='' cd -P /tmp && pwd -P)\"\nif false; then\n",
+        [A5 + ".test_a_foreign_ping_scratch_refuses_and_is_kept"],
+    ),
+    (
+        "3650 row 104: the inside-checkout refusal made a no-op",
+        H,
+        '\tif _re_under "${TREE_RUN}" "${REPO}"; then\n',
+        "\tif false; then\n",
+        [A12 + ".test_a_failed_or_foreign_run_directory_refuses_and_is_kept"],
+    ),
+    (
+        # The walk before the probe lists the nearest ancestor alone; the walk after the run is whole, so the row kills
+        # on the stub having run (that walk then refuses, exit 4, not 1).
+        "3650 row 105: the pre-probe ancestor walk stopping after the nearest ancestor",
+        A,
+        "    problem = _ancestor_problem(workspace)\n    if problem:\n        return _fail(problem, 1)\n",
+        "    problem = _ancestor_problem(workspace, nearest_only=True)\n    if problem:\n        return _fail(problem, 1)\n",
+        [A2 + ".test_a_reviewer_name_above_the_workspace_refuses_before_probe"],
+        [
+            (
+                A,
+                "def _ancestor_problem(real: str) -> str:\n",
+                "def _ancestor_problem(real: str, nearest_only: bool = False) -> str:\n",
+            ),
+            (
+                A,
+                '    while current != "/":\n',
+                '    while current != "/" and not (nearest_only and current != real):\n',
+            ),
+        ],
+    ),
+    (
+        # The walk after the run lists the nearest ancestor alone; the walk before the probe is whole.
+        "3650 row 106: the post-run ancestor walk stopping after the nearest ancestor",
+        A,
+        "    problem = _ancestor_problem(workspace)\n    if problem:\n        return _fail(problem)\n",
+        "    problem = _ancestor_problem(workspace, nearest_only=True)\n    if problem:\n        return _fail(problem)\n",
+        [A2 + ".test_a_name_appearing_above_the_workspace_mid_run_refuses"],
+        [
+            (
+                A,
+                "def _ancestor_problem(real: str) -> str:\n",
+                "def _ancestor_problem(real: str, nearest_only: bool = False) -> str:\n",
+            ),
+            (
+                A,
+                '    while current != "/":\n',
+                '    while current != "/" and not (nearest_only and current != real):\n',
+            ),
+        ],
+    ),
+    (
+        "3650 row 107: renderer step 3 applied to the whole posture echo",
+        A,
+        "    echo = _escape(logged[:kept] + _redact(logged[kept:120], tokens))[:_RENDER_CUT]\n",
+        "    echo = _escape(_redact(logged[:120], tokens))[:_RENDER_CUT]\n",
+        [A2 + ".test_the_posture_refusal_names_the_computed_list"],
+    ),
+    (
+        "3650 row 108: the protected-plan check comparing the exact spelling",
+        H,
+        'if unicodedata.normalize("NFD", first).casefold() in names:\n',
+        "if first in names:\n",
+        [A7 + ".test_a_plan_under_a_protected_root_name_refuses"],
+    ),
+    (
+        # The pattern's case and the full case folding's fallback both made case-sensitive.
+        "3650 row 109: identity tokens redacted case-sensitively",
+        A,
+        "            re.IGNORECASE,\n",
+        "            0,\n",
+        [A2 + ".test_refused_read_paths_are_rendered_and_redacted"],
+        [
+            (
+                A,
+                '        unicodedata.normalize("NFC", token).casefold() for token in tokens if token\n',
+                '        unicodedata.normalize("NFC", token) for token in tokens if token\n',
+            ),
+            (
+                A,
+                '        rest = unicodedata.normalize("NFC", replaced.replace(_REDACTED, "/")).casefold()\n',
+                '        rest = unicodedata.normalize("NFC", replaced.replace(_REDACTED, "/"))\n',
+            ),
+        ],
+    ),
+    (
+        "3650 row 110: the Outside check run after the plan-read check",
+        A,
+        (
+            "    problem = _unjudged_problem(stream, workspace)\n    if problem:\n        return _fail(problem)\n"
+            "    if (\n        args.plan is not None\n"
+            "        and os.path.realpath(Path(workspace) / args.plan) not in stream.read_paths\n    ):\n"
+            "        return _fail(\n"
+            '            f"the reviewer never completed a read of the bound plan {_render(args.plan)}; a verdict on it rests on "\n'
+            '            "nothing read"\n        )\n'
+        ),
+        (
+            "    if (\n        args.plan is not None\n"
+            "        and os.path.realpath(Path(workspace) / args.plan) not in stream.read_paths\n    ):\n"
+            "        return _fail(\n"
+            '            f"the reviewer never completed a read of the bound plan {_render(args.plan)}; a verdict on it rests on "\n'
+            '            "nothing read"\n        )\n'
+            "    problem = _unjudged_problem(stream, workspace)\n    if problem:\n        return _fail(problem)\n"
+        ),
+        [A2 + ".test_a_completed_read_outside_the_workspace_refuses"],
+    ),
+    (
+        # Left to the post-run check (an inside read is still recorded for the plan-read check): the row kills on the
+        # `denied_actions` reason replacing the Outside one.
+        "3650 row 111: the read branch's Outside stop dropped",
+        A,
+        "                    return self._completed(given)\n",
+        (
+            "                    if _inside(os.path.realpath(given), self.workspace):\n"
+            "                        self.read_paths.append(os.path.realpath(given))\n"
+        ),
+        [A2 + ".test_a_completed_read_outside_the_workspace_refuses"],
+    ),
+    (
+        "3650 row 112: COMPLETED OUTSIDE READ lines not printed",
+        A,
+        "        for path in stream.outside_reads\n",
+        "        for path in stream.outside_reads[:0]\n",
+        [A2 + ".test_a_completed_read_outside_the_workspace_refuses"],
+    ),
+    (
+        "3650 row 113: the run directory's -d test dropped",
+        H,
+        "^unleashed-review\\.[A-Za-z0-9]{8}$ && -d ${CANDIDATE} && ",
+        "^unleashed-review\\.[A-Za-z0-9]{8}$ && ",
+        [A12 + ".test_a_failed_or_foreign_run_directory_refuses_and_is_kept"],
+    ),
+    (
+        "3650 row 114: the hooks-line echo not rendered",
+        A,
+        "unrecognised hooks line '{_echo(message)}'",
+        "unrecognised hooks line '{message}'",
+        [A2B + ".test_a_hooks_file_appearing_after_the_probe_refuses"],
+    ),
+    (
+        # No line after the stop parsed: the row kills on the second path's line missing.
+        "3650 row 115: the post-stop scan dropped",
+        A,
+        "        self._scan_after_stop(descriptor, left, total)\n",
+        "",
+        [A2 + ".test_a_completed_read_outside_the_workspace_refuses"],
+    ),
+    (
+        "3650 row 116: the post-stop scan not naming a denied tool's unrefused or unended step",
+        A,
+        "            if not _refused_by_rule(name, state, info):\n",
+        "            if False:\n",
+        [A2 + ".test_a_completed_read_outside_the_workspace_refuses"],
+        [(A, "        self.unrefused.extend(\n", "        list(\n")],
+    ),
+    (
+        # The rule's whole path tested at a chain level, and a descended child's.
+        "3650 row 117: identity tested on the whole rule path",
+        A,
+        "            if nearest and _identity_bearing(name, self.user, self.home):\n",
+        "            if nearest and _identity_bearing(path, self.user, self.home):\n",
+        [A13 + ".test_a_sibling_name_carrying_an_identity_token_is_left_out"],
+        [
+            (
+                A,
+                '                f"{components[-1]}/{child}", self.user, self.home\n',
+                "                _child(path, child), self.user, self.home\n",
+            )
+        ],
+    ),
+    (
+        "3650 row 118: an identity-bearing collision descended, its children tested by basename alone",
+        A,
+        "            if nearest and _identity_bearing(name, self.user, self.home):\n",
+        (
+            "            if (\n                nearest\n                and _identity_bearing(name, self.user, self.home)\n"
+            "                and not self.collides([*components, name])\n            ):\n"
+        ),
+        [A13 + ".test_a_sibling_name_carrying_an_identity_token_is_left_out"],
+        [
+            (
+                A,
+                '                f"{components[-1]}/{child}", self.user, self.home\n',
+                "                child, self.user, self.home\n",
+            )
+        ],
+    ),
+    (
+        "3650 row 119: HOME's basename and ~ base taken unnormalised",
+        A,
+        "        normal = _normal(home)\n",
+        "        normal = home\n",
+        [
+            A13 + ".test_a_sibling_name_carrying_an_identity_token_is_left_out",
+            A2 + ".test_refused_read_paths_are_rendered_and_redacted",
+        ],
+        [
+            (
+                A,
+                '    homes = [_normal(home), os.path.realpath(home)] if home.startswith("/") else []\n',
+                '    homes = [home, os.path.realpath(home)] if home.startswith("/") else []\n',
+            )
+        ],
+    ),
+    (
+        "3650 row 120: the first difference measured against form A alone",
+        A,
+        "    closer = max(range(len(forms)), key=lambda which: (shared[which], which))\n",
+        "    closer = 0\n",
+        [A2 + ".test_the_posture_refusal_names_the_computed_list"],
+    ),
+    (
+        "3650 row 121: the in-tree check's leading slashes not collapsed",
+        A,
+        "        path = _normal(resolved)\n",
+        "        path = os.path.normpath(resolved)\n",
+        [A2 + ".test_a_rule_refused_read_of_an_existing_tree_file_refuses"],
+    ),
+    (
+        "3650 row 122: the empty-workspace guard dropped",
+        A,
+        '    return bool(ws) and (p == ws or p.startswith(ws + "/"))\n',
+        '    return p == ws or p.startswith(ws + "/")\n',
+        [A2 + ".test_a_completed_read_outside_the_workspace_refuses"],
+    ),
 ]
 
 # ROWS SOME PLATFORMS CANNOT KILL (PR #127 review): where a row's code never runs its cells pass, and it would read as a
@@ -3149,6 +3579,9 @@ NEEDS: dict[str, str] = {
             # cell 46's `/tmp` subTest skips while its cell runs, so the baseline would not report the row NOT RUN).
             "3650 row 42: the resolved path taken from the quoted spelling",
             "3650 row 55: the plan's Path compared without realpath",
+            # Row 93: its subTest (lowercase `users/x` and `library/y`) skips where the synthetic root's volume is
+            # case-sensitive while its cell runs, so the baseline would not report the row NOT RUN.
+            "3650 row 93: collisions tested with lexists",
         ),
         "darwin",
     ),

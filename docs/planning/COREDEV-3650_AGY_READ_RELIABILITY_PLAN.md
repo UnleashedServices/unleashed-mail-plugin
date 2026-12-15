@@ -1886,6 +1886,137 @@ COREDEV-3644, COREDEV-3648 and COREDEV-3649 stay open and are not absorbed.
     `test_doc_gates` 65, OK. No test changed. The logs are kept outside the repository.
   - The manifest moved 23 of the table's records by line (the `A6` line above them), each the same path and digest;
     none is new, so it holds 685; `--check` and the scan exit 0.
+- **M2h, new rows 82–122** (§3 item 6, §4 V2–V3; `scripts/tests/mutate_antigravity_arm.py` only). The table ran under
+  the default `python3`, 3.14.2. The table now holds 378 rows.
+  - Written after row 81 and named the same way. Row 93 is declared `darwin` in `NEEDS`, the last row the notes
+    declare. Comments carry the notes' kill reasons for rows 85–88, 101–103, 105, 111, 113 and 115.
+  - Re-expressed on M2's code (no row's target, cells or count changed):
+    - Hooks and ancestor names:
+      - row 82 makes the hooks-pairs comparison false;
+      - row 84 drops `"hooks.json"` from `_ANCESTOR_NAMES`;
+      - row 95 reads only lines of the measured shape and passes over every other line of the family;
+      - row 114 echoes the line raw in place of `_echo`.
+    - The `.git/logs` removal:
+      - row 83 makes the whole removal block false: the removal goes, and with it the absence test that reads its
+        result, which the module docstring allows;
+      - row 98 drops the absence test alone.
+    - The run directory and the ping scratch:
+      - rows 85 and 87 drop the `MODE` line of the shape check (harness, preflight);
+      - rows 86 and 88 replace the emptiness `find`'s checked status with `[[ -n $(find …) ]]`;
+      - rows 102 and 103 run the `TMP_ROOT` line unchecked;
+      - row 104 makes `_re_under` false;
+      - row 113 drops the harness's `-d` term.
+    - The read-deny list and identity:
+      - row 89 keeps empty tokens: an unset `USER` gives `""`, and so does a `HOME` normalising to `/`;
+      - row 91 passes `nearest=True` at every level;
+      - row 93 makes `collides` return `os.path.lexists` of the re-rooted path;
+      - row 117 tests the rule's whole path, both at a level and for a descended child;
+      - row 118 tests identity only on a non-colliding name, and a descended child by its basename;
+      - row 119 takes `HOME` unnormalised, both for the basename and for the `~` base.
+    - The renderer:
+      - row 90 uses `normpath` without the slash collapse in `_render`'s step 1;
+      - row 92 makes `_beneath` a bare prefix test;
+      - row 107 redacts the whole posture echo;
+      - row 109 makes three sites case-sensitive: the pattern's flag and both case folds;
+      - row 120 sets `closer = 0`;
+      - row 121 uses `normpath` without the collapse in `_in_tree_problem`.
+    - The ancestor walks:
+      - rows 94, 105 and 106 add a keyword to `_ancestor_problem` and pass it at one call only. Row 94's
+        `swallow=True` (the post-run call) makes `continue` past an unlistable ancestor. `nearest_only=True`
+        stops the walk after the nearest ancestor: before the probe for row 105, after the run for row 106.
+    - The Outside check:
+      - row 96 makes it a no-op at all three sites: the event, the post-run `_unjudged_problem` call (now `""`) and the
+        post-stop scan;
+      - row 97 compares the read's own `Path` at the same three sites;
+      - row 99 returns before an output-less `DONE` read is recorded unjudged;
+      - row 100 makes the non-`ACTIVE` test false;
+      - row 101 drops `_usable_path`'s `value` and `is_absolute()` terms;
+      - row 110 moves the `_unjudged_problem` block after the plan-read check;
+      - row 111 records an inside read for the plan-read check in place of `_completed`, and leaves every read to
+        the post-run check;
+      - row 112 makes the `COMPLETED OUTSIDE READ` comprehension iterate `outside_reads[:0]`;
+      - row 115 drops the `_scan_after_stop` call;
+      - row 116 drops both the unrefused-step and the never-ended naming;
+      - row 122 drops `bool(ws) and`.
+    - Row 108 compares the plan's first component exactly.
+  - Row 91 and cell 55's labels: the table cites `55 (user)`, but row 91 is killed by the subTest the cell labels
+    `root`. That subTest is the one the cell's text describes as "`USER` `user` beside the synthetic `Users`, which
+    stays a rule". The subTest the cell labels `user` names its siblings with the fixture `USER`. No level above the
+    two nearest holds that `USER`, so under row 91 that subTest stays green. No test changed.
+  - Static anchor pass: 378 and 78 rows, every count 1.
+  - Per row (§4 V3), as in M2f and M2g. Each row ran alone, in a scratch copy made with `git archive HEAD` plus the
+    working table:
+    - `bash -n` or `py_compile`: rc 0.
+    - Each named cell ran alone through the `.diag`-recording wrapper. Every one of the 42 cell runs exited 1 on
+      `FAIL` entries (no `ERROR`), each named subTest on its own.
+    - No recorded `.diag` held `Traceback`, and no output held `ENVIRONMENT:`.
+    - All 41 restorations matched their SHA-256.
+    - Up to 7 s a row; nothing was left under `/private/tmp`.
+
+    | Row | Named cells: FAIL (short) |
+    | --- | --- |
+    | 82 | cell 58 (`from 2`): `4 != 0` (the round passed) |
+    | 83 | cell 59 (`read`): `the reviewer read the copy's .git/logs/HEAD`; also `kept` |
+    | 84 | cell 52 (`hooks.json`): `the CLI ran` |
+    | 85 | cell 56 (`mode`): no shape refusal (the round reached the missing snapshot) |
+    | 86 | cell 56 (`find-fails`): no shape refusal |
+    | 87 | cell 57 (`mode`): `1 != 0` (the ping ran) |
+    | 88 | cell 57 (`find-fails`): `1 != 0` |
+    | 89 | cell 55 (`unset`): `Lists differ` (the siblings at the two nearest levels left out) |
+    | 90 | cell 38 (`//`): `//private/tmp/…/x` shown for `./x` |
+    | 91 | cell 55 (`root`, the `USER` `user` subTest): the synthetic `Users` not among the rules |
+    | 92 | cell 38 (`<home>-other`): `~/-other/x` shown for the sibling's own path |
+    | 93 | cell 15 (`users/x and library/y`): refused, `the reviewed tree holds ./Users` |
+    | 94 | cell 54 (`0o111`): `4 != 0` |
+    | 95 | cell 58 (`files`): `4 != 0` |
+    | 96 | cell 60: the 13 subTests other than the positive control (`4 != 0`, or the Outside reason missing) |
+    | 97 | cell 60 (`symlink`): `4 != 0`; the positive control too (`0 != 4`: its `/tmp` spelling is outside) |
+    | 98 | cell 59 (`kept`): no `.git/logs` line (the round reached the missing snapshot) |
+    | 99 | cell 60 (`output absent`, `output ""`): `4 != 0`; `--plan` too (the plan-read reason) |
+    | 100 | cell 60 (`COMPLETED`): `4 != 0` |
+    | 101 | cell 60 (`Path ""`, `Path "src/x"`): `4 != 0` |
+    | 102 | cell 56 (`tmproot-fails`): no `TMP_ROOT` line; `mktemp`'s own error on `/unleashed-review.<x>` |
+    | 103 | cell 57 (`tmproot-fails`): no `TMP_ROOT` line; `mktemp`'s own error on `/unleashed-preflight.<x>` |
+    | 104 | cell 56 (`inside-checkout`): no inside-checkout line (the round reached the missing snapshot) |
+    | 105 | cell 52 (`grandparent`): `the CLI ran` |
+    | 106 | cell 54 (`grandparent`): `4 != 0` |
+    | 107 | cell 32 (`env`): the computed form's first 120 characters not in the echo |
+    | 108 | cell 28 (`.VSCODE`): `1 != 4` (the round ran, refused later by the plan-read check) |
+    | 109 | cell 38 (`upper-cased`): the upper-cased fixture `USER` shown |
+    | 110 | cell 60 (`--plan`): the plan-read reason in place of the Outside one |
+    | 111 | cell 60 (`stop`): `headless mode denied` in place of the Outside reason; also `stop-command`, `probe` |
+    | 112 | cell 60 (`stop`): `Lists differ` (no `COMPLETED OUTSIDE READ` line) |
+    | 113 | cell 56 (`file`): no shape refusal, `could not create the private review checkout` |
+    | 114 | cell 58 (`files`): `<redacted>` not in the `FAILED` line |
+    | 115 | cell 60 (`stop`): the second path's line missing; also `stop-command` (`2 != 0`) |
+    | 116 | cell 60 (`stop-command`): `2 != 0` (no `UNREFUSED TOOL AFTER STOP` line) |
+    | 117 | cell 55 (`prefix`): `Lists differ` (the siblings left out) |
+    | 118 | cell 55 (`descended`): a rule beneath the identity-bearing sibling |
+    | 119 | cell 55 (`slash`): `Lists differ`; cell 38 (`slash`): the home basename shown |
+    | 120 | cell 32 (`v2true`): `first difference at byte 2305` missing |
+    | 121 | cell 53 (`//`): `4 != 0` |
+    | 122 | cell 60 (`probe`): the model-turn refusal in place of the Outside one |
+
+  - "Directory removed", seen directly for rows 85–88 and 113. A second run through M2g's recording wrapper, extended
+    to record the printed path too, found the named subTest's planted entry removed by its own run in each row: rows 85
+    and 87 `mode`; rows 86 and 88 `find-fails`; row 113 the `file`. Every other planted entry was kept.
+  - Then the table ran by name in the worktree, the 41 rows in one invocation, after cell 43 alone (OK):
+    - the baseline was green (13 cell ids, 0 skipped), and each row printed `RED (killed)`;
+    - `survivors/broken/not run: 0 of 41`, exit 0, 168 s;
+    - the adapter's, the harness's, the preflight's and the table's SHA-256 were unchanged after it, and nothing was
+      left under `/private/tmp`.
+  - `trunk check --no-fix` then asked for three implicit string concatenations to be parenthesised (rows 110, 111
+    and 118) and for one tuple to be split. That was formatting only: the imported `MUTANTS` and `NEEDS` equal those
+    run, and the static pass again gives every count 1. After it, trunk reports no issues.
+  - The table parses under `/usr/bin/python3` 3.9.6 (`feature_version=(3, 9)`). `test_mutation_platform` ran
+    10 tests, OK; `test_python39_floor` ran 26, OK. No test changed. The logs are kept outside the repository.
+  - §4 V2 for these rows:
+    - cell 15 (red at e8f47a7 for an absent function) is shown red for its own reason under row 93;
+    - cell 55 (also an absent function) under rows 89, 91, 117, 118 and 119;
+    - cell 60's `--plan` subTest (no option at e8f47a7) under rows 96, 99 and 110.
+    - The "green, row" cells were all rows 1–40's.
+  - `test_doc_gates` ran 65 tests, OK. The manifest is unchanged: the new rows follow every one of the table's
+    records, and the plan carries none. It holds 685; `--check` and the scan exit 0.
 
 ## Files Changed
 
