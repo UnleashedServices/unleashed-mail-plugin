@@ -1235,7 +1235,7 @@ COREDEV-3644, COREDEV-3648 and COREDEV-3649 stay open and are not absorbed.
 - [x] M1: §5 item 2's gate check; §3 item 5's fixtures, the `post-staging` row's edit, and the 62 cells, as §4 V1
       states.
 - [x] M2: implementation (§3 items 0–4 and 6); §4 V2, V3.
-- [ ] M3: docs, version 2.8.39 and the callers manifest (§3 items 7–9); §4 V4, V5.
+- [x] M3: docs, version 2.8.39 and the callers manifest (§3 items 7–9); §4 V4, V5.
 - [ ] M4: §4 V7 (V7b before V7c).
 - [ ] M5: §7's tickets; §4 V6; §5 items 3–4.
 
@@ -2140,6 +2140,59 @@ COREDEV-3644, COREDEV-3648 and COREDEV-3649 stay open and are not absorbed.
     instead (COREDEV-3678).
   - The M2 security check's seven LOW findings are filed as COREDEV-3677.
   - Milestone M2 is done.
+
+### 2026-12-15 (M3)
+
+- **Commits.** `9ec3467` (§3 item 7), `d8c7761` and `2c44343` (its review fixes), `c86132c` (§3 item 8), `7663055`
+  and `ce9dbee` (its review fixes). Plugin version 2.8.39.
+- **Item 7.** `skills/gemini-review/SKILL.md` had 16 lines edited in place and is still 482 lines.
+  `AGENT_CONTRACTS.md` had 3 lines edited (121, 132, 138) and is still 671 lines. The new text names no model id
+  or label and has no launch-shaped code span. A7d (`A7dTheGuardNoteIsNotCountedTowardTheFloor`) ran 3 tests, OK,
+  including `test_the_task_needs_the_same_bytes_with_and_without_the_note`. Item 7 asks for that result in the M2
+  entry; it is recorded here because the docs were written after M2 closed.
+- **Item 8.** The red step was reproduced on a `git archive` export of `e8f47a7` with only `plugin.json` set to
+  2.8.39. `VERSION_SYNC_ENFORCE=strict bash scripts/validate-version-sync.sh` exited 1 and named four problems: the
+  README H1, the newest README `###` entry, `marketplace.json` and the CHANGELOG entry. It named neither
+  `plugin.json` nor the counts line. At `ce9dbee` the same validator exits 0, reporting 2.8.39 in all five places and
+  counts 21/21/0/1.
+- **Reviews.** Items 7 and 8 each had two review rounds: a fidelity reviewer and a spec reviewer for the docs, and a
+  release-note reviewer for the version.
+  - Docs: round 1 found 8 P1/P2, round 2 found 2. Release notes: round 1 found 3, round 2 found 1.
+  - Every P1/P2 was fixed in the commits above.
+  - The P3 notes are COREDEV-3686.
+- **Item 9.** No file in those commits carries a record. The generator rewrote the manifest byte-identical (685
+  records). This entry adds one record, 686 in all: plan line 2148, the "Item 7" bullet above. It names the skill's
+  file path in prose and runs nothing; it was read and confirmed as prose. `--check` and the scan exit 0.
+- **V4**, at `ce9dbee`, with `CLAUDE_CONFIG_DIR` and `BASH_ENV` unset, `PYTHONDONTWRITEBYTECODE=1` and Python
+  3.14.2. SIGINT was at its default.
+  - `python3 -m unittest discover -s scripts/tests` ran 2010 tests: `OK (skipped=1)`, exit 0, 25 min 3 s wall.
+    There was no `ENVIRONMENT:` line, and the one `BrokenPipeError` trace is the fixture child's, as in M1d and M2.
+  - Skips: `test_antigravity_arm` skips nothing at `e8f47a7` (292 tests) and nothing at `ce9dbee` (349 tests).
+  - The text gates ran on their own, in M2's form (`discover -s scripts/tests -p <file>.py`):
+    - `test_doc_gates` 65 OK;
+    - `test_transcript_path_inventory` 19 OK;
+    - `test_agy_recipe_gate` 7 OK.
+  - In the dotted-module form, the last two pass. `test_doc_gates` stops on an `ImportError` from its bare sibling
+    import at line 10, before any check runs. That line predates this work (COREDEV-3685).
+  - Time: by M1's method, the darwin-suite step projects to about 31.7 minutes and the job to about 32.9, under the
+    45-minute cap. The cap is unchanged.
+  - Linux is CI's `validate` job on the draft PR, read before the PR is marked ready.
+- **V5.** The `CLAUDE.md` list ran in order. Every item exits 0 except shellcheck:
+  - assembly; hooks; version sync; `test-hooks.sh` 343 passed; the MCP suite 277 OK;
+  - the scripts suite, as V4;
+  - the plan-citation self-test and lint;
+  - `git diff --check` against the merge base;
+  - the manifest regeneration with `git diff --exit-code`.
+
+  `trunk check --index --no-fix --filter=-markdown-link-check` exits 0 with no new issues.
+
+  Shellcheck exits 1 on one warning, SC2337 at `scripts/review/linux-primitive-probe.sh:127` (`getfacl … | grep -q`
+  under `pipefail`). That file is unchanged since `cdacef1` and outside §3's file list. The local shellcheck 0.12.0
+  reports the same warning on the `e8f47a7` export, and CI's shellcheck step passed at `e8f47a7` (run 48162299804).
+  It is not fixed here (COREDEV-3684).
+- **After the checks.** `git status` was clean and nothing was left under `/private/tmp/unleashed-review.*`. The
+  SHA-256 values of the adapter, the harness, the preflight and both tables were unchanged.
+- Milestone M3 is done. M4 (V7, live) is next.
 
 ## Files Changed
 
