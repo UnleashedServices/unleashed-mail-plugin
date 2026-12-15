@@ -2018,6 +2018,108 @@ COREDEV-3644, COREDEV-3648 and COREDEV-3649 stay open and are not absorbed.
   - `test_doc_gates` ran 65 tests, OK. The manifest is unchanged: the new rows follow every one of the table's
     records, and the plan carries none. It holds 685; `--check` and the scan exit 0.
 
+### 2026-12-15 (M2)
+
+- **M2i, the rows closed** (§4 V2; V3's static pass and headroom). No row was added and no code, test or table
+  changed; this entry is the only edit. Everything ran from the worktree root with `CLAUDE_CONFIG_DIR` unset, under the
+  default `python3`, 3.14.2.
+  - Static anchor pass over the final tables (M2e's counting script: both tables imported, each extra edit applied in
+    turn as `_run_one` does): `mutate_antigravity_arm.py` 378 rows (378 anchors, 31 extra edits) and
+    `mutate_gemini_cli_arm.py` 78 rows (78 anchors, 1 extra edit), every count 1. Its output:
+    `mutate_antigravity_arm: 378 rows`, `mutate_gemini_cli_arm: 78 rows`, `rows not at 1: 0`.
+  - Headroom (V3): cell 43 alone (`python3 -m unittest`), OK, 1.8 s. Its `.diag` line reads
+    `GEMINI ARM READ DENIES 67 rules, 2311 bytes, 16% of the log line's room`, under 60%; `setUpModule` printed
+    `READ DENIES 66 rules, 2196 bytes, 15% of the 14000-byte budget (1 uncovered)`. The whole tables were not run here:
+    they are V3's next step, with cell 43 alone again before each.
+  - §4 V2's record.
+    - Inventory: the 62 cells, each alone through a runner that records every subTest's description and outcome (the
+      test module unchanged): 62 OK, none skipped, 202 s; 118 subTests in 28 cells, and 34 cells with none.
+    - Rows seen: every `FAIL` header in M2e–M2h's per-row cell logs (the 17 changed existing rows and the 122 new
+      ones; the `kept` re-runs left out), keyed by cell and subTest. None is an `ERROR` entry. Each new row was seen
+      reddening every cell its Cells column names; row 59's are A10's two existing kill cells (M2g).
+    - In the table, a number is a new row and a line (`:921`) an existing row cited at e8f47a7 (M2e). Rows naming a
+      whole class (A7's `:1324`, A4's `:1299`, and the fallback table's G4a and G7 rows) cover some of these cells
+      but were not run per row, so they are not counted.
+
+    | Cell | Rows seen reddening it (by subTest where it has them) |
+    | --- | --- |
+    | 1 | 1, 2 |
+    | 2 | `.unleashed-review` 3; `.UNLEASHED-REVIEW` 3 |
+    | 3 | 4 |
+    | 4 | 1 |
+    | 5 | 1 |
+    | 6 | 5 |
+    | 7 | `.unleashed-review` 3; `.UNLEASHED-REVIEW` 3 |
+    | 8 | 6, 7 |
+    | 9 | 7, 8 |
+    | 10 | 9 |
+    | 11 | 10, 66 |
+    | 12 | 11, 12, 13, 15 |
+    | 13 | 14 |
+    | 14 | `ancestor` 22; `symlink` 22; `into` 22 |
+    | 15 | `bin/x and Library/y` 16, 17; `users/x and library/y` 93 |
+    | 16 | `bin/ls/x` 18; `Users/x` 68 |
+    | 17 | `file` 19; `unlistable` 63 |
+    | 18 | 21 |
+    | 19 | `14000 bytes` 24; `14001 bytes` 23 |
+    | 20 | 23 |
+    | 21 | `\x0a` 25; ` ` 25; `\x85` 25 |
+    | 22 | 20 |
+    | 23 | `:921`, `:928`, `:935`, 26 |
+    | 24 | `A` 27; `B` `:1284`, 27 |
+    | 25 | 28, 62 |
+    | 26 | 29 |
+    | 27 | 30 |
+    | 28 | `.vscode` 31; `.VSCODE` 31, 108 |
+    | 29 | 32 |
+    | 30 | 33 |
+    | 31 | 34 |
+    | 32 | `base` 35; `env` 35, 107; `v2true` 35, 120 |
+    | 33 | `1.5.27` 36, 40; `1.5.30` 36, 37, 40 |
+    | 34 | 38 |
+    | 35 | 39 |
+    | 36 | `resolved` 41; `/tmp` 41, 42 |
+    | 37 | `no output key` 43; `output ""` 43 |
+    | 38 | `in-tree` 58; `home` 45; `//` 44, 58, 90; `..` 44, 58; `$USER` 46; `@` 47; `upper-cased` 46, 109; `firmlink` 46; `<home>-other` 46, 92; `slash` 46, 119 |
+    | 39 | 48 |
+    | 40 | 49 |
+    | 41 | 50 |
+    | 42 | 51 |
+    | 43 | 52 |
+    | 44 | 53 |
+    | 45 | 54 |
+    | 46 | `real` none (positive control); `/tmp` 55 |
+    | 47 | `refused` 56; `output absent` 56; `output null` 56; `output ""` 56 |
+    | 48 | 57 |
+    | 49 | 53, 54 |
+    | 50 | `.env` 60; `.netrc` 60 |
+    | 51 | `.ENV` 61; `.Netrc` 61 |
+    | 52 | `AGENTS.md` 64, 65; `GEMINI.md` 64, 65; `claude.MD` 64, 65; `.agents` 64; `.Agent` 64, 65; `_agents` 64; `_AGENT` 64, 65; `.gemini` 64; `.antigravity` 64; `.AntigravityCLI` 64, 65; `hooks.json` 64, 84; `MCP_CONFIG.json` 64, 65; `.env` 64; `.ENV.local` 64, 65; `.git` 64; `grandparent` 64, 65, 105 |
+    | 53 | `present` 67; `//` 67, 121; `absent` none (positive control); `.env` none (positive control) |
+    | 54 | `parent` 70; `grandparent` 70, 106; `0o111` 70, 94 |
+    | 55 | `at` 69; `user` 69; `home` 69; `unset` 89; `root` 91; `prefix` 117; `descended` 69, 118; `slash` 69, 119 |
+    | 56 | `fail` 73; `empty` 71; `tmproot-fails` 102; `inside-checkout` 104; `foreign` 71, 72; `dotdot` 71, 72, 76; `leaf` 71, 72, 77; `sibling` 71, 72, 78; `mode` 71, 72, 85; `find-fails` 71, 72, 78, 86; `file` 71, 72, 113 |
+    | 57 | `foreign` 74, 75; `dotdot` 74, 75, 79; `leaf` 74, 75, 80; `sibling` 74, 75, 81; `mode` 74, 75, 87; `find-fails` 74, 75, 81, 88; `tmproot-fails` 103 |
+    | 58 | `from 2` 82; `files` 95, 114 |
+    | 59 | `read` 83; `kept` 83, 98 |
+    | 60 | `home` 96; `symlink` 96, 97; `output absent` 96, 99; `output ""` 96, 99; `COMPLETED` 96, 100; `no Path` 96; `Path ""` 96, 101; `Path "src/x"` 96, 101; `Path 5` 96; `--plan` 96, 99, 110; `stop` 96, 111, 112, 115; `stop-command` 96, 111, 115, 116; `probe` 96, 111, 122; `positive control` 97 (needs none) |
+    | 61 | 7, 8 |
+    | 62 | 7, 8 |
+
+    - Positive controls, needing no row: cell 46 `real`, cell 53 `absent` and `.env`, and cell 60 `positive control`.
+      Row 97 also reddens the last, since under it the control's `/tmp` spelling reads as outside (M2h).
+    - Findings: none. Every one of the 62 cells, and every subTest but those four, has at least one row seen
+      reddening it.
+    - V2's four items held by inspection (the shape check's `-O`, the preflight's trap-before-`mktemp` order, §2.5's
+      post-stop drain, the ping scratch's `-d` term) are named in M2d's bullets above.
+  - `python3 -m unittest scripts.tests.test_antigravity_arm scripts.tests.test_gemini_cli_arm
+    scripts.tests.test_mutation_platform`: 445 tests, OK, 619 s wall, no `ENVIRONMENT:` line. Its one
+    `BrokenPipeError` trace is a fixture child's, as in M2d's run. The adapter's, the harness's, the preflight's and
+    both tables' SHA-256 were unchanged after it, and nothing was left under `/private/tmp`.
+  - `trunk check --no-fix` on both tables and this plan: no issues. The manifest is unchanged at 685 records (this
+    entry adds none; the generator rewrote it byte-identical); `--check` and the scan exit 0, before and after it.
+  - Milestone M2 stays open: V3's whole-table runs are its remaining step.
+
 ## Files Changed
 
 Every file §3 items 1–9 name, and this plan; `.github/workflows/plugin-ci.yml` and `scripts/tests/test_python39_floor.py` only if §4 V4 raises a cap.
