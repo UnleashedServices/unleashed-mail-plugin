@@ -288,7 +288,7 @@ It never passes `--disable-slash-commands` (that turns plan mode off), `--add-di
 <!-- prettier-ignore -->
 1. **Smoke-test:** `bash "${CLAUDE_PLUGIN_ROOT}/scripts/review/preflight-gemini.sh"` → it pings the model the gate will run and prints `gemini preflight: healthy` when that model answered `pong`. If it reports unavailable, its line names the model and the reason; re-login interactively (in a scratch directory) if it is an auth failure.
 2. **Check the model the GATE will use:** the harness's `DEFAULT_MODEL` (on the owner-selected fallback, `FALLBACK_MODEL` or the sixth-operand override); the round records it and its backend in `<transcript>.model` and on its `BACKEND=`/`MODEL=` summary line — read either.
-3. **Write the task** to a PER-ROUND workspace prompt file (`.agy-prompt-${TICKET}r${ROUND}.md`) with all context, citing each file the reviewer must read by its repository-relative path or by the checkout's absolute path, which staging rewrites to the copy; a read of any other absolute path is refused by the read denies.
+3. **Write the task** to a PER-ROUND workspace prompt file (`.agy-prompt-${TICKET}r${ROUND}.md`) with all context, citing each file the reviewer must read by its repository-relative path or by the checkout's absolute path, which staging rewrites to the copy; on the default backend a read of any other absolute path is refused by the read denies.
 4. **Invoke** the capture wrapper (the recipe under "Required invocation inputs").
 5. **Read the capture's exit and summary line.** Non-zero is `MISSING` for the round — do not read a verdict out of that transcript (see "Scope and round hygiene").
 6. **Capture output** — the isolated helper writes to the exact path in `GEMINI_TRANSCRIPT`. Read that
