@@ -1287,6 +1287,52 @@ COREDEV-3644, COREDEV-3648 and COREDEV-3649 stay open and are not absorbed.
   ran 1950 tests: 0 failures, 0 errors, 1 skipped, `OK`, 1369 s (22 min 49 s) wall. V4: PR #131's darwin-suite step
   took 1732 s (its job 30 min 4 s); the fixtures add no cell and constant work per run, so the projection stays under
   30 minutes and no cap moves here. M1's cells re-time the suite and apply V4 again.
+- **M1b, D1's and D2's 30 cells** (1–24, 52, 55–57, 61, 62), each run alone (`python3 -m unittest -v <id>`) on
+  e8f47a7's production with M1a's fixtures; wall time in brackets, `$TMPDIR` for the per-user temporary directory.
+  - 1 [6 s] FAIL `'Read and follow .unleashed-review/COREDEV-9999r1-gemini-f[…]ompt' != 'Read and follow
+    $TMPDIR/tmp.…/tree/<store path>.prompt'`: the `--print` names the mirror (red: mirror).
+  - 2 [8 s] and 7 [3 s] FAIL `1 != 0` in both subTests (`.unleashed-review`, `.UNLEASHED-REVIEW`): the committed entry
+    reviews on (red: rc 0).
+  - 3 [5 s] and 10 [2 s] OK (green, row).
+  - 4 [5 s] and 5 [6 s] FAIL `0 != 1`, stderr `GATE FAILED — the staged copy has an instruction-file location
+    '~/.local/state/…/.agent'` (5: `.agentſ`): the mirror's refusal (red: refusal).
+  - 6 [2 s] FAIL `the fallback's prompt is not staged in the workspace: $TMPDIR/tmp.…/tree/<store path>.txt.prompt`
+    (red: mirror).
+  - 8 [10 s], 9, 61 and 62 [7 s each] FAIL `Regex didn't match: '\A/private/tmp/unleashed-review\.[A-Za-z0-9]{8}/tree\Z'
+    not found in '$TMPDIR/tmp.…/tree'`: the reviewer's working directory, read through `cwd_marker`, is the scratch's
+    (red: in scratch).
+  - 11 [10 s] FAIL `Regex didn't match: '\A/private/tmp/unleashed-preflight\.[A-Za-z0-9]{8}/ping\Z' not found in
+    '$TMPDIR/antigravity-preflight.…'` (red: `$TMPDIR`).
+  - 12–19 and 55 [0.02–0.06 s each] ERROR `AttributeError: module 'antigravity_review_run' has no attribute
+    '_read_denies'` (one error each; 15, 16 and 17 two subTests, 55 eight) (red: absent).
+  - 20 [2 s], 21 [2 s, three subTests] and 52 [3 s, sixteen subTests] FAIL `Lists differ: [] != [{'argv': ['--print',
+    'Settings probe: …`: the probe ran (red: stub runs).
+  - 22 [2 s] FAIL `[] is not true : no .diag line names <parent>/notes-sibling.txt uncovered` (red: no line).
+  - 23 [2 s] and 24 [2 s, forms A and B] FAIL `Lists differ: ['command(*)', 'write_file(*)', 'read_file(.git)', …] !=
+    ['command(*)', 'write_file(*)']` (red: two rules).
+  - 56 [11 s] FAIL in all eleven subTests (`fail`, `empty`, `tmproot-fails`, `inside-checkout`, `foreign`, `dotdot`,
+    `leaf`, `sibling`, `mode`, `find-fails`, `file`) `[] is not true : GATE FAILED — no bound plan snapshot beside the
+    transcript`: the direct run passes the run-directory point and stops at `:568` (red: no run-directory refusal).
+  - 57 [12 s] FAIL `1 != 0` in all seven subTests: the ping runs on (red: rc 0).
+- **M1b, what the cells fix that §2.2 leaves to M2** (no design, cell, row or count changed). The refusals carry, in a
+  `GATE FAILED` line (harness) or after the preflight's `gemini preflight (antigravity, ` prefix, `could not resolve
+  the physical path of /tmp`, `could not create a private directory under` or `is not a fresh private directory this
+  run created` (the module's `TMP_ROOT_UNRESOLVED`, `PRIVATE_DIR_NOT_MADE`, `PRIVATE_DIR_REFUSED`); the inside-checkout
+  line holds `the run directory`, `<physical /tmp>/unleashed-review.` and `inside the checkout`, never `TMPDIR (`; cells
+  2 and 7's is a `GATE FAILED` line naming the committed spelling. A13 calls `_read_denies(workspace, root=…)` for
+  `(rules, uncovered, problem)`, `rules` the bare absolute paths in chain order, and `_list_problem(deny, real)` on the
+  whole list (the thirteen fixed and protected rules first); an `uncovered` entry may be raw or redacted (`<redacted>`
+  for a component holding `@` or the `USER` or home token); the second-level collision's problem names `./bin/ls`; cell
+  23 calls `_identity_bearing(name, user, home)`. A4's M1a shape check stays beside cell 23. The `post-staging
+  instruction check skipped` row lists only `A7.test_a_plan_staged_under_an_instruction_path_refuses` (§3 item 6);
+  `scripts.tests.test_mutation_platform` ran 10 tests, `OK`. No planted run directory or ping scratch was left under
+  `/private/tmp`.
+- **M1b, both touched modules together** (`python3 -m unittest scripts.tests.test_antigravity_arm
+  scripts.tests.test_gemini_cli_arm`): 403 tests, 55 failures and 19 errors (subTests), 549.5 s wall; the failing
+  tests are exactly the 28 red cells above, so no existing cell changed state. The callers manifest moved 34 records by
+  line (12 in `mutate_antigravity_arm.py`, 21 in `test_antigravity_arm.py`, 1 in `test_gemini_cli_arm.py`), each the
+  same path and digest as before; none is new; `--check` and the scan exit 0. The whole-suite re-time and V4 wait for
+  M1's last cells.
 
 ## Files Changed
 

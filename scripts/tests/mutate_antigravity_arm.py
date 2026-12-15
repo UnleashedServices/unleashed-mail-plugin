@@ -672,8 +672,6 @@ MUTANTS: list[tuple] = [
         [
             T
             + "A7InstructionFilesAreNeutralized.test_a_plan_staged_under_an_instruction_path_refuses",
-            T
-            + "A7InstructionFilesAreNeutralized.test_a_state_directory_under_an_instruction_name_refuses",
         ],
     ),
     (
