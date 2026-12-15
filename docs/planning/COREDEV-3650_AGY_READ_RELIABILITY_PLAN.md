@@ -1382,6 +1382,59 @@ COREDEV-3644, COREDEV-3648 and COREDEV-3649 stay open and are not absorbed.
   so no existing cell changed state. The callers manifest moved 22 records by line, all in `test_antigravity_arm.py`,
   each the same path and digest as before; none is new; `--check` and the scan exit 0. No `qxdenied-*` directory was
   left under `/private/tmp`.
+- **M1d, D5's 9 cells** (45–49, 53, 54, 58, 60), each run alone (`python3 -m unittest -v <id>`) on e8f47a7's production
+  with M1a's fixtures; wall time in brackets.
+  - 45 [2 s], 47 [2 s, all four subTests: `refused`, `output absent`, `output null`, `output ""`] and 48 [2 s] FAIL
+    `4 != 2`, and 46 [2 s, both subTests, `real` and `/tmp`] FAIL `0 != 2`: the adapter's parser exits 2 on
+    `unrecognized arguments: --plan`, before `.diag` exists (red: no option).
+  - 49 [6 s] FAIL `4 != 0`: the harness round whose reviewer read no plan publishes (red: rc 0).
+  - 53 [2 s] FAIL `4 != 0` in `present` and `//` (its positive controls `absent` and `.env` pass), 54 [2 s] in all
+    three subTests (`parent`, `grandparent`, `0o111`) and 58 [2 s] in both (`from 2`, `files`) (red: rc 0).
+  - 60 [3 s] FAIL in 13 of its 14 subTests: `home`, `symlink`, `output absent`, `output ""`, `COMPLETED`, `no Path`,
+    `Path ""`, `Path "src/x"` and `Path 5` `4 != 0` (red: rc 0); `--plan` `4 != 2` (no option); `stop`, the Outside
+    reason not found in `GEMINI ARM FAILED […] — headless mode denied [{…` (`denied_actions`); `stop-command`, not found
+    in `… — a reviewer 'run_command' call ended 'DONE' without the deny rule's refusal …` (rc 4, no Outside reason);
+    `probe`, not found in `… — settings probe: the CLI started a model turn for an impossible selection …` (the
+    model-turn refusal). Its positive control passes.
+- **M1d, what the cells fix that §2.5 leaves to M2** (no design, cell, row or count changed). The plan-read reason is
+  §2.5's sentence with the plan path as bound (`PLAN_NOT_READ`). The Outside reason is `the reviewer completed a read
+  of <path>` and §2.5's tail (`OUTSIDE_TAIL`), `<path>` the `realpath`'d path rendered: `~/notes/secret.txt` under
+  `$HOME`, and through an in-tree symlink the link's target, not `./<link>`; the `probe` subTest finds it after
+  `settings probe:`. A completed read with no usable `Path` gives `a completed read carried no absolute path`. Cell 53's
+  reason is §2.5's in-tree sentence naming `./src/x`, for the `//` spelling too. A `COMPLETED OUTSIDE READ` line is
+  `GEMINI ARM COMPLETED OUTSIDE READ (reviewer-supplied path, rendered) <path>`, in stream order; an `UNREFUSED TOOL
+  AFTER STOP` line names the tool, then ` step <n> ended 'DONE'` or ` step <n> never ended`. Cell 58's `from 2` reason
+  is §2.5's hooks sentence, each `<pairs>` holding N then K as its only digits; its `files` refusal holds the line's
+  text through `files`, `CLI-supplied` and `<redacted>`. Cell 54's one `FAILED` line names the planted `GEMINI.md` by
+  its real path, with `host-supplied`, or the 0o111 parent's real path not followed by `/`; the cell declares
+  `host-supplied` (and, for `0o111`, also `unlistable chain level`) to the `ENVIRONMENT` check. Helpers:
+  `PLAN_NOT_READ`, `OUTSIDE_TAIL`, `NO_ABSOLUTE_PATH`, `IN_TREE_REFUSED`, `COMPLETED_OUTSIDE`, `UNREFUSED_AFTER_STOP`,
+  `_ABSENT`, `_read_step`, `_tool_step`, `_without_the_plan_read` and `_completed_outside_lines` (module);
+  `failed_line`, moved from A2 to `_Fixture`; A2's `_bound_run`, `assertPlanNotRead`, `_one_write`, `_raw_run` and
+  `assertOutsideRefused`. On Linux, cell 46's `/tmp` subTest skips where `realpath("/tmp")` is `/tmp`, and cell 54's
+  `0o111` subTest skips as root.
+- **§4 V1, closed.** A script reading the plan's table and both modules (`ast`, nothing imported) finds each of the 62
+  cells by name, once, in its class (six marked "green, row"). Every cell alone, in one scripted pass on e8f47a7's
+  production with M1's fixtures (221 s wall; the per-cell table is kept outside the repository): the 56 red cells fail
+  or error for their stated reasons, each with the `FAIL` or `ERROR` line M1b, M1c and this entry record — 1 and 6
+  mirror; 2, 7, 27, 28, 51 and 57 rc 0 (`1 != 0`); 4 and 5 the mirror's refusal (`0 != 1`); 8, 9, 61 and 62 in
+  scratch; 11 `$TMPDIR`; 12–19 and 55 absent (`AttributeError … '_read_denies'`); 20, 21 and 52 stub runs; 22 and
+  38–43 no line; 23, 24 and 50 two rules; 25 and 26 not renamed; 29 and 32 old text; 33 uncounted; 36 and 37 no path;
+  44 no field; 45–48 no option; 49, 53, 54 and 58 rc 0; 56 no run-directory refusal; 59 read (`kept`: no `.git/logs`
+  line); 60 as above. The six "green, row" cells (3, 10, 30, 31, 34, 35) pass.
+- **§4 V1, the suite** (`python3 -m unittest discover -s scripts/tests`, `CLAUDE_CONFIG_DIR` unset): 2010 tests (1950,
+  less the two state-directory cells that cells 4 and 5 replaced, plus the 62), 121 failures and 19 errors (subTests), 1
+  skipped (as at M1a), 1476 s (24 min 36 s) wall. The 56 failing tests are exactly the red cells, so no existing cell
+  changed state.
+- **§4 V4, re-applied.** The suite grew 107 s locally against M1a's 1369 s. Scaled to PR #131's darwin-suite step
+  (1732 s, M1a's reference) that projects 1867 s (31 min; 1839 s if the growth is added unscaled), past 30 minutes, so
+  M1 raises `darwin-suite`'s `timeout-minutes` from 35 to 45 and re-freezes its `_JOB_DIGESTS` entry, in M1d's second
+  commit. `validate` (PR #131: job 14 min 35 s, its suite step 786 s) projects under 20 minutes either way; its cap
+  stays 25.
+- **M1d, the callers manifest.** 21 records moved by line, all in `test_antigravity_arm.py` (the plan's own sit above
+  this entry), each the same path and digest as before; none is new; `--check` and the scan exit 0. No fixture
+  directory (`antigravity-run-*`, `qxdenied-*`, `unleashed-review.*`, `unleashed-preflight.*`) was left under
+  `/private/tmp`.
 
 ## Files Changed
 

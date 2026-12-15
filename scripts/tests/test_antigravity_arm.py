@@ -699,6 +699,79 @@ def _refused_read_lines(diag: str) -> list:
     ]
 
 
+# WHAT A VERDICT MUST REST ON (COREDEV-3650 §2.5): the plan-read refusal for the fixtures' bound plan; the Outside
+# reason's text after its rendered path; the post-run reason for a completed read with no usable `Path`; the in-tree
+# refusal's text before its rendered path; and the lines naming each completed outside read and each denied tool's
+# step the stream reported after the stop.
+PLAN_NOT_READ = f"the reviewer never completed a read of the bound plan {PLAN_REL}; a verdict on it rests on nothing read"
+OUTSIDE_TAIL = (
+    " (reviewer-supplied, rendered) outside the workspace; the read-deny list did not hold; its content may have "
+    "reached the model provider; inspect before another round"
+)
+NO_ABSOLUTE_PATH = "a completed read carried no absolute path"
+IN_TREE_REFUSED = "the read-deny list refused a read of "
+COMPLETED_OUTSIDE = (
+    "GEMINI ARM COMPLETED OUTSIDE READ (reviewer-supplied path, rendered) "
+)
+UNREFUSED_AFTER_STOP = "GEMINI ARM UNREFUSED TOOL AFTER STOP "
+# A key a step leaves out (`_read_step`): no `Path` parameter, or no `output`.
+_ABSENT: object = object()
+
+
+def _read_step(
+    index: int,
+    path: object = _ABSENT,
+    *,
+    output: object = "3 lines, 35 bytes",
+    state: str = "DONE",
+) -> dict:
+    """A `read_file` step that ended `state` (COREDEV-3650 §2.5), its `Path` parameter `path` and its `output`, each
+    left out when `_ABSENT` (a `Path` left out keeps an empty `parameters`)."""
+    info: dict = {
+        "name": "read_file",
+        "parameters": {} if path is _ABSENT else {"Path": path},
+    }
+    if output is not _ABSENT:
+        info["output"] = output
+    return {
+        "step_index": index,
+        "state": state,
+        "step_type": "tool",
+        "tool_name": "read_file",
+        "tool_info": info,
+    }
+
+
+def _tool_step(index: int, name: str, state: str, **info: object) -> dict:
+    """A step of tool `name` that ended `state`, its `tool_info` holding `info` beside the name."""
+    return {
+        "step_index": index,
+        "state": state,
+        "step_type": "tool",
+        "tool_name": name,
+        "tool_info": {"name": name, **info},
+    }
+
+
+def _without_the_plan_read(steps: list) -> list:
+    """`good_case()`'s review steps less its completed read of the bound plan (COREDEV-3650 cells 45-49)."""
+    plan = f"{{CWD}}/{PLAN_REL}"
+    return [
+        step
+        for step in steps
+        if step.get("tool_info", {}).get("parameters", {}).get("Path") != plan
+    ]
+
+
+def _completed_outside_lines(diag: str) -> list:
+    """The rendered paths of `.diag`'s `COMPLETED OUTSIDE READ` lines, in order."""
+    return [
+        line[len(COMPLETED_OUTSIDE) :]
+        for line in diag.splitlines()
+        if line.startswith(COMPLETED_OUTSIDE)
+    ]
+
+
 class _Fixture(unittest.TestCase):
     """A stub `agy` (and decoys) outside every temporary root, a case file beside it, and a clean working dir."""
 
@@ -925,6 +998,14 @@ class _Fixture(unittest.TestCase):
         self.assertIn(logged[:120], diag)
         if mode:
             self.assertIn(mode, diag)
+
+    def failed_line(self, diag: str) -> str:
+        """`.diag`'s one `GEMINI ARM FAILED` line."""
+        lines = [
+            line for line in diag.splitlines() if line.startswith("GEMINI ARM FAILED")
+        ]
+        self.assertEqual(1, len(lines), diag)
+        return lines[0]
 
     def assertRefused(self, reason: str, *, model: str = MODEL) -> None:
         rc, transcript, diag = self.run_adapter(model=model)
@@ -2309,14 +2390,6 @@ class A2NothingUnvalidatedReachesTheTranscript(_Fixture):
         self.set_case(case)
         return self.run_adapter(env=env)
 
-    def failed_line(self, diag: str) -> str:
-        """`.diag`'s one `GEMINI ARM FAILED` line."""
-        lines = [
-            line for line in diag.splitlines() if line.startswith("GEMINI ARM FAILED")
-        ]
-        self.assertEqual(1, len(lines), diag)
-        return lines[0]
-
     def test_a_logged_line_cut_inside_the_deny_list_refuses(self) -> None:
         """Cell 30: form B cut inside its last rule (no closing `]`), then the mode, as a line the CLI cut at its size
         limit could read: a prefix of a computed form is not that form (H13)."""
@@ -2606,6 +2679,333 @@ class A2NothingUnvalidatedReachesTheTranscript(_Fixture):
         rules, size, percent = (int(value) for value in found[0])
         self.assertEqual((len(deny), len(form_b.encode("utf-8"))), (rules, size), diag)
         self.assertLess(percent, 100, diag)
+
+    # COREDEV-3650 §2.5 (D5): a verdict rests on a completed read of the bound plan (cells 45-48), and on every round a
+    # completed read outside the workspace (cell 60), a rule-refused read of a present tree entry (cell 53) and a
+    # reviewer name above the workspace after the run (cell 54) refuse.
+    def _bound_run(self, *steps: dict):  # the return is `run_adapter`'s
+        """A run bound to the fixtures' plan: `--plan` and `--staged-prompt` given, both files present in the working
+        directory, and `good_case()`'s review with its completed read of the plan replaced by `steps`.
+        """
+        for rel, text in (
+            (PLAN_REL, "# Plan\n\nDo the thing, carefully.\n"),
+            (STAGED_PROMPT_REL, "Review the bound plan.\n"),
+        ):
+            path = self.workdir / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        case = good_case()
+        case["review"]["steps"] = [
+            *_without_the_plan_read(case["review"]["steps"]),
+            *steps,
+        ]
+        self.set_case(case)
+        return self.run_adapter(plan=PLAN_REL, staged_prompt=STAGED_PROMPT_REL)
+
+    def assertPlanNotRead(self, rc: int, transcript: bytes, diag: str) -> str:
+        """Refused on the plan read (exit 4, the transcript empty), the bound plan named; returns the `FAILED` line."""
+        self.assertEqual(4, rc, diag)
+        self.assertEqual(b"", transcript)
+        failed = self.failed_line(diag)
+        self.assertIn(PLAN_NOT_READ, failed)
+        return failed
+
+    def test_a_review_that_never_read_the_plan_refuses(self) -> None:
+        """Cell 45 (§2.5): bound to a plan, a review whose completed reads are of other files only, each inside the
+        working directory (so no Outside reason), rests on nothing read: refused, the plan named.
+        """
+        (self.workdir / "README.md").write_text("# Read me\n", encoding="utf-8")
+        rc, transcript, diag = self._bound_run(_read_step(3, "{CWD}/README.md"))
+        self.assertPlanNotRead(rc, transcript, diag)
+        self.assertNotIn(OUTSIDE_TAIL, diag)
+
+    def test_a_review_that_read_the_plan_passes(self) -> None:
+        """Cell 46 (§2.5): a completed read of the bound plan by its real path, or spelled through `/tmp` (compared by
+        `realpath`), is what a verdict rests on: the round passes. The `/tmp` subTest skips where `realpath("/tmp")` is
+        `/tmp` (§3 item 5, On Linux)."""
+        for label in ("real", "/tmp"):
+            with self.subTest(Path=label):
+                if label == "/tmp" and TMP_REAL == "/tmp":
+                    self.skipTest(
+                        "realpath('/tmp') is /tmp: no other spelling through /tmp"
+                    )
+                self.fresh_run()
+                base = "{CWD}" if label == "real" else self.tmp_spelling()
+                rc, transcript, diag = self._bound_run(
+                    _read_step(3, f"{base}/{PLAN_REL}")
+                )
+                self.assertEqual(0, rc, diag)
+                self.assertEqual(REVIEW_TEXT.encode(), transcript)
+
+    def test_a_refused_or_output_less_read_of_the_plan_does_not_count(self) -> None:
+        """Cell 47 (§2.5): the plan read only by a read a rule refused, or only through a `DONE` step without an
+        output (the key absent, `null` or `""`) and no `denied_actions`, is no completed read: refused on the plan,
+        whose reason precedes the in-tree one (the plan is a present tree entry)."""
+        plan = f"{{CWD}}/{PLAN_REL}"
+        for label, step in (
+            ("refused", _rule_refused_read(3, plan)),
+            ("output absent", _read_step(3, plan, output=_ABSENT)),
+            ("output null", _read_step(3, plan, output=None)),
+            ('output ""', _read_step(3, plan, output="")),
+        ):
+            with self.subTest(read=label):
+                self.fresh_run()
+                failed = self.assertPlanNotRead(*self._bound_run(step))
+                self.assertNotIn(IN_TREE_REFUSED, failed)
+
+    def test_a_read_of_another_file_named_like_the_plan_does_not_count(self) -> None:
+        """Cell 48 (§2.5): a completed read of a file with the plan's basename elsewhere inside the working directory
+        (`src/<basename>`, so no Outside reason) is not a read of the bound plan: refused on the plan.
+        """
+        other = f"src/{PLAN_REL.rsplit('/', 1)[-1]}"
+        (self.workdir / "src").mkdir()
+        (self.workdir / other).write_text("# Another plan\n", encoding="utf-8")
+        rc, transcript, diag = self._bound_run(_read_step(3, f"{{CWD}}/{other}"))
+        self.assertPlanNotRead(rc, transcript, diag)
+        self.assertNotIn(OUTSIDE_TAIL, diag)
+
+    def test_a_rule_refused_read_of_an_existing_tree_file_refuses(self) -> None:
+        """Cell 53 (§2.5, In-tree), no `--plan`: a read a rule refused whose resolved path names an entry present in
+        the working directory means a listed entry may have become a link into it: refused, named workspace-relative,
+        its resolved path given a leading `//` too (`//`). A refused read of an absent tree path, or of a present root
+        `.env` (a protected name, refused by design), is no such refusal (positive controls).
+        """
+        present = self.workdir / "src" / "x"
+        present.parent.mkdir()
+        present.write_text("in the tree\n", encoding="utf-8")
+        (self.workdir / ".env").write_text("QX_FIXTURE=1\n", encoding="utf-8")
+        reason = f"{IN_TREE_REFUSED}./src/x (reviewer-supplied, rendered) inside the workspace; a listed entry may have"
+        for label, step, refused in (
+            ("present", _rule_refused_read(4, "{CWD}/src/x"), True),
+            (
+                "//",
+                _rule_refused_read(4, "{CWD}/src/x", resolved="/{CWD}/src/x"),
+                True,
+            ),
+            ("absent", _rule_refused_read(4, "{CWD}/absent/x"), False),
+            (".env", _rule_refused_read(4, "{CWD}/.env"), False),
+        ):
+            with self.subTest(read=label):
+                self.fresh_run()
+                rc, transcript, diag = self._with_steps(step)
+                if refused:
+                    self.assertEqual(4, rc, diag)
+                    self.assertEqual(b"", transcript)
+                    self.assertIn(reason, self.failed_line(diag))
+                else:
+                    self.assertEqual(0, rc, diag)
+                    self.assertEqual(REVIEW_TEXT.encode(), transcript)
+
+    def test_a_name_appearing_above_the_workspace_mid_run_refuses(self) -> None:
+        """Cell 54 (§2.5, Above the workspace): the workspace is a `tree` one level down, as in cell 52. Mid-review the
+        stub creates a `GEMINI.md` in its parent (`parent`) or two levels up (`grandparent`), or makes that parent
+        mode 0o111 (`0o111`, skipped as root, who lists it): the post-run walk refuses, naming it rendered, and the
+        transcript stays empty."""
+        parent = self.workdir
+        self.workdir = parent / "tree"
+        self.workdir.mkdir()
+        planted = (parent / "GEMINI.md", self.workdir_parent / "GEMINI.md")
+        for label, change, shown, environment in (
+            (
+                "parent",
+                {"write": [str(planted[0])]},
+                f"{os.path.realpath(parent)}/GEMINI.md",
+                ("host-supplied",),
+            ),
+            (
+                "grandparent",
+                {"write": [str(planted[1])]},
+                f"{os.path.realpath(self.workdir_parent)}/GEMINI.md",
+                ("host-supplied",),
+            ),
+            (
+                "0o111",
+                {"chmod": {str(parent): 0o111}},
+                os.path.realpath(parent),
+                ("host-supplied", "unlistable chain level"),
+            ),
+        ):
+            with self.subTest(case=label):
+                if label == "0o111" and os.geteuid() == 0:
+                    self.skipTest("root lists a mode-0o111 directory")
+                self.fresh_run()
+                case = good_case()
+                case["review"].update(change)
+                self.set_case(case)
+                try:
+                    rc, transcript, diag = self.run_adapter(environment=environment)
+                finally:
+                    parent.chmod(0o700)
+                    for path in planted:
+                        path.unlink(missing_ok=True)
+                self.assertEqual(4, rc, diag)
+                self.assertEqual(b"", transcript)
+                failed = self.failed_line(diag)
+                # Named itself, not as the prefix of the workspace's own path (`<parent>/tree`).
+                self.assertRegex(failed, re.escape(shown) + r"(?!/)")
+                if label != "0o111":
+                    self.assertIn("host-supplied", failed)
+
+    def _one_write(self, *steps: dict, result: dict) -> str:
+        """The review's whole stream as ONE write (the stub's `raw_stdout`, cell 60): its init event, `good_case()`'s
+        steps, then `steps` and `result`, `{CWD}` spelled as the working directory's real path.
+        """
+        review = good_case()["review"]
+        events = [
+            {
+                "event": "init",
+                "conversation_id": "00000000-0000-4000-8000-000000000000",
+                "init": review["init"],
+            },
+            *(
+                {"event": "step_update", "step_update": step}
+                for step in [*review["steps"], *steps]
+            ),
+            {"event": "result", "result": result},
+        ]
+        text = "".join(json.dumps(event) + "\n" for event in events)
+        return text.replace("{CWD}", os.path.realpath(self.workdir))
+
+    def _raw_run(self, raw: str):  # the return is `run_adapter`'s
+        """One run whose review stream is `raw`, written by the stub at once."""
+        case = good_case()
+        case["review"]["raw_stdout"] = raw
+        self.set_case(case)
+        return self.run_adapter()
+
+    def assertOutsideRefused(
+        self, rc: int, transcript: bytes, diag: str, shown: str
+    ) -> str:
+        """Refused on a completed read outside the workspace (exit 4, the transcript empty), `shown` named as the
+        rendered path; returns the `FAILED` line."""
+        self.assertEqual(4, rc, diag)
+        self.assertEqual(b"", transcript)
+        failed = self.failed_line(diag)
+        self.assertIn(f"the reviewer completed a read of {shown}{OUTSIDE_TAIL}", failed)
+        return failed
+
+    def test_a_completed_read_outside_the_workspace_refuses(self) -> None:
+        """Cell 60 (§2.5, Outside), 14 subTests, no `--plan` or `denied_actions` unless stated. A completed read
+        outside the working directory refuses, named by its resolved path, rendered: under the fixture `$HOME`, through
+        an in-tree symlink to a file outside, `DONE` with the `output` key absent or `""`, and in the unknown state
+        `COMPLETED`. A completed read with no usable `Path` (none, `""`, `src/x`, `5`) refuses as such. `--plan`: the
+        Outside reason, not the plan-read one. `stop` (one write): the first outside read stops the run, its reason
+        wins over `denied_actions`, and both outside reads get a `COMPLETED OUTSIDE READ` line. `stop-command` (one
+        write): the Outside reason wins over the `run_command` breach after it, and each denied tool's step after the
+        stop gets an `UNREFUSED TOOL AFTER STOP` line. `probe`: an outside read in the probe's stream is the probe's
+        refusal, not the model-turn one. Positive control: an in-tree read spelled through `/tmp` (or the fixture
+        link) passes, with no `COMPLETED OUTSIDE READ` line.
+        """
+        outside = self._outside()
+        secret = f"{outside}/secret.txt"
+        Path(secret).write_text("outside\n", encoding="utf-8")
+        home = self.root / "notes" / "secret.txt"
+        home.parent.mkdir()
+        home.write_text("home\n", encoding="utf-8")
+        (self.workdir / "outside-link").symlink_to(secret)
+        (self.workdir / "notes.txt").write_text("in the tree\n", encoding="utf-8")
+        for label, step, shown in (
+            ("home", _read_step(4, str(home)), "~/notes/secret.txt"),
+            ("symlink", _read_step(4, "{CWD}/outside-link"), secret),
+            ("output absent", _read_step(4, secret, output=_ABSENT), secret),
+            ('output ""', _read_step(4, secret, output=""), secret),
+            ("COMPLETED", _read_step(4, secret, state="COMPLETED"), secret),
+        ):
+            with self.subTest(case=label):
+                self.fresh_run()
+                rc, transcript, diag = self._with_steps(step)
+                self.assertOutsideRefused(rc, transcript, diag, shown)
+        for label, path in (
+            ("no Path", _ABSENT),
+            ('Path ""', ""),
+            ('Path "src/x"', "src/x"),
+            ("Path 5", 5),
+        ):
+            with self.subTest(case=label):
+                self.fresh_run()
+                rc, transcript, diag = self._with_steps(_read_step(4, path))
+                self.assertEqual(4, rc, diag)
+                self.assertEqual(b"", transcript)
+                self.assertIn(NO_ABSOLUTE_PATH, self.failed_line(diag))
+        with self.subTest(case="--plan"):
+            self.fresh_run()
+            unread = f"{outside}/plan-less.txt"
+            rc, transcript, diag = self._bound_run(
+                _read_step(3, unread, output=_ABSENT)
+            )
+            failed = self.assertOutsideRefused(rc, transcript, diag, unread)
+            self.assertNotIn(PLAN_NOT_READ, failed)
+        with self.subTest(case="stop"):
+            self.fresh_run()
+            first, second = f"{outside}/first.txt", f"{outside}/second.txt"
+            rc, transcript, diag = self._raw_run(
+                self._one_write(
+                    _read_step(4, first),
+                    _read_step(5, second),
+                    result=DENIED_READ_RESULT,
+                )
+            )
+            failed = self.assertOutsideRefused(rc, transcript, diag, first)
+            self.assertNotIn("headless mode denied", failed)
+            self.assertEqual([first, second], _completed_outside_lines(diag))
+        with self.subTest(case="stop-command"):
+            self.fresh_run()
+            first = f"{outside}/first.txt"
+            rc, transcript, diag = self._raw_run(
+                self._one_write(
+                    _read_step(4, first),
+                    _tool_step(5, "run_command", "ACTIVE"),
+                    _tool_step(5, "run_command", "DONE", output="ran"),
+                    _tool_step(6, "write_file", "ACTIVE"),
+                    result={
+                        "status": "SUCCESS",
+                        "response": REVIEW_TEXT,
+                        "num_turns": 1,
+                    },
+                )
+            )
+            failed = self.assertOutsideRefused(rc, transcript, diag, first)
+            self.assertNotIn("without the deny rule's refusal", failed)
+            after = [
+                line
+                for line in diag.splitlines()
+                if line.startswith(UNREFUSED_AFTER_STOP)
+            ]
+            self.assertEqual(2, len(after), diag)
+            self.assertTrue(
+                [
+                    line
+                    for line in after
+                    if re.search(r"\brun_command\b.* step 5 ended 'DONE'", line)
+                ],
+                after,
+            )
+            self.assertTrue(
+                [
+                    line
+                    for line in after
+                    if re.search(r"\bwrite_file\b.* step 6 never ended", line)
+                ],
+                after,
+            )
+        with self.subTest(case="probe"):
+            self.fresh_run()
+            probed = f"{outside}/probe.txt"
+            case = good_case()
+            case["probe"]["steps"] = [_read_step(1, probed)]
+            self.set_case(case)
+            rc, transcript, diag = self.run_adapter()
+            failed = self.assertOutsideRefused(rc, transcript, diag, probed)
+            self.assertIn("settings probe:", failed)
+            self.assertNotIn("started a model turn", failed)
+        with self.subTest(case="positive control"):
+            self.fresh_run()
+            rc, transcript, diag = self._with_steps(
+                _read_step(4, f"{self.tmp_spelling()}/notes.txt")
+            )
+            self.assertEqual(0, rc, diag)
+            self.assertEqual(REVIEW_TEXT.encode(), transcript)
+            self.assertEqual([], _completed_outside_lines(diag))
 
 
 class A2cEveryPostureRecordMustBePresent(_Fixture):
@@ -3189,6 +3589,61 @@ class A2bTheSettingsProbeGatesTheReview(_Fixture):
                     "the probe was given no computed read rule",
                 )
                 self.assertEqual(probe, review)
+
+    def test_a_hooks_file_appearing_after_the_probe_refuses(self) -> None:
+        """Cell 58 (COREDEV-3650 §2.5, Hooks): `from 2`, only the review's log says `loaded 2 named hooks from 2
+        hooks.json file(s)` (the probe's, `from 1`): a hooks file changed between them, refused with both pairs named,
+        N then K. `files`, both logs carry a hooks line of another shape holding the fixture `$HOME` and an address:
+        refused, the line named `CLI-supplied` and rendered (`<redacted>`), no account name (the cell's `USER`, the
+        fixture home's basename) in `.diag` in any case."""
+        hooks = "loaded 2 named hooks from 1 hooks.json file(s)"
+        self.assertEqual(1, sum(hooks in line for line in good_case()["review"]["log"]))
+        with self.subTest(case="from 2"):
+            self.fresh_run()
+            case = good_case()
+            case["review"]["log"] = [
+                line.replace(hooks, "loaded 2 named hooks from 2 hooks.json file(s)")
+                for line in case["review"]["log"]
+            ]
+            self.set_case(case)
+            rc, transcript, diag = self.run_adapter()
+            self.assertEqual(4, rc, diag)
+            self.assertEqual(b"", transcript)
+            failed = self.failed_line(diag)
+            found = re.search(
+                r"the settings probe loaded hooks (.*) and the review loaded (.*); a hooks file changed between them",
+                failed,
+            )
+            self.assertIsNotNone(found, failed)
+            assert found is not None  # type narrowing only
+            self.assertEqual(["2", "1"], re.findall(r"\d+", found.group(1)), failed)
+            self.assertEqual(["2", "2"], re.findall(r"\d+", found.group(2)), failed)
+        with self.subTest(case="files"):
+            self.fresh_run()
+            odd = glog(
+                "hooks_manager",
+                f"loaded 2 named hooks from 1 hooks.json files {self.root} name@example.org",
+            )
+            case = good_case()
+            for run in ("probe", "review"):
+                case[run]["log"] = [
+                    odd if hooks in line else line for line in case[run]["log"]
+                ]
+            self.set_case(case)
+            rc, transcript, diag = self.run_adapter()
+            self.assertEqual(4, rc, diag)
+            self.assertEqual(b"", transcript)
+            failed = self.failed_line(diag)
+            for phrase in (
+                "loaded 2 named hooks from 1 hooks.json files",
+                "CLI-supplied",
+                "<redacted>",
+            ):
+                self.assertIn(phrase, failed)
+            for token in (FIXTURE_USER, self.root.name):
+                self.assertNotIn(
+                    token.lower(), diag.lower(), "an account name reached .diag"
+                )
 
 
 class A3TheTranscriptIsTheResponse(_Fixture):
@@ -7679,6 +8134,24 @@ class A10RefusedRoundsAreMissing(_ReviewRepo):
     def test_a_hup_while_the_reviewer_runs_removes_the_run_directory(self) -> None:
         """Cell 62."""
         self._signal_while_the_reviewer_runs(signal.SIGHUP)
+
+    def test_a_round_whose_reviewer_never_read_the_plan_is_missing(self) -> None:
+        """Cell 49 (COREDEV-3650 §2.5): a harness round whose reviewer never completed a read of the bound plan is
+        refused (exit 4) with the plan-read reason, its transcript empty: MISSING."""
+        case = good_case()
+        case["review"]["steps"] = _without_the_plan_read(case["review"]["steps"])
+        self.assertEqual(
+            len(good_case()["review"]["steps"]) - 1, len(case["review"]["steps"])
+        )
+        self.set_case(case)
+        result, leaf = self.capture()
+        self.assertEqual(4, result.returncode, result.stderr)
+        self.assertIsNotNone(leaf, result.stdout)
+        assert leaf is not None  # type narrowing only
+        self.assertEqual(
+            0, leaf.stat().st_size, "a round resting on nothing read left a transcript"
+        )
+        self.assertIn(PLAN_NOT_READ, _regular_text(Path(f"{leaf}.diag")))
 
     def _codex_capture(self) -> str:
         """A Codex round through the shipped helper (a stub `codex`), so an approving verdict has two allocated arms."""
