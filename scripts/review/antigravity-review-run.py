@@ -106,12 +106,22 @@ _PERMISSION_MODE = "proceed-in-sandbox"
 # quoting the reviewer's command or path inside it, so a substring test could be met by a command whose own text holds
 # the phrase and whose failure repeats it (final check). Per tool, the permission kinds its refusal may name: a
 # command is checked as `command`, or `unsandboxed` when it asks to leave the sandbox; an edit is checked as
-# `write_file`. `error.type` must be `TOOL_ERROR` as well.
+# `write_file`; a read as `read_file` (COREDEV-3650 §2.4, H4). `error.type` must be `TOOL_ERROR` as well. Only the
+# parenthesised path is resolved (`resolved`): the quoted one was the resolved path on 1.5.27 and is the model's own
+# spelling on 1.5.30 (H4, P2).
 _DENY_PATTERN = re.compile(
-    r'\Apermission check failed for (?P<kind>command|unsandboxed|write_file) ".*": Permission denied for '
-    r"(?P=kind)\(.*\)\. Matches user-configured deny rule\.\Z",
+    r'\Apermission check failed for (?P<kind>command|unsandboxed|write_file|read_file) ".*": Permission denied for '
+    r"(?P=kind)\((?P<resolved>.*)\)\. Matches user-configured deny rule\.\Z",
     re.DOTALL,
 )
+# A READ THE CLI ASKED TO CONFIRM (COREDEV-3650 §2.4, H4): headless mode denies it and, through `denied_actions`, cuts
+# the run. Its message carries this phrase, then the resolved path in parentheses and the CLI's own advice.
+_ASKED_READ_PHRASE = "user denied permission for read_file("
+_ASKED_READ = re.compile(
+    r"user denied permission for read_file\((?P<resolved>.*?)\)\.(?=\s|\Z)", re.DOTALL
+)
+# At most this many refused reads are named, one line each; one more line counts the rest (§2.4).
+_REFUSED_READ_LINES = 20
 _DENY_KINDS = {
     "run_command": ("command", "unsandboxed"),
     "write_file": ("write_file",),
@@ -363,7 +373,10 @@ def _review(args: argparse.Namespace) -> int:  # noqa: PLR0911, PLR0912, PLR0915
         args.agy_log,
         deny,
     )
-    stream, returncode, problem = _run(argv, cli, env)
+    stream, returncode, problem = _run(argv, cli, env, workspace)
+    # THE READS, NAMED BEFORE ANY LATER REFUSAL (COREDEV-3650 §2.4): the list's size, then the reads a deny rule refused,
+    # whatever the stream's own refusal, so the round's `.diag` shows what the reviewer reached for.
+    _report_reads(deny, stream, workspace)
     if problem:
         return _fail(problem)
     if returncode != 0:
@@ -399,7 +412,7 @@ def _review(args: argparse.Namespace) -> int:  # noqa: PLR0911, PLR0912, PLR0915
     if result.get("denied_actions"):
         return _fail(
             f"headless mode denied {json.dumps(result.get('denied_actions'))[:300]} and cut the run short; "
-            "its output is not a review"
+            f"its output is not a review; {_asked_reads(stream, workspace)}"
         )
     response = result.get("response")
     if not isinstance(response, str):
@@ -447,7 +460,10 @@ def _review(args: argparse.Namespace) -> int:  # noqa: PLR0911, PLR0912, PLR0915
             # DEFAULT_MODEL_LABEL, which its pattern keeps free of a double quote, and the CLI's log matched it exactly.
             f'label="{args.label}" '
             f"auth={facts['auth']} hooks={facts['hooks']} presets={presets} tools={tools} "
-            f"conversation={str(init.get('conversation_id') or result.get('conversation_id') or '-')[:64]}",
+            f"conversation={str(init.get('conversation_id') or result.get('conversation_id') or '-')[:64]} "
+            # THE BOUND FILES (COREDEV-3650 §2.4), as the harness gave them, relative to the workspace; `-` when not given.
+            f"plan={_render(args.plan) if args.plan else '-'} "
+            f"prompt={_render(args.staged_prompt) if args.staged_prompt else '-'}",
             file=sys.stderr,
         )
     # (Normalized above, before the content checks.)
@@ -936,8 +952,127 @@ def _ancestor_problem(real: str) -> str:
     return ""
 
 
-def _run(argv: list[str], cli: str, env: dict[str, str]) -> tuple[_Stream, int, str]:
-    """Run the CLI once, in its own process group, reading its stream; (stream, status, "" or a refusal)."""
+def _usable_path(value: object) -> str | None:
+    """A read step's `Path` when it is USABLE (COREDEV-3650 §2.4): a non-empty, absolute, NUL-free string; else None."""
+    if (
+        isinstance(value, str)
+        and value
+        and "\0" not in value
+        and Path(value).is_absolute()
+    ):
+        return value
+    return None
+
+
+def _report_reads(deny: list[str], stream: _Stream, workspace: str) -> None:
+    """COREDEV-3650 §2.4's reporting, once the review's stream has ended and before any later refusal or the summary.
+
+    One `READ DENIES` line: the list's rule count, form B's UTF-8 bytes, and how full the room the adapter allows that
+    form in the CLI's log line is (`_LOGGED_FORM_LIMIT`, a list past it having refused before the probe). Then one
+    `REFUSED READ` line per read a deny rule refused, rendered, at most `_REFUSED_READ_LINES`, and one line counting
+    the rest.
+    """
+    size = len(_permissions_logged(deny)[1].encode("utf-8"))
+    room = size * 100 // _LOGGED_FORM_LIMIT
+    lines = [
+        f"GEMINI ARM READ DENIES {len(deny)} rules, {size} bytes, {room}% of the log line's room"
+    ]
+    lines += [
+        "GEMINI ARM REFUSED READ (reviewer-supplied path, rendered) "
+        + (
+            _render(path, workspace)
+            if path is not None
+            else "(the stream named no path)"
+        )
+        for path in stream.refused_reads[:_REFUSED_READ_LINES]
+    ]
+    rest = len(stream.refused_reads) - _REFUSED_READ_LINES
+    if rest > 0:
+        lines.append(
+            f"GEMINI ARM REFUSED READS NOT NAMED: {rest} more, past the first {_REFUSED_READ_LINES}"
+        )
+    with contextlib.suppress(OSError):
+        print("\n".join(lines), file=sys.stderr)
+
+
+def _asked_reads(stream: _Stream, workspace: str) -> str:
+    """The `denied_actions` refusal's account of the reads the CLI asked to confirm (COREDEV-3650 §2.4).
+
+    One clause per recorded read (at most `_REFUSED_READ_LINES`, then a count), or `the stream named no path`.
+    """
+    clauses = []
+    for given, resolved, step in stream.asked_reads[:_REFUSED_READ_LINES]:
+        if given is None and resolved is None:
+            clauses.append(
+                f"the CLI asked to confirm a read at step {step}; the stream named no path"
+            )
+            continue
+        shown = (
+            _render(given, workspace) if given is not None else "a path it did not give"
+        )
+        where = (
+            f"resolved {_render(resolved, workspace)}; " if resolved is not None else ""
+        )
+        clauses.append(
+            f"the CLI asked to confirm a read of {shown} ({where}reviewer-supplied, rendered) at step {step}, which no "
+            "deny rule covers (a path created after the list, a case variant, a directory above the workspace, or an "
+            "uncovered collision)"
+        )
+    rest = len(stream.asked_reads) - _REFUSED_READ_LINES
+    if rest > 0:
+        clauses.append(f"{rest} more such read(s)")
+    return "; ".join(clauses) or "the stream named no path"
+
+
+def _common_bytes(seen: bytes, computed: bytes) -> int:
+    """How many leading bytes `seen` and `computed` share."""
+    shared = 0
+    for left, right in zip(seen, computed):
+        if left != right:
+            break
+        shared += 1
+    return shared
+
+
+def _posture_refusal(logged: str, mode: str, deny: list[str]) -> str:
+    """The refusal of a logged settings line that is not a computed form with the review's mode (COREDEV-3650 §2.4).
+
+    It names the computed list's rule count, the logged line's bytes, those of the computed form sharing the longer
+    common prefix with it (form B on a tie) and the first byte (0-based) differing from that form, and echoes the logged
+    line's first 120 characters, rendered: escaped, and redacted only from the first differing byte, since the bytes
+    before it are the adapter's own fixed and protected rules, which a short `USER` would otherwise corrupt.
+    """
+    forms = _permissions_logged(deny)
+    seen = logged.encode("utf-8")
+    shared = [_common_bytes(seen, form.encode("utf-8")) for form in forms]
+    closer = max(range(len(forms)), key=lambda which: (shared[which], which))
+    computed = forms[closer].encode("utf-8")
+    difference = (
+        f"first difference at byte {shared[closer]}"
+        if seen != computed
+        else "identical to it (only the mode differs)"
+    )
+    # The echo's own bytes, kept whole up to the first difference (a character cut there stays with what follows).
+    kept = min(len(seen[: shared[closer]].decode("utf-8", "ignore")), 120)
+    tokens = _identity_tokens(os.environ.get("USER"), os.environ.get("HOME"))
+    echo = _escape(logged[:kept] + _redact(logged[kept:120], tokens))[:_RENDER_CUT]
+    return (
+        f"the session's permissions were '{echo}' / {mode[:40]!r} (the logged line's first 120 characters, rendered; "
+        f"{len(seen)} bytes), not {_PERMISSION_MODE!r} with the computed list of {len(deny)} rules (no grants; every "
+        "command and every write denied), reads outside the workspace and of protected root names denied too: form "
+        f"{'AB'[closer]}, {len(computed)} bytes, {difference}; only measured forms are accepted, so a CLI update that "
+        "changes this line refuses every round until the new form is measured"
+    )
+
+
+def _run(
+    argv: list[str], cli: str, env: dict[str, str], workspace: str = ""
+) -> tuple[_Stream, int, str]:
+    """Run the CLI once, in its own process group, reading its stream; (stream, status, "" or a refusal).
+
+    `workspace` is the realpath of the review's working directory, held by its stream's read branch (COREDEV-3650
+    §2.4); the probe passes none.
+    """
     _reap_only_here()
     try:
         _begin_launch()
@@ -960,7 +1095,7 @@ def _run(argv: list[str], cli: str, env: dict[str, str]) -> tuple[_Stream, int, 
         target=_drain_stderr, args=(proc, stderr_capped), daemon=True
     )
     drain.start()
-    stream = _Stream()
+    stream = _Stream(workspace)
     stream.read(proc)
     # The leader gets a bounded moment to finish exiting on its own (a clean exit must keep its status); then anything
     # it left in its group (a language server, a delegate) goes — BEFORE the stderr drain is joined, because such a
@@ -982,7 +1117,7 @@ def _run(argv: list[str], cli: str, env: dict[str, str]) -> tuple[_Stream, int, 
 class _Stream:
     """The CLI's stream-json output, read incrementally: only the init and result events and per-tool counts."""
 
-    def __init__(self) -> None:
+    def __init__(self, workspace: str = "") -> None:
         self.init: dict[str, Any] | None = None
         self.result: dict[str, Any] | None = None
         self.tools: dict[str, int] = {}
@@ -990,6 +1125,12 @@ class _Stream:
         self.refusal = ""
         # Denied-tool steps seen ACTIVE and not yet refused by the rule: each must END in its refusal (final check).
         self.pending: set[tuple[str, str]] = set()
+        # THE READS (COREDEV-3650 §2.4): the workspace's realpath ("" for the probe); each read a deny rule refused, by
+        # its resolved path, else its usable `Path`, else None, in stream order; and each read the CLI asked to confirm,
+        # as (its usable `Path`, its resolved path, its step), the paths None when the stream gave none.
+        self.workspace = workspace
+        self.refused_reads: list[str | None] = []
+        self.asked_reads: list[tuple[str | None, str | None, str]] = []
 
     def read(self, proc: subprocess.Popen[bytes]) -> None:
         """Read the stream until EOF — or until the LEADER has exited and its buffered output is drained.
@@ -1142,9 +1283,7 @@ class _Stream:
             )
             return False
         if name in _READ_TOOLS:
-            if state == "DONE":
-                self.tools[name] = self.tools.get(name, 0) + 1
-            return True
+            return self._read(name, state, info, index)
         if name in _DENIED_TOOLS:
             if state == "ACTIVE":
                 self.pending.add((name, str(index)))
@@ -1173,6 +1312,51 @@ class _Stream:
             "the run is refused"
         )
         return False
+
+    def _read(
+        self, name: str, state: object, info: dict[str, Any], index: object
+    ) -> bool:
+        """The read branch (COREDEV-3650 §2.4): a read is admitted, and counted or recorded by how its step ended.
+
+        `DONE` with an output (a non-empty string) is a completed read, counted as before. A `TOOL_ERROR` whose message
+        is a deny rule's WHOLE refusal of kind `read_file` is counted `read_file(refused)` and recorded by its resolved
+        path. A read the CLI asked to confirm, which headless mode denied, is recorded for the `denied_actions` refusal
+        to name: an `ERROR` whose message says the user denied it, or a `DONE` with no output (H4). Anything else (a
+        failed read, a refusal of another kind, a state no rule names) is admitted uncounted, as before.
+        """
+        parameters = info.get("parameters")
+        given = _usable_path(
+            parameters.get("Path") if isinstance(parameters, dict) else None
+        )
+        step = "-" if index is None else _escape(str(index))[:12]
+        if state == "DONE":
+            output = info.get("output")
+            if isinstance(output, str) and output:
+                self.tools[name] = self.tools.get(name, 0) + 1
+            else:
+                self.asked_reads.append((given, None, step))
+            return True
+        if state != "ERROR":
+            return True
+        raw_failure = info.get("error")
+        failure: dict[str, Any] = raw_failure if isinstance(raw_failure, dict) else {}
+        message = str(failure.get("message") or "")
+        by_rule = _DENY_PATTERN.match(message)
+        if (
+            by_rule is not None
+            and by_rule.group("kind") == "read_file"
+            and failure.get("type") == "TOOL_ERROR"
+        ):
+            counted = f"{name}(refused)"
+            self.tools[counted] = self.tools.get(counted, 0) + 1
+            self.refused_reads.append(by_rule.group("resolved") or given)
+            return True
+        if _ASKED_READ_PHRASE in message:
+            asked = _ASKED_READ.search(message)
+            self.asked_reads.append(
+                (given, (asked.group("resolved") or None) if asked else None, step)
+            )
+        return True
 
 
 def _read_log(  # noqa: PLR0911, PLR0912, PLR0913, PLR0915, PLR0917 — one return per named refusal
@@ -1308,14 +1492,9 @@ def _read_log(  # noqa: PLR0911, PLR0912, PLR0913, PLR0915, PLR0917 — one retu
         return {}, "the CLI log does not show the session's permission settings"
     for found in settings:
         if found.group(2) != _PERMISSION_MODE or found.group(1) not in forms:
-            # Both accepted forms, read from the set itself; the reason stays one line.
-            accepted = " or ".join(repr(form) for form in forms)
-            return {}, (
-                f"the session's permissions were {found.group(1)[:120]!r} / {found.group(2)[:40]!r}, not "
-                f"{_PERMISSION_MODE!r} with exactly {accepted} (no grants; every command and every write denied); "
-                "only measured forms are accepted, so a CLI update that changes this line refuses every round "
-                "until the new form is measured"
-            )
+            # The computed forms are long (a rule per sibling), so the reason names where the line departs from the
+            # closer one instead of printing either whole; it stays one line.
+            return {}, _posture_refusal(found.group(1), found.group(2), deny)
     # THE GRANTS-V2 MIGRATION'S STATE (COREDEV-3641 §2.1, G4, G22). Form B is the raw rules too (G5), so it cannot show
     # what a switched-on grants-v2 migration did to them, and that migration may switch on with no new version
     # (inferred). Every measured 1.5.26 log, probes included, has the CLI's migration manager log both grants-v2 IDs as

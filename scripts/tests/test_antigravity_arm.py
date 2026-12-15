@@ -989,15 +989,16 @@ class _Fixture(unittest.TestCase):
 
     def assertPostureRefused(self, logged: str, *, mode: str = "") -> None:
         """A run refused on its logged permissions (COREDEV-3641, COREDEV-3650 §2.4): the refusal's prefix, the logged
-        line's first 120 characters (`{RULES}` as the stub wrote it) and, when given, the logged mode.
+        line's first 120 characters (`{RULES}` as the stub wrote it) and, when given, the logged mode, each in the
+        refusal's own `FAILED` line, which echoes both.
         """
         self.assertRefused("the session's permissions were")
-        diag = self.diag()
+        failed = self.failed_line(self.diag())
         if "{RULES}" in logged:
             logged = logged.replace("{RULES}", self.logged_rules())
-        self.assertIn(logged[:120], diag)
+        self.assertIn(logged[:120], failed)
         if mode:
-            self.assertIn(mode, diag)
+            self.assertIn(mode, failed)
 
     def failed_line(self, diag: str) -> str:
         """`.diag`'s one `GEMINI ARM FAILED` line."""

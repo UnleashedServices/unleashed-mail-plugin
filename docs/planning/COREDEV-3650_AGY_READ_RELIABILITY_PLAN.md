@@ -1506,6 +1506,60 @@ COREDEV-3644, COREDEV-3648 and COREDEV-3649 stay open and are not absorbed.
 - **Gate.** `trunk check --no-fix` on the adapter: no issues. The adapter imports and computes a list under the stock
   Python 3.9.6. No `antigravity-run-*`, `unleashed-review.*`, `unleashed-preflight.*` or `qxdenied-*` directory was
   left under `/private/tmp`.
+- **M2c, D3's protected root names and D4's computed posture and refused reads** (§2.3, §2.4; §3 items 1 and 2 at
+  their sites).
+  - The harness: `PROTECTED_NAMES` (the eleven, H5's order) beside `INSTRUCTION_NAMES`. On the default backend, right
+    after `TREE=`, `rm -rf -- "${TREE}/.git/logs"`, then the absence check refusing (exit 1) with
+    `GATE FAILED — could not remove the copy's .git/logs, …`. The rename pass takes `${PROTECTED_NAMES#.git }` as its
+    third argument; after the instruction renames' loop (the matcher through `os.rename(path, target)` byte-identical)
+    a root entry matching `.vscode` under `instruction_entries` becomes `<entry>.unleashed-review` through a
+    differently spelled rename (an existing target refuses, repr-quoted, `refusing to rename onto it`), then a root
+    entry matching one of the nine credential names but not spelled exactly so refuses, repr-quoted. A bound plan
+    whose first component, NFD-normalised and case-folded, is one of the eleven refuses (exit 1) right after the plan
+    operand resolves, before the snapshot check and staging, naming the plan as bound. `GUARD_NOTE` keeps today's
+    sentences and adds the `.vscode` rename, the nine names withheld, the task staged in `.unleashed-review`, citations
+    by workspace-relative path and §2.3's last sentence; one line, no double quote. The default launch now passes
+    `--plan <PLAN_REL>` when a plan is bound and `--staged-prompt <STAGED_PROMPT_REL>` (a `PLAN_OPTION` array,
+    bash 3.2-safe under `set -u`), since cell 44 needs them; the plan-read check stays §2.5's.
+  - The adapter: `_DENY_PATTERN` admits `read_file` and captures `resolved`; `_ASKED_READ_PHRASE` and `_ASKED_READ` (an
+    auto-denied read's parenthesised path); `_REFUSED_READ_LINES = 20`; `_usable_path`. `_Stream(workspace="")` holds
+    the workspace, given by `_run(argv, cli, env, workspace="")` from the review call alone (the probe call and the
+    launch-error `_Stream()` unchanged). The read branch is `_Stream._read`, spelled so no deny-kind row's anchor
+    gains a match: `DONE` with a non-empty string `output` counted `read_file`; `ERROR`, `TOOL_ERROR` and a whole
+    `read_file` deny refusal counted `read_file(refused)` and recorded by its resolved path (else its usable `Path`);
+    an `ERROR` carrying `user denied permission for read_file(`, and a `DONE` with no output, recorded as asked
+    (`Path`, resolved path, step); anything else admitted uncounted. `_report_reads` prints, right after the review's
+    `_run` and before its refusal, the `READ DENIES` line, at most twenty `REFUSED READ` lines and
+    `GEMINI ARM REFUSED READS NOT NAMED: <k> more, past the first 20`. The `denied_actions` refusal ends with
+    `_asked_reads`: §2.4's clause per recorded read, or `the stream named no path`. `_posture_refusal` (with
+    `_common_bytes`) replaces 2.8.38's text, as M1c's hand-off pins it. The `BACKEND` line ends
+    ` plan=<…> prompt=<…>`, each through `_render`, `-` when not given.
+  - Below the design (no design change): the `READ DENIES` percentage is form B's bytes × 100 // `_LOGGED_FORM_LIMIT`,
+    floored (the room the adapter allows the form; H13's 14,868 would read lower); the posture refusal gives lengths
+    in UTF-8 bytes, single-quotes the echo (the mode stays repr-quoted), and reads `identical to it (only the mode
+    differs)` for a line equal to the closer form; the auto-denied clauses stop at twenty with a count, say `a path it
+    did not give` when only the resolved path is known, and `the CLI asked to confirm a read at step <n>; the stream
+    named no path` when neither is; a step index is escaped and cut at 12 characters (`-` when absent); a refused read
+    with neither path shows `(the stream named no path)`; `_usable_path` tests `Path.is_absolute()` (ruff PTH117),
+    the same test as `os.path.isabs` on POSIX.
+  - Test edit (check:M1 finding 2): `assertPostureRefused` looked for `logged[:120]` and the mode anywhere in `.diag`.
+    §2.4's refusal echoes "the logged line's first 120 characters … rendered" and keeps its prefix, which names the
+    mode, so both checks now read `self.failed_line(diag)`. This tightens them: another `.diag` line (the CLI's
+    stderr, the uncovered line) can no longer satisfy them. Its nine callers pass (11 posture cells in one run, 3.8 s).
+- **Cells, each alone** (`python3 -m unittest <id>`), green: 25 [5.8 s], 26 [5.5 s], 27 [4.3 s], 28 [6.0 s, both
+  subTests], 29 [5.3 s], 32 [1.9 s, three], 33 [1.7 s, two], 36 [1.8 s, two], 37 [1.7 s, two], 38 [2.7 s, ten], 39,
+  40 and 43 [1.7 s each], 41 [3.2 s], 42 [2.1 s], 44 [5.3 s], 50 [7.8 s, both], 51 [5.2 s, both] and 59 [5.8 s,
+  both]; 30, 31, 34 and 35 [1.7 s each] stay green.
+- **Both touched modules**: 435 tests, 27 failures (subTests), 0 errors, 561 s wall. The 8 failing tests are exactly
+  §2.5's red cells 45, 47–49, 53, 54, 58 and 60; cell 46 stays green. No other cell changed state.
+- **The suite** (`python3 -m unittest discover -s scripts/tests`): 2010 tests, 27 failures (subTests, the same eight
+  tests), 0 errors, 1 skipped, 1494 s wall. No `ENVIRONMENT:` line.
+- **Gate, anchors and manifest.** `trunk check --no-fix` on the adapter, the harness and the test module: no issues
+  (black's wrapping and ruff's D205, D209, ISC004 and PTH117 findings fixed by hand). The adapter's new paths run
+  under the stock Python 3.9.6. Every mutation anchor counts as at M2b (a counting script: 0 rows differ; the 16 rows
+  M2b broke wait for §3 item 6). The manifest moved 24 records by line (19 in the test module, 5 in the harness),
+  each the same path and digest; none is new. No `antigravity-run-*`, `unleashed-review.*`, `unleashed-preflight.*`
+  or `qxdenied-*` directory was left under `/private/tmp`.
 
 ## Files Changed
 
