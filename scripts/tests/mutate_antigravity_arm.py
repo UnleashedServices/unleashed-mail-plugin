@@ -14,9 +14,10 @@ Not a unittest module (it is not named `test_*`): it re-runs suites once per mut
 change to the arm ships, and its output is recorded in the PR.
 
 Usage: PYTHONDONTWRITEBYTECODE=1 python3 scripts/tests/mutate_antigravity_arm.py <repo root> [mutant name ...]
-Exit:  0 every mutant was killed · 1 a mutant survived, an anchor was broken, or a row cannot run on this platform
-       (NOT RUN: declared in NEEDS, or every cell skipped here; see `mutation_platform`) · 2 the baseline failed, a
-       selected name names no row, or NEEDS is wrong
+Exit:  0 every mutant was killed · 1 a mutant survived, an anchor was broken, a cell reported this machine
+       (ENVIRONMENT, COREDEV-3650 §3 item 6), or a row cannot run on this platform (NOT RUN: declared in NEEDS, or
+       every cell skipped here; see `mutation_platform`) · 2 the baseline failed, a selected name names no row, or
+       NEEDS is wrong
 """
 
 from __future__ import annotations
@@ -119,9 +120,10 @@ MUTANTS: list[tuple] = [
     (
         "logged permissions not checked",
         A,
-        # Re-anchored (COREDEV-3641 §3 item 3): black wraps the condition, and the logged permissions are compared by
-        # membership in the two-form set. The whole condition becomes `False`.
-        "        if (\n            found.group(2) != _PERMISSION_MODE\n            or found.group(1) not in _PERMISSIONS_LOGGED\n        ):",
+        # Re-anchored (COREDEV-3641 §3 item 3; COREDEV-3650 §3 item 6): the logged permissions are compared by
+        # membership in the two forms computed from the run's deny list (`forms`), on black's one line. The whole
+        # condition becomes `False`.
+        "        if found.group(2) != _PERMISSION_MODE or found.group(1) not in forms:",
         "        if False:",
         [
             A2 + ".test_logged_tool_permission_not_proceed_in_sandbox",
@@ -134,25 +136,56 @@ MUTANTS: list[tuple] = [
     (
         "1.5.26 permission form not accepted",
         A,
-        '    "&{Allow:[] Deny:[command(*) write_file(*)] Ask:[] V2Migrated:false}",\n',
+        # Re-anchored (COREDEV-3650 §3 item 6): the forms are computed, so `_permissions_logged()` returns form A alone.
+        # The two sites sizing the list by form B (the budget and the `READ DENIES` line) then take the last form, so
+        # the one-member tuple refuses the logged form B rather than ending the adapter with an `IndexError` (V3).
+        '        f"&{{Allow:[] Deny:[{rules}] Ask:[] V2Migrated:false}}",\n',
         "",
         [A2B + ".test_the_1_5_26_posture_passes_the_probe_and_the_review"],
+        [
+            (
+                A,
+                '    size = len(_permissions_logged(deny)[1].encode("utf-8"))\n    if size > _LOGGED_FORM_LIMIT:\n',
+                '    size = len(_permissions_logged(deny)[-1].encode("utf-8"))\n    if size > _LOGGED_FORM_LIMIT:\n',
+            ),
+            (
+                A,
+                '    size = len(_permissions_logged(deny)[1].encode("utf-8"))\n    room = size * 100 // _LOGGED_FORM_LIMIT\n',
+                '    size = len(_permissions_logged(deny)[-1].encode("utf-8"))\n    room = size * 100 // _LOGGED_FORM_LIMIT\n',
+            ),
+        ],
     ),
     (
         "1.5.21 permission form not accepted",
         A,
-        '    "&{Allow:[] Deny:[command(*) write_file(*)] Ask:[]}",\n',
+        # Re-anchored (COREDEV-3650 §3 item 6): `_permissions_logged()` returns form B alone, the two sizing sites
+        # guarded as in the row above.
+        '        f"&{{Allow:[] Deny:[{rules}] Ask:[]}}",\n',
         "",
         [
             A2 + ".test_the_valid_base_run_passes",
             A2B + ".test_a_passing_probe_then_the_review",
         ],
+        [
+            (
+                A,
+                '    size = len(_permissions_logged(deny)[1].encode("utf-8"))\n    if size > _LOGGED_FORM_LIMIT:\n',
+                '    size = len(_permissions_logged(deny)[-1].encode("utf-8"))\n    if size > _LOGGED_FORM_LIMIT:\n',
+            ),
+            (
+                A,
+                '    size = len(_permissions_logged(deny)[1].encode("utf-8"))\n    room = size * 100 // _LOGGED_FORM_LIMIT\n',
+                '    size = len(_permissions_logged(deny)[-1].encode("utf-8"))\n    room = size * 100 // _LOGGED_FORM_LIMIT\n',
+            ),
+        ],
     ),
     (
         "any V2Migrated value accepted",
         A,
-        "            or found.group(1) not in _PERMISSIONS_LOGGED\n",
-        '            or re.sub(r"V2Migrated:\\w+", "V2Migrated:false", found.group(1)) not in _PERMISSIONS_LOGGED\n',
+        # Re-anchored (COREDEV-3650 §3 item 6), as are the four rows after it: the membership test is in the computed
+        # `forms`, on the condition's one line.
+        "        if found.group(2) != _PERMISSION_MODE or found.group(1) not in forms:\n",
+        '        if found.group(2) != _PERMISSION_MODE or re.sub(r"V2Migrated:\\w+", "V2Migrated:false", found.group(1)) not in forms:\n',
         [
             A2 + ".test_logged_permissions_with_v2_migrated_true",
             A2B + ".test_a_v2_migrated_true_posture_in_the_probe_stops_the_review",
@@ -161,8 +194,8 @@ MUTANTS: list[tuple] = [
     (
         "permissions accepted by form A's prefix",
         A,
-        "            or found.group(1) not in _PERMISSIONS_LOGGED\n",
-        "            or not found.group(1).startswith(_PERMISSIONS_LOGGED[0][:-1])\n",
+        "        if found.group(2) != _PERMISSION_MODE or found.group(1) not in forms:\n",
+        "        if found.group(2) != _PERMISSION_MODE or not found.group(1).startswith(forms[0][:-1]):\n",
         [
             A2 + ".test_logged_permissions_with_v2_migrated_true",
             A2 + ".test_logged_permissions_with_a_field_after_v2_migrated",
@@ -172,22 +205,23 @@ MUTANTS: list[tuple] = [
     (
         "permissions accepted by the V2Migrated suffix",
         A,
-        "            or found.group(1) not in _PERMISSIONS_LOGGED\n",
-        '            or (found.group(1) not in _PERMISSIONS_LOGGED and not found.group(1).endswith(" V2Migrated:false}"))\n',
+        "        if found.group(2) != _PERMISSION_MODE or found.group(1) not in forms:\n",
+        '        if found.group(2) != _PERMISSION_MODE or (found.group(1) not in forms and not found.group(1).endswith(" V2Migrated:false}")):\n',
         [A2 + ".test_logged_1_5_26_permissions_with_another_deny_list"],
     ),
     (
         "permission fields compared in any order",
         A,
-        "            or found.group(1) not in _PERMISSIONS_LOGGED\n",
-        '            or sorted(re.findall(r"\\w+:(?:\\[[^\\]]*\\]|\\w+)", found.group(1))) not in [sorted(re.findall(r"\\w+:(?:\\[[^\\]]*\\]|\\w+)", form)) for form in _PERMISSIONS_LOGGED]\n',
+        "        if found.group(2) != _PERMISSION_MODE or found.group(1) not in forms:\n",
+        '        if found.group(2) != _PERMISSION_MODE or sorted(re.findall(r"\\w+:(?:\\[[^\\]]*\\]|\\w+)", found.group(1))) not in [sorted(re.findall(r"\\w+:(?:\\[[^\\]]*\\]|\\w+)", form)) for form in forms]:\n',
         [A2 + ".test_logged_permissions_with_v2_migrated_out_of_order"],
     ),
     (
         "form B skips the toolPermission check",
         A,
-        "            found.group(2) != _PERMISSION_MODE\n",
-        "            (found.group(2) != _PERMISSION_MODE and found.group(1) not in _PERMISSIONS_LOGGED[1:])\n",
+        # Re-anchored (COREDEV-3650 §3 item 6): the mode test is on the condition's one line, and form B is `forms[1:]`.
+        "        if found.group(2) != _PERMISSION_MODE or found.group(1) not in forms:\n",
+        "        if (found.group(2) != _PERMISSION_MODE and found.group(1) not in forms[1:]) or found.group(1) not in forms:\n",
         [A2 + ".test_logged_1_5_26_permissions_not_proceed_in_sandbox"],
     ),
     (
@@ -256,8 +290,9 @@ MUTANTS: list[tuple] = [
     (
         "grants-v2 shape checked only under form B",
         A,
+        # Mutation rewritten (COREDEV-3650 §3 item 6), its anchor kept: form B is the computed `forms[1:]`.
         "    migrations, problem = keyed(\n",
-        '    form_b = any(found.group(1) in _PERMISSIONS_LOGGED[1:] for found in settings)\n    migrations, problem = ([], "") if not form_b else keyed(\n',
+        '    form_b = any(found.group(1) in forms[1:] for found in settings)\n    migrations, problem = ([], "") if not form_b else keyed(\n',
         [A2 + ".test_logged_1_5_21_permissions_with_a_grants_v2_migration_enabled"],
     ),
     (
@@ -919,22 +954,24 @@ MUTANTS: list[tuple] = [
     (
         "allow rule added",
         A,
-        '"permissions":{"deny":["command(*)","write_file(*)"]}}\'',
-        '"permissions":{"allow":["command(*)"],"deny":["command(*)","write_file(*)"]}}\'',
+        # Re-anchored (COREDEV-3650 §3 item 6), as are the two rows after it: the settings string is computed by
+        # `_settings()`, whose fixed rules are `_FIXED_DENIES`. Here `_settings()` emits an `allow` key.
+        '        {"toolPermission": _PERMISSION_MODE, "permissions": {"deny": list(deny)}},\n',
+        '        {"toolPermission": _PERMISSION_MODE, "permissions": {"allow": ["command(*)"], "deny": list(deny)}},\n',
         [T + "A4WhatTheCliReceives"],
     ),
     (
         "command deny dropped",
         A,
-        '"permissions":{"deny":["command(*)","write_file(*)"]}}\'',
-        '"permissions":{"deny":["write_file(*)"]}}\'',
+        '_FIXED_DENIES: Final[tuple[str, ...]] = ("command(*)", "write_file(*)")\n',
+        '_FIXED_DENIES: Final[tuple[str, ...]] = ("write_file(*)",)\n',
         [T + "A4WhatTheCliReceives"],
     ),
     (
         "write deny dropped",
         A,
-        '"permissions":{"deny":["command(*)","write_file(*)"]}}\'',
-        '"permissions":{"deny":["command(*)"]}}\'',
+        '_FIXED_DENIES: Final[tuple[str, ...]] = ("command(*)", "write_file(*)")\n',
+        '_FIXED_DENIES: Final[tuple[str, ...]] = ("command(*)",)\n',
         [T + "A4WhatTheCliReceives"],
     ),
     (
@@ -1105,10 +1142,10 @@ MUTANTS: list[tuple] = [
     (
         "revision 6 permission forms accepted",
         A,
-        # Re-anchored (COREDEV-3641 §3 item 3): the set is a tuple of the two measured forms, so it is widened by
-        # unpacking it beside the two revision-6 forms.
-        "            or found.group(1) not in _PERMISSIONS_LOGGED\n",
-        '            or found.group(1) not in (*_PERMISSIONS_LOGGED, "<nil>", "&{Allow:[] Deny:[] Ask:[]}")\n',
+        # Re-anchored (COREDEV-3641 §3 item 3; COREDEV-3650 §3 item 6): the set is a tuple of the two forms computed
+        # from the run's deny list (`forms`), so it is widened by unpacking it beside the two revision-6 forms.
+        "        if found.group(2) != _PERMISSION_MODE or found.group(1) not in forms:\n",
+        '        if found.group(2) != _PERMISSION_MODE or found.group(1) not in (*forms, "<nil>", "&{Allow:[] Deny:[] Ask:[]}"):\n',
         [
             A2 + ".test_logged_permissions_without_any_rule",
             A2 + ".test_logged_permissions_with_an_empty_deny_list",
@@ -1267,9 +1304,11 @@ MUTANTS: list[tuple] = [
             A2B + ".test_a_widened_posture_in_the_probe_stops_the_review",
         ],
         [
+            # Re-anchored (COREDEV-3650 §3 item 6): the probe's `_read_log` call also takes the list; the third edit
+            # guards D5's hooks-pairs comparison, as the second guards the version's.
             (
                 A,
-                '    probe_facts, problem = _read_log(\n        args.agy_log + ".probe", None, None, config, workspace\n    )',
+                '    probe_facts, problem = _read_log(\n        args.agy_log + ".probe", None, None, config, workspace, deny\n    )',
                 '    probe_facts, problem = None, ""',
             ),
             (
@@ -1277,13 +1316,20 @@ MUTANTS: list[tuple] = [
                 '    if facts["version"] != probe_facts["version"]:',
                 '    if probe_facts is not None and facts["version"] != probe_facts["version"]:',
             ),
+            (
+                A,
+                '    if facts["hook_pairs"] != probe_facts["hook_pairs"]:',
+                '    if probe_facts is not None and facts["hook_pairs"] != probe_facts["hook_pairs"]:',
+            ),
         ],
     ),
     (
         "probe posture not asserted",
         A,
-        '    probe_facts, problem = _read_log(\n        args.agy_log + ".probe", None, None, config, workspace\n    )',
-        '    probe_facts, problem = {"version": "1.5.21"}, ""',
+        # Re-anchored (COREDEV-3650 §3 item 6): the call also takes the list, and the stand-in carries the fixtures'
+        # base hooks pairs (`loaded 2 named hooks from 1 hooks.json file(s)`) under D5's key.
+        '    probe_facts, problem = _read_log(\n        args.agy_log + ".probe", None, None, config, workspace, deny\n    )',
+        '    probe_facts, problem = {"version": "1.5.21", "hook_pairs": {(2, 1)}}, ""',
         [A2B],
     ),
     (
@@ -1848,8 +1894,9 @@ MUTANTS: list[tuple] = [
     (
         "probe built without the sandbox flag",
         A,
-        '        args.agy_log + ".probe",\n    )\n',
-        '        args.agy_log + ".probe",\n    )\n    probe_argv.remove("--sandbox")\n',
+        # Re-anchored (COREDEV-3650 §3 item 6): the probe's `_argv` call ends with the list.
+        '        args.agy_log + ".probe",\n        deny,\n    )\n',
+        '        args.agy_log + ".probe",\n        deny,\n    )\n    probe_argv.remove("--sandbox")\n',
         [A2B + ".test_the_probe_argv_is_the_reviews_but_three_values"],
     ),
     (
@@ -1869,8 +1916,9 @@ MUTANTS: list[tuple] = [
     (
         "probe posture asserted only after the review",
         A,
-        '    probe_facts, problem = _read_log(\n        args.agy_log + ".probe", None, None, config, workspace\n    )\n    if problem:\n        return _fail(f"settings probe: {problem}")\n',
-        '    probe_facts, probe_problem = _read_log(\n        args.agy_log + ".probe", None, None, config, workspace\n    )\n',
+        # Re-anchored (COREDEV-3650 §3 item 6): both `_read_log` calls also take the list, and black wraps the review's.
+        '    probe_facts, problem = _read_log(\n        args.agy_log + ".probe", None, None, config, workspace, deny\n    )\n    if problem:\n        return _fail(f"settings probe: {problem}")\n',
+        '    probe_facts, probe_problem = _read_log(\n        args.agy_log + ".probe", None, None, config, workspace, deny\n    )\n',
         [
             A2B + ".test_a_widened_posture_in_the_probe_stops_the_review",
             A2B + ".test_an_operator_grant_in_the_probe_stops_the_review",
@@ -1878,8 +1926,8 @@ MUTANTS: list[tuple] = [
         [
             (
                 A,
-                "    facts, problem = _read_log(args.agy_log, args.model, args.label, config, workspace)\n",
-                '    if probe_problem:\n        return _fail(f"settings probe: {probe_problem}")\n    facts, problem = _read_log(args.agy_log, args.model, args.label, config, workspace)\n',
+                "    facts, problem = _read_log(\n        args.agy_log, args.model, args.label, config, workspace, deny\n    )\n",
+                '    if probe_problem:\n        return _fail(f"settings probe: {probe_problem}")\n    facts, problem = _read_log(\n        args.agy_log, args.model, args.label, config, workspace, deny\n    )\n',
             ),
         ],
     ),
@@ -2468,7 +2516,11 @@ def _cells(cells: list[str], root: Path) -> subprocess.CompletedProcess:
 
 def _run_one(root: Path, mutant: tuple) -> bool:
     """Apply one mutant (its edit and any further edits it carries), run its cells, restore every file it touched
-    byte-for-byte. True when the mutant was killed."""
+    byte-for-byte. True when the mutant was killed.
+
+    A cell whose output carries `ENVIRONMENT:` (COREDEV-3650 §3 item 5's shared check) failed on a refusal another
+    process's entry at a shared level can cause, which says nothing about the mutant: the row is scored broken and
+    printed `ENVIRONMENT`, never `RED (killed)`."""
     name, path, old, new, cells = mutant[:5]
     edits = [(path, old, new), *(mutant[5] if len(mutant) > 5 else ())]
     originals: dict[str, str] = {}
@@ -2496,6 +2548,12 @@ def _run_one(root: Path, mutant: tuple) -> bool:
             (root / edit_path).write_text(original, encoding="utf-8")
             if _digest(root / edit_path) != digests[edit_path]:
                 raise SystemExit(f"{edit_path} was NOT restored byte-for-byte")
+    if "ENVIRONMENT:" in result.stdout + result.stderr:
+        print(
+            f"{'ENVIRONMENT':18} {name}: a cell refused for a reason this machine's shared levels can cause; "
+            "not scored"
+        )
+        return False
     killed = result.returncode != 0
     print(f"{'RED (killed)' if killed else 'GREEN — SURVIVED':18} {name}")
     return killed

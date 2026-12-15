@@ -1638,6 +1638,73 @@ COREDEV-3644, COREDEV-3648 and COREDEV-3649 stay open and are not absorbed.
   `scripts/pty-capture.py`, the test module, the manifest and this plan): no new issues. The adapter moves and adds no
   record; this entry adds one, its bullet naming the shape check's two sites (prose), so the manifest holds 685;
   `--check` and the scan exit 0.
+- **M2e, the existing rows and the runner** (§3 item 6, §4 V3; `scripts/tests/mutate_antigravity_arm.py` only). Rows
+  are cited by their opening parenthesis at e8f47a7, as §3 item 6 cites them. The tables ran under the default
+  `python3`, 3.14.2.
+  - Static anchor pass, before: a script importing both tables counts each row's anchor and each extra edit, applying
+    them in turn as `_run_one` does. It found 334 rows (256 and 78), 16 of them not at 1, all adapter rows. Fifteen are
+    the ones §3 item 6 expects: `:119`, `:134`, `:141`, `:151`, `:161`, `:172`, `:179`, `:921`, `:928`, `:935`, `:1107`,
+    `:1284`, `:1850`, `:1871` (anchor and extra edit both at 0) and `:1262` (its first extra edit at 0). The sixteenth
+    is `:186`, whose anchor is at 0. That puts `:186` in the re-anchored set with its cells unchanged, as M2d's pass
+    found.
+  - Red first, before re-anchoring. `mutate_antigravity_arm.py` ran 32 rows by name. The baseline was green (38 cell
+    ids). The fifteen printed `OPERATOR BROKEN` (`an anchor … occurs 0 times`). The seventeen expected to stay printed
+    `RED (killed)`: `:193`, `:207`, `:218`, `:229`, `:613`, `:786`, `:797`, `:808`, `:815`, `:822`, `:997`, `:1223`,
+    `:1324`, `:1331`, `:1678`, `:1688` and `:1895`. Result `survivors/broken/not run: 15 of 32`, exit 1, 122 s.
+    `mutate_gemini_cli_arm.py . "held answer discarded on exit"` (its `:188`) was baseline green, `RED (killed)`, exit
+    0, 13 s. No row was broken outside the expected set except `:186`.
+  - Re-anchored on the computed code, with cells unchanged:
+    - `:119`, `:151`, `:161`, `:172`, `:179` and `:1107` each make their old change on the posture test's one line,
+      `found.group(1) not in forms`. `:186` makes its old change on the mode half of the same line, with
+      `forms[1:]`. `:256` keeps its anchor, and its mutation now reads `forms[1:]`.
+    - `:134` drops form B's f-string from `_permissions_logged()`, and `:141` drops form A's.
+    - `:921` gives `_settings()` an `allow` key. `:928` and `:935` drop `command(*)` and `write_file(*)` from
+      `_FIXED_DENIES`.
+    - `:1262`'s first extra edit and `:1284`'s and `:1871`'s anchors quote the `_read_log(…, workspace, deny)` calls.
+      `:1871`'s extra edit quotes the review call as black wraps it.
+    - `:1262` gains a third extra edit, `probe_facts is not None and` before the hooks-pairs comparison.
+    - `:1284`'s dict now carries `"hook_pairs": {(2, 1)}`.
+    - `:1850` anchors on the probe `_argv` call's tail, `…".probe",\n        deny,\n    )\n`.
+  - Below the design (no design change): `:134` and `:141` each carry two extra edits. Taken alone, the one-member
+    tuple ends the adapter before the probe with `IndexError` at `_list_problem`'s `_permissions_logged(deny)[1]`. Run
+    alone, the cell then failed `0 != 1` with a Traceback in `.diag`, which is not a kill for the row's reason (V3). So
+    the two form-B sizing sites, the budget and the `READ DENIES` line, take `[-1]`. This is the guard §3 item 6 gives
+    `:1262` and `:1284`, and each row still accepts one form alone.
+  - The runner. `_run_one` scores a row as broken when its cells' output carries `ENVIRONMENT:`. It prints
+    `ENVIRONMENT`, counts the row in `survivors/broken/not run` and never prints `RED (killed)`. The docstring's exit
+    line names this.
+    - The check used a scratch copy and a synthetic row held in memory, which set `_LOGGED_FORM_LIMIT` to 1, so A2's
+      base run refuses on an undeclared phrase. Through `main()` it printed `ENVIRONMENT`, `survivors/broken/not run: 1
+      of 2` and returned 1. A control row in the same run printed `RED (killed)`.
+    - Under HEAD's table, before this change, the same synthetic row printed `RED (killed)` and returned 0.
+  - Per row (§4 V3), in a scratch copy made with `git archive HEAD` plus the working table. Each row's edits were
+    applied, then `py_compile` (rc 0). Each named cell ran alone, through a wrapper that records every `.diag` the
+    fixture reads. Each file's SHA-256 matched after restoring. Every cell failed on an assertion (no `ERROR` entry),
+    no `.diag` held `Traceback`, and no output held `ENVIRONMENT:`. Then the table ran the row by name in the worktree
+    and printed `RED (killed)`, with exit 0 and the adapter's SHA-256 unchanged; the seventeen by-name runs took 73 s.
+
+    | Row | Named cells: FAIL (short) |
+    | --- | --- |
+    | `:119` | both A2 cells: `4 != 0` (accepted, rc 0) |
+    | `:134` | A2b 1.5.26 base: `0 != 4` (the probe refuses form B) |
+    | `:141` | A2 base run and A2b passing probe: each `0 != 4` (the probe refuses form A) |
+    | `:151` | both cells: `4 != 0` |
+    | `:161` | all three cells: `4 != 0` |
+    | `:172`, `:179`, `:186`, `:256` | the one cell each: `4 != 0` |
+    | `:921` | A4: 2 of 5 FAIL, incl. cell 23, on the `{"deny"}` key set (`allow` present) |
+    | `:928`, `:935` | A4: 2 of 5 FAIL, incl. cell 23, each `Lists differ` (the fixed rule missing) |
+    | `:1107` | both cells: `4 != 0` |
+    | `:1262` | passing probe: efforts `[probe, xhigh] != [xhigh]`; widened posture: `4 != 0` |
+    | `:1284` | A2b: 10 of 19 FAIL entries; the widened-posture and operator-grant cells `4 != 0`, the 1.5.26 cells on the stand-in's version |
+    | `:1850` | probe argv: `17 != 16` (no `--sandbox`) |
+    | `:1871` | both cells: `Lists differ: [] != [<the review's call>]` (the review ran) |
+
+  - The seventeen expected to stay, re-run by name under the new runner (the old one would have scored an
+    `ENVIRONMENT:` failure as a kill): baseline green (22 cell ids), each `RED (killed)`, `0 of 17`, exit 0, 110 s.
+  - Static anchor pass, after: 334 rows, every count 1 (0 rows not at 1).
+  - `test_mutation_platform` ran 10 tests, OK. `test_python39_floor` ran 26, OK, and `test_doc_gates` 65, OK. The
+    table parses under `/usr/bin/python3` 3.9.6 (`feature_version=(3, 9)`). `trunk check --no-fix` on the table
+    reported no issues. No test changed. The logs are kept outside the repository.
 
 ## Files Changed
 
