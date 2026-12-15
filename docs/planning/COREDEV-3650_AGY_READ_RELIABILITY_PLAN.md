@@ -2,7 +2,7 @@
 
 **Status:** In Progress
 **Created:** 2026-12-08
-**Last Updated:** 2026-12-14
+**Last Updated:** 2026-12-15
 **Ticket:** COREDEV-3650 (Bug; parent Epic COREDEV-2485; Relates COREDEV-3641, COREDEV-3527), with COREDEV-3652 (Bug;
 Relates COREDEV-3650) and the diagnosability gap in COREDEV-3652's comment 19258
 **Branch:** `fix/COREDEV-3650-agy-read-reliability` off `origin/alpha` (e8f47a7, plugin 2.8.38), PR into `alpha`. The
@@ -1234,7 +1234,7 @@ COREDEV-3644, COREDEV-3648 and COREDEV-3649 stay open and are not absorbed.
 
 - [x] M1: §5 item 2's gate check; §3 item 5's fixtures, the `post-staging` row's edit, and the 62 cells, as §4 V1
       states.
-- [ ] M2: implementation (§3 items 0–4 and 6); §4 V2, V3.
+- [x] M2: implementation (§3 items 0–4 and 6); §4 V2, V3.
 - [ ] M3: docs, version 2.8.39 and the callers manifest (§3 items 7–9); §4 V4, V5.
 - [ ] M4: §4 V7 (V7b before V7c).
 - [ ] M5: §7's tickets; §4 V6; §5 items 3–4.
@@ -2119,6 +2119,27 @@ COREDEV-3644, COREDEV-3648 and COREDEV-3649 stay open and are not absorbed.
   - `trunk check --no-fix` on both tables and this plan: no issues. The manifest is unchanged at 685 records (this
     entry adds none; the generator rewrote it byte-identical); `--check` and the scan exit 0, before and after it.
   - Milestone M2 stays open: V3's whole-table runs are its remaining step.
+- **M2j, V3's whole tables** (§4 V3). No code, test or table changed; this entry and M2's tick are the only edits.
+  From the worktree root at `d9aea4e`, `CLAUDE_CONFIG_DIR` unset, `PYTHONDONTWRITEBYTECODE=1`, Python 3.14.2, nothing
+  else of this plugin running. The runner was detached in a new session with SIGINT, SIGQUIT and SIGHUP at their
+  defaults; it prints them first and refuses to run when one is ignored.
+  - Cell 43 alone: OK; `READ DENIES 75 rules, 2521 bytes, 18% of the 14000-byte budget (1 uncovered)`.
+  - `mutate_antigravity_arm.py .`: baseline green (295 cell ids, 0 skipped here), every row `RED (killed)`,
+    `survivors/broken/not run: 0 of 378`, exit 0, 36 min.
+  - Cell 43 alone again: OK; 74 rules, 2471 bytes, 17%.
+  - `mutate_gemini_cli_arm.py .`: `BASELINE GREEN 20 cells, unmutated, 0 skipped here`,
+    `survivors/broken/not run: 0`, exit 0, 16 min.
+  - After both: the SHA-256 of the adapter, the harness, the preflight, both suites and both tables was unchanged,
+    and `git status` was clean. Row 7's mutant (the cleanup's `TREE_RUN` line dropped) left its one fixture run
+    directory under `/private/tmp`, as M2i expected; it was removed.
+  - An earlier run is void and not counted. It was launched with `nohup … &`, so it inherited SIGINT and SIGQUIT as
+    ignored (bash's rule for an asynchronous command without job control). Cell 61's round then ignored the INT,
+    completed and exited 0, and the antigravity baseline failed on `assertNotEqual(0, rc)`; its gemini-cli table
+    reported 0. The cell alone in the foreground: 6 of 6 OK; with SIGINT ignored at entry: the same failure. The
+    harness is right to keep ignoring a signal ignored at entry; the table's verdict should name the environment
+    instead (COREDEV-3678).
+  - The M2 security check's seven LOW findings are filed as COREDEV-3677.
+  - Milestone M2 is done.
 
 ## Files Changed
 
