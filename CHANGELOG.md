@@ -13,6 +13,24 @@ from the host app's `MAJOR.MINORRELEASE.YYMMBB` scheme in `docs/VERSIONING.md`).
 
 ## [Unreleased]
 
+## [2.8.39] — 2026-12-21
+
+### Fixed
+
+- **The plan gate's Gemini arm runs again on Antigravity CLI 1.6.** Versions 1.6.0 and 1.6.1 log the same model
+  under a display name without a generation number, and the arm refused every round on it. The arm now expects
+  that name. The model and the effort are unchanged, and the model id is still asserted in two places. Any other
+  name is refused, and now the old one too: if the display name changes again, every round on this backend stops
+  until the expected name is changed by review, and the refusal names both. On 1.6.1 the core deny cells were run
+  (one command shape per refusal kind, the writes, a delegate and the parse evidence); the writable map and the
+  broader re-measurement are still to come. The version floor is unchanged at 1.5.21, but a CLI that logs the old
+  name is refused on the name.
+
+### Tests
+
+- The documentation gate that looks for a second copy of the label now also sees a name without a number followed
+  by an effort word in parentheses; three label shapes and two prose strings added.
+
 ## [2.8.38] — 2026-12-08
 
 ### Fixed
