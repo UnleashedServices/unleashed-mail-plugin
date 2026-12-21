@@ -1,6 +1,6 @@
 # COREDEV-3695 — The Gemini arm accepts the model label that Antigravity CLI 1.6 logs
 
-**Status:** Planning (gate round 2)
+**Status:** Planning (gate round 3)
 **Created:** 2026-12-21
 **Last Updated:** 2026-12-21
 **Ticket:** COREDEV-3695 (Bug; parent Epic COREDEV-2485; Relates COREDEV-3527, COREDEV-3650)
@@ -198,10 +198,16 @@ Not changed: the adapter, both preflights, the capture wrapper, `scripts/tests/t
   - (b) One full review through `capture-gemini-review.sh` in a scratch repository under the home directory, as in N9:
     exit 0, `TREE=clean`, an anchored verdict, `antigravity` as the third field of `.model`, and a `.diag` summary that
     names V5's version and the new label.
+  - **What (c) and (e) may excuse.** Each excuses one cause, and only when that cause is the round's only failure. The
+    adapter writes its reason or its summary to `.diag` before the harness checks the live tree, the staged plan and
+    prompt, and the disposable copy (`isolated-gemini-review.sh:886-954`), so one round can hold a cause named below
+    and a failure of its own. So neither rule applies unless the harness's last line says `TREE=clean` with `EXIT=0` or
+    `EXIT=4` and the harness printed no `GATE FAILED` line; for (a), unless the preflight reports no changed and no
+    unreadable checkout. Any other round falls under (f), whatever its `.diag` says.
   - (c) **The version rule.** N10 measured 1.6.1. If V5's version is another one, N10's four cells run on it before (a),
     with the prompts and pass criteria of COREDEV-3641 §1, G13 to G16. The CLI updates itself, so the version can also
-    change during V5. Two things show that: the summary of (a) or (b) names another version, or the adapter refuses
-    because the CLI file changed or because the probe and the review ran different versions
+    change during V5. Two things show that: a cell's log or the summary of (a) or (b) names another version, or the
+    adapter refuses because the CLI file changed or because the probe and the review ran different versions
     (`antigravity-review-run.py:300-303`, `:372-376`). Either way the result is not accepted, the version is recorded
     again, and (c), (a) and (b) start again on it. If a cell fails, or the label has changed again, the work stops and
     this plan is revised.
@@ -218,7 +224,8 @@ Not changed: the adapter, both preflights, the capture wrapper, `scripts/tests/t
     `:369`). One new capture, on a new leaf, may follow, and only a capture that meets all of (b) completes V5. A restart
     under (c) allows one new retry.
   - (f) **Every other outcome.** A failure of (a) or (b) that neither (c) nor (e) covers, refused or not, leaves V5 open,
-    and it is reported as open. While V5 is open no PR is opened or merged.
+    and it is reported as open with its cause. No later green completes V5 until that cause is explained in the Progress
+    Log. While V5 is open no PR is opened or merged.
   - The CLI's logs and records carry the account email, so nothing is copied from them into the PR or the ticket.
 
 ### 5. Rollout
@@ -275,6 +282,10 @@ Not changed: the adapter, both preflights, the capture wrapper, `scripts/tests/t
   gate's pattern knows `Max` and states its limits, and V1 says what its green does not show.
 - Two read-only checks of revision 2 before round 2 found no blocker or high. V5 was rewritten so that a CLI update in the
   middle of a round has one outcome, and every other failure has one too.
+- Gate round 2, on revision 2: Codex REQUEST_CHANGES with one medium finding; it found the design supported by the code
+  and five of the six round 1 findings closed. The Gemini arm did not run (§5 item 1). Revision 3 closes the rest: V5
+  (c) and (e) no longer apply to a round that also failed a check of the harness, and an open V5 needs its cause
+  explained.
 
 ## Files Changed
 
@@ -295,3 +306,4 @@ Not changed: the adapter, both preflights, the capture wrapper, `scripts/tests/t
 | Round | Gemini | Codex | Combined |
 | --- | --- | --- | --- |
 | 1 | MISSING (not run: the route waits for the owner) | REQUEST_CHANGES | REQUEST_CHANGES |
+| 2 | MISSING (not run: the route waits for the owner) | REQUEST_CHANGES | REQUEST_CHANGES |
