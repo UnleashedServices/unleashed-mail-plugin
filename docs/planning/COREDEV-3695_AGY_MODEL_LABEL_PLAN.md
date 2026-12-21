@@ -265,8 +265,8 @@ Not changed: the adapter, both preflights, the capture wrapper, `scripts/tests/t
 
 - [x] M1: gate approved (both reviewers), gate check run
 - [x] M2: §3 items 1 to 3, V1, V2 (V1's installed red runs beside V5)
-- [ ] M3: §3 items 4 and 5, V3, V4
-- [ ] M4: V5 live (with (d)'s repeats if it changed text); DRAFT PR into `alpha`; Jira updated
+- [x] M3: §3 items 4 and 5, V3, V4
+- [x] M4: V5 live ((d) had nothing to repeat); DRAFT PR into `alpha`; Jira updated
 - [ ] M5: after the promotion, the installed copy checked in a restarted session (§5 item 4)
 
 ## Progress Log
@@ -302,6 +302,26 @@ Not changed: the adapter, both preflights, the capture wrapper, `scripts/tests/t
     section, `marketplace.json`, `CHANGELOG.md`); after item 4 it exits 0.
 - The independent check found no blocker or high. Its wording points are taken in `README.md`, `CHANGELOG.md` and
   `SKILL.md` `:102`: the versions measured, the old name as newly refused, and what the gate's pattern sees.
+- §3 items 4 and 5 are commit a62014c. V3 and V4 ran on it:
+  - The validation list: every step exits 0 except two, and neither comes from this change.
+    - `shellcheck` exits 1 with one warning, SC2337, at `scripts/review/linux-primitive-probe.sh:127`. The rule is new in
+      shellcheck 0.12.0, the warning is the same at e8f47a7, and this change does not touch that file (COREDEV-3684).
+    - The scripts suite ran in two halves at the same time: 1,950 tests (319 and 1,631), 1 skipped, 1 failure. The failure
+      is the drift hook's `test_it_returns_instead_of_blocking_on_cat`, which fails when `CLAUDE_CONFIG_DIR` is set
+      (COREDEV-3648). With the variable unset that module's 52 tests pass; with it set the same one test fails.
+  - Trunk's pinned shellcheck 0.11.0 is killed at start on this machine's macOS beta, so its check could not run on the
+    shell scripts. The commit used 0.12.0 through a local override that is not committed (COREDEV-3702).
+  - The mutation table, whole, in a scratch clone at a62014c: `survivors/broken/not run: 0 of 256`, exit 0, and the clone
+    unchanged afterwards.
+  - V4: `codex review --base origin/alpha` found no actionable regression.
+- V5, live on 1.6.1, the version that N10 measured. So (c) and (d) had nothing to do, and (e)'s retry was not used.
+  - V1's installed red: the 2.8.38 preflight refuses with N1's line, exit 1.
+  - (a) `gemini preflight: healthy (antigravity, gemini-4-neon-xhigh, attempt 1)`; the `.diag` summary has
+    `version=1.6.1` and `label="Gemini Neon (XHigh)"`.
+  - (b) One full review in a scratch repository, at the first try: exit 0, `TREE=clean`, `BACKEND=antigravity`,
+    `tools=read_file:2`, `antigravity` as the third field of `.model`, the same version and label, and a 6,022-byte review
+    that found the plan's planted path defect and ends in `VERDICT: REQUEST_CHANGES`. No `agy` process was left.
+- After a62014c only this file and the regenerated callers manifest changed.
 
 ## Files Changed
 
