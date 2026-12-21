@@ -1,4 +1,4 @@
-# UnleashedMail — Claude Code Plugin v2.8.38
+# UnleashedMail — Claude Code Plugin v2.8.39
 
 A multi-agent development plugin for **UnleashedMail**, a native macOS 15+ email client supporting Gmail and Microsoft Graph, built with Swift 6, SwiftUI, AppKit, WKWebView, GRDB.swift (SQLCipher), and MVVM architecture.
 
@@ -7,6 +7,18 @@ A multi-agent development plugin for **UnleashedMail**, a native macOS 15+ email
 > v2.2.0 introduces [`AGENT_CONTRACTS.md`](AGENT_CONTRACTS.md) — the source of truth for cross-agent boundaries (release contract, plan-implement gate, data→logic→ui handoff, AI pipeline ownership, code review pipeline, CI pinning, MCP tool prefixes, mandatory project gates). When two agents disagree about a boundary, the contracts doc wins.
 
 ## What's New
+
+### v2.8.39
+
+**The plan gate's Gemini arm runs on Antigravity CLI 1.6 again.** Versions 1.6.0 and 1.6.1 log the same model
+under a display name without a generation number, and the arm refused every round on it. The arm now expects
+that name. The model and the effort are unchanged, and the model id is still asserted in two places.
+
+- **Refused:** any other name, and now the old one too. If the display name changes again, every round on this
+  backend stops until the expected name is changed by review, and the refusal names both.
+- **What ran on 1.6.1:** the core deny cells (one command shape per refusal kind, the writes, a delegate and
+  the parse evidence). The writable map and the broader re-measurement are still to come.
+- **Minimum version:** still 1.5.21, but a CLI that logs the old name is refused on the name.
 
 ### v2.8.38
 

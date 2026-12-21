@@ -1,6 +1,6 @@
 # COREDEV-3695 — The Gemini arm accepts the model label that Antigravity CLI 1.6 logs
 
-**Status:** Planning (gate round 3)
+**Status:** In Progress (approved in gate round 3; M1 and M2 done)
 **Created:** 2026-12-21
 **Last Updated:** 2026-12-21
 **Ticket:** COREDEV-3695 (Bug; parent Epic COREDEV-2485; Relates COREDEV-3527, COREDEV-3650)
@@ -263,8 +263,8 @@ Not changed: the adapter, both preflights, the capture wrapper, `scripts/tests/t
 
 ## Milestones
 
-- [ ] M1: gate approved (both reviewers), gate check run
-- [ ] M2: §3 items 1 to 3, V1, V2
+- [x] M1: gate approved (both reviewers), gate check run
+- [x] M2: §3 items 1 to 3, V1, V2 (V1's installed red runs beside V5)
 - [ ] M3: §3 items 4 and 5, V3, V4
 - [ ] M4: V5 live (with (d)'s repeats if it changed text); DRAFT PR into `alpha`; Jira updated
 - [ ] M5: after the promotion, the installed copy checked in a restarted session (§5 item 4)
@@ -286,11 +286,29 @@ Not changed: the adapter, both preflights, the capture wrapper, `scripts/tests/t
   and five of the six round 1 findings closed. The Gemini arm did not run (§5 item 1). Revision 3 closes the rest: V5
   (c) and (e) no longer apply to a round that also failed a check of the harness, and an open V5 needs its cause
   explained.
+- Gate round 3, on revision 3 (digest 52b4324a…): Gemini APPROVE, on the `gemini-cli` fallback, which the owner approved
+  for this ticket's plan reviews; Codex APPROVE_WITH_NOTES. Gate check: `GATE OK — APPROVE_WITH_NOTES`. The edits to this
+  file after that line are record-keeping only.
+- Codex's one note (LOW), carried here as the reading to follow: the signals in "What (c) and (e) may excuse" are for the
+  rounds (a) and (b). A deny cell prints no harness summary, so a restart because of a cell's log needs that cell's other
+  pass criteria to hold. A cell that fails still stops the work.
+- §3 items 1 to 4 done, test first. Baseline at b066d96: `test_doc_gates.py` 65 tests OK,
+  `test_antigravity_arm` 292 tests OK, none skipped.
+  - V2 (a): red with exactly the three new label subtests (`failures=3`, no import error), then 65 OK.
+  - V2 (b): with the planted comment the named test passes on the old pattern and fails on the new one, with "the
+    antigravity adapter carries a second model label". An independent check repeated both halves.
+  - V1, unit half: `test_antigravity_arm` 292 tests OK with the new literal, none skipped.
+  - Version red: with `plugin.json` alone at 2.8.39 the strict check exits 1 with 4 problems (README title, README
+    section, `marketplace.json`, `CHANGELOG.md`); after item 4 it exits 0.
+- The independent check found no blocker or high. Its wording points are taken in `README.md`, `CHANGELOG.md` and
+  `SKILL.md` `:102`: the versions measured, the old name as newly refused, and what the gate's pattern sees.
 
 ## Files Changed
 
 - `docs/planning/COREDEV-3695_AGY_MODEL_LABEL_PLAN.md` (new)
-- `scripts/review/callers-scan-exemptions.tsv` (the records for this plan)
+- `scripts/review/callers-scan-exemptions.tsv` (the records for this plan, and moved records)
+- `scripts/review/isolated-gemini-review.sh`, `scripts/tests/test_doc_gates.py`, `skills/gemini-review/SKILL.md`
+- `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `README.md`, `CHANGELOG.md`
 
 ## Testing
 
@@ -307,3 +325,4 @@ Not changed: the adapter, both preflights, the capture wrapper, `scripts/tests/t
 | --- | --- | --- | --- |
 | 1 | MISSING (not run: the route waits for the owner) | REQUEST_CHANGES | REQUEST_CHANGES |
 | 2 | MISSING (not run: the route waits for the owner) | REQUEST_CHANGES | REQUEST_CHANGES |
+| 3 | APPROVE (`gemini-cli` fallback, owner-approved) | APPROVE_WITH_NOTES | APPROVE_WITH_NOTES |
