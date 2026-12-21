@@ -1066,10 +1066,14 @@ class DeepReviewP2Fixes(unittest.TestCase):
                 os.remove(produced)
 
     # COREDEV-3527: a model id is `gemini-<n>[.<m>]-<word>…`, whatever the family — the old `(?:pro|flash)` form
-    # could not see `gemini-4-neon-xhigh` — and a label is the CLI's `Gemini <n>[.<m>] <Name…> (` form, which must see a
-    # decimal-versioned or multi-word label as the id pattern sees a decimal id (plan §3 item 10).
+    # could not see `gemini-4-neon-xhigh` — and a label is one of two forms. The numbered one is the CLI's
+    # `Gemini <n>[.<m>] <Name…> (`, which must see a decimal-versioned or multi-word label as the id pattern sees a
+    # decimal id (plan §3 item 10). The other has no number (COREDEV-3695): `Gemini <Name…> (<Effort>)`, with one of the
+    # adapter's effort words in the parentheses. This covers the shapes seen so far; it is not a detector of every label.
     MODEL_LITERAL = re.compile(r"gemini-\d+(?:\.\d+)?-[a-z]+[\w.-]*")
-    LABEL_LITERAL = re.compile(r"Gemini \d+(?:\.\d+)?(?: \w+)+ \(")
+    LABEL_LITERAL = re.compile(
+        r"Gemini \d+(?:\.\d+)?(?: \w+)+ \(|Gemini(?: \w+)+ \((?:Low|Medium|High|XHigh|Max)\)"
+    )
     # The preflight's own label pattern (plan §2.4); the harness's declaration must be readable by it.
     LABEL_DECLARATION = re.compile(
         r'^DEFAULT_MODEL_LABEL="([A-Za-z0-9][A-Za-z0-9 ._()-]*)"$', re.MULTILINE
@@ -1157,6 +1161,9 @@ class DeepReviewP2Fixes(unittest.TestCase):
             "Gemini 4 Neon (XHigh)",
             "Gemini 3.1 Pro (High)",
             "Gemini 4 Neon Flash (Low)",
+            "Gemini Neon (XHigh)",
+            "Gemini Neon Flash (Low)",
+            "Gemini Neon (Max)",
         ):
             with self.subTest(label=label):
                 self.assertTrue(self.LABEL_LITERAL.search(f'label="{label}"'))
@@ -1165,6 +1172,8 @@ class DeepReviewP2Fixes(unittest.TestCase):
             "gemini-cli",
             "gemini-review",
             "Gemini 4 Neon at xhigh",
+            "Gemini arm (the default)",
+            "Gemini Neon at xhigh",
         ):
             with self.subTest(prose=prose):
                 self.assertEqual([], self.MODEL_LITERAL.findall(prose))
