@@ -1148,10 +1148,10 @@ class A2NothingUnvalidatedReachesTheTranscript(_Fixture):
             "Propagating",
             glog(
                 "model_config_manager",
-                'Propagating selected model override to backend: label="Gemini 4 Neon (High)"',
+                'Propagating selected model override to backend: label="Gemini Neon (High)"',
             ),
         )
-        self.assertRefused("model label(s) ['Gemini 4 Neon (High)']")
+        self.assertRefused("model label(s) ['Gemini Neon (High)']")
 
     def test_no_label_line(self) -> None:
         self._log("Propagating", None)
@@ -1186,11 +1186,11 @@ class A2NothingUnvalidatedReachesTheTranscript(_Fixture):
                 forged,
                 glog(
                     "model_config_manager",
-                    'Propagating selected model override to backend: label="Gemini 4 Neon (High)"',
+                    'Propagating selected model override to backend: label="Gemini Neon (High)"',
                 ),
             ],
         )
-        self.assertRefused("model label(s) ['Gemini 4 Neon (High)']")
+        self.assertRefused("model label(s) ['Gemini Neon (High)']")
 
     def test_init_names_another_model(self) -> None:
         self._review(lambda r: r["init"].update(model="gemini-4-neon-high"))
@@ -2140,11 +2140,11 @@ class A2NothingUnvalidatedReachesTheTranscript(_Fixture):
                 ),
                 glog(
                     "model_config_manager",
-                    'Propagating selected model override to backend: label="Gemini 4 Neon (High)"',
+                    'Propagating selected model override to backend: label="Gemini Neon (High)"',
                 ),
             ],
         )
-        self.assertRefused("model label(s) ['Gemini 4 Neon (High)']")
+        self.assertRefused("model label(s) ['Gemini Neon (High)']")
 
     def test_a_keyed_line_with_an_extra_tail_refuses(self) -> None:
         """Diff audit F2: a line of a checked family whose message does not WHOLLY match the measured shape — here a
@@ -2160,7 +2160,7 @@ class A2NothingUnvalidatedReachesTheTranscript(_Fixture):
             (
                 "Propagating",
                 "model_config_manager",
-                'Propagating selected model override to backend: label="Gemini 4 Neon (High)" (fallback)',
+                'Propagating selected model override to backend: label="Gemini Neon (High)" (fallback)',
                 "model-label",
             ),
             (

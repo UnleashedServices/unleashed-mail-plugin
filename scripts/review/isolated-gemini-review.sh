@@ -83,7 +83,9 @@ PLAN_REL="${4-}"     # optional: the plan the run is BOUND to (see the copy belo
 # seeing; nothing here ever falls back on its own. The round records its backend in `.model`.
 DEFAULT_MODEL="gemini-4-neon-xhigh"
 # The label the CLI logs for DEFAULT_MODEL (plan §1 F6); the adapter asserts it, the preflight reads it with its own pattern.
-DEFAULT_MODEL_LABEL="Gemini 4 Neon (XHigh)"
+# It is the CLI's display name for the model: it changed between CLI 1.5.32 and 1.6.0 while the id did not (COREDEV-3695).
+# A changed label refuses every round until this line is changed by review.
+DEFAULT_MODEL_LABEL="Gemini Neon (XHigh)"
 FALLBACK_MODEL="gemini-3.1-pro-preview"
 BACKEND="${UNLEASHED_GEMINI_BACKEND:-antigravity}"
 case "${BACKEND}" in
