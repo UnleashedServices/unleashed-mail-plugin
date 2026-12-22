@@ -2,7 +2,7 @@
 
 **Status:** In Progress
 **Created:** 2026-12-08
-**Last Updated:** 2026-12-15
+**Last Updated:** 2026-12-22 (revision 4: how the path in an asked read's message is read)
 **Ticket:** COREDEV-3650 (Bug; parent Epic COREDEV-2485; Relates COREDEV-3641, COREDEV-3527), with COREDEV-3652 (Bug;
 Relates COREDEV-3650) and the diagnosability gap in COREDEV-3652's comment 19258
 **Branch:** `fix/COREDEV-3650-agy-read-reliability` off `origin/alpha` (e8f47a7, plugin 2.8.38), PR into `alpha`. The
@@ -61,8 +61,12 @@ is told, the review completes. A read the list cannot cover still fails closed, 
 - **H4. A read ends one of two ways** (measured: E1–E3, C2, C5, P2, P6, X3), each an `ERROR` step with
   `tool_info.error.type` `TOOL_ERROR`:
   - **Asked, then auto-denied** (a protected root name, or a path no rule covers): message
-    `permission check failed for read_file "<requested>": user denied permission for read_file(<path>)` then "Do not
-    attempt to circumvent…"; the log shows `Print mode: soft-denying tool confirmation "ReadFile" at step N`; the result
+    `permission check failed for read_file "<requested>": user denied permission for read_file(<path>)`, a newline (no
+    full stop), then
+    `Do not attempt to circumvent this denial by rephrasing the command, using alternative tools/scripts (e.g. python, sh, curl), or accessing the same target resource. Proceed without performing this action.`
+    This text is recorded word for word on 1.5.26 (a review round that a read of its prompt's original cut), 1.5.27
+    (C5), 1.5.30 (P6) and 1.6.2 (V7b's X3 and P6); the message's two paths were equal each time. The log shows
+    `Print mode: soft-denying tool confirmation "ReadFile" at step N`; the result
     is `SUCCESS`, an empty response, `denied_actions: [{"action":"read_file","display_name":"ReadFile"}]`, rc 0. In one
     run the soft-denied step ended `DONE` with no `output`.
   - **Refused by a deny rule:** message
@@ -350,7 +354,11 @@ depth.
   - `ERROR`, `TOOL_ERROR`, message fullmatching `_DENY_PATTERN` of kind `read_file`: counted `read_file(refused)`, its
     `Path` and `resolved` recorded;
   - `ERROR` whose message carries `user denied permission for read_file(`: `Path` and the parenthesised path recorded
-    as auto-denied;
+    as auto-denied. The parenthesised path is read whole or not at all, by one pattern anchored at the message's start
+    as `_DENY_PATTERN` is: the opening, the quoted path, `": user denied permission for read_file(`, the path, and the
+    closing (`)`, a newline, `Do not attempt to circumvent`; H4). A path may hold any of these, so the text between the
+    two paths and the closing must each occur exactly once in the message. Otherwise, and under any other wording, no
+    path is read: `Path` alone is named, and the round is refused all the same (a cut message: §6);
   - `DONE` with no output: its `Path` recorded as auto-denied, for naming;
   - anything else: admitted and uncounted, as today.
 
@@ -544,8 +552,8 @@ build completes outside the workspace (through an in-tree symlink before 1.5.28,
      `A10RefusedRoundsAreMissing`, and two new classes, A12 = `A12ThePromptAndTheTreeAreStaged` and A13 =
      `A13TheReadDenyList` (unit cells over a synthetic root). In `scripts.tests.test_gemini_cli_arm`: GC4a =
      `G4aWhatTheCliReceives`, GC7 = `G7AReviewedTreeCannotConfigureItsReviewer`. Table rows spell full ids.
-   - **The 62 new cells.** "Red" means it fails, or errors on an absent function or option, at e8f47a7 with M1's
-     fixtures; "green, row" means it passes there and only a row naming it reddens it.
+   - **The 65 new cells.** "Red" means it fails, or errors on an absent function or option, at e8f47a7 with M1's
+     fixtures; "green, row" means it passes there and only a row naming it reddens it. Cells 63–65 are revision 4's.
 
      | # | Cell | At e8f47a7 |
      | --- | --- | --- |
@@ -611,6 +619,9 @@ build completes outside the workspace (through an in-tree symlink before 1.5.28,
      | 60 | `A2.test_a_completed_read_outside_the_workspace_refuses` | red: rc 0 (`--plan`: no option; `stop`: `denied_actions`; `stop-command`: the `run_command` breach, rc 4, no Outside reason; `probe`: the model-turn refusal) |
      | 61 | `A10.test_an_int_while_the_reviewer_runs_removes_the_run_directory` | red: in scratch |
      | 62 | `A10.test_a_hup_while_the_reviewer_runs_removes_the_run_directory` | red: in scratch |
+     | 63 | `A2.test_an_auto_denied_read_as_the_cli_words_it_names_both_paths` | red: no path |
+     | 64 | `A2.test_an_auto_denied_reads_path_is_read_whole_or_not_at_all` | red: absent |
+     | 65 | `A2.test_an_auto_denied_read_not_understood_still_refuses` | red: no path |
 
    - **What the cells assert**, beyond §2's exit status and reason (and, for a refusal before the probe or launch, no
      stub or shim call):
@@ -716,7 +727,13 @@ build completes outside the workspace (through an in-tree symlink before 1.5.28,
        name (the cell's `USER` or the fixture home basename, not the operator's in `BASE`'s path) in any case in
        `.diag`. Cells 39–42: a newline escaped; a 400-character path cut at 160;
        21 refused reads giving 20 lines and a count; `REFUSED READ` before `FAILED`. Cell 43: the base run's
-       `READ DENIES` line. Cell 44: `plan=` and `prompt=` with the fixture's values.
+       `READ DENIES` line. Cell 44: `plan=` and `prompt=` with the fixture's values. Cells 63–65 use H4's message, as
+       cell 36 now does. Cell 63 (4 subTests): cell 36 through paths that are only text, so on every platform: P6's and
+       X3's shapes, two spellings, and a path holding the phrase, another path, `)` and a newline, shown whole. Cell 64
+       (16 subTests), the pattern alone: seven paths read whole; no path from the text between the paths or the closing
+       inside both paths or one, a message cut inside such a path or after a `)` in one, a full stop for the newline,
+       another closing, another opening. Cell 65 (3 subTests): another closing, a cut message, and a `Path` holding the
+       text between the paths: rc 4, an empty transcript, `Path` alone.
      - **D5.** Cells 45–48 pass `--plan` and `--staged-prompt`, the plan in the working directory, and expect rc 4 and
        the plan-read reason unless stated. Cell 45 reads only other files, each inside the working directory, so no
        Outside reason appears. Cell 46 (2 subTests): the plan read by its real and by its `/tmp/…` spelling (skipped
@@ -781,7 +798,8 @@ build completes outside the workspace (through an in-tree symlink before 1.5.28,
        as cell 4) and keeps `test_a_plan_staged_under_an_instruction_path_refuses`, so no row names a missing cell id.
    - **The runner.** `_run_one` scores a row whose cells' output carries `ENVIRONMENT:` (§3 item 5) as broken, printed
      `ENVIRONMENT` and counted in `survivors/broken/not run`, never `RED (killed)`.
-   - **122 new rows** (H harness, A adapter, P preflight; mutations indicative); the table then holds 378.
+   - **130 new rows** (H harness, A adapter, P preflight; mutations indicative); the table then holds 386. Rows 123–130
+     are revision 4's.
 
      | Row | File | Mutation | Cells |
      | --- | --- | --- | --- |
@@ -907,6 +925,14 @@ build completes outside the workspace (through an in-tree symlink before 1.5.28,
      | 120 | A | the first difference measured against form A alone | 32 (`v2true`) |
      | 121 | A | the in-tree check's leading slashes not collapsed | 53 (`//`) |
      | 122 | A | the empty-workspace guard (`bool(ws) and`) dropped | 60 (`probe`) |
+     | 123 | A | a full stop wanted after an asked read's `)` (the first fixture's wording) | 63, 64 |
+     | 124 | A | an asked read's opening not required | 64, 65 |
+     | 125 | A | the text between its two paths allowed twice | 64, 65 |
+     | 126 | A | its closing allowed twice, the last taken (greedy) | 64 (the cut message) |
+     | 127 | A | its closing allowed twice, the first taken (lazy) | 64 (the closing in the path) |
+     | 128 | A | its closing without the advice's first words | 64 |
+     | 129 | A | row 42 through paths that are only text | 63 (two spellings) |
+     | 130 | A | an asked read whose path is not understood dropped | 65 |
 
      Rows 6 and 10 also raise `_LOGGED_FORM_LIMIT` to `10**7`, since their mutants put the tree or the ping under the
      fixtures' `$TMPDIR` (667 entries on 2026-12-13), whose list would refuse on the budget (scored broken), and row 10
@@ -965,9 +991,10 @@ build completes outside the workspace (through an in-tree symlink before 1.5.28,
    `## [Unreleased]`, with `### Fixed` and `### Tests`. Both are in the user-facing voice of 2.8.38's entries, carry no
    ticket key, lead with a bold sentence (a stray read no longer ends a Gemini round on the Antigravity backend), say
    what still ends a round and that a case variant of a protected root name is read, not refused, and carry the
-   version-floor sentence (§2.7's minimum, unchanged, and its measured-on version). `### Tests` gives the 62 cells and
-   the table's 378 rows, each killed. Neither copies 2.8.38's "Still refused" wording (COREDEV-3649). The older README
-   sections stay as written.
+   version-floor sentence (§2.7's minimum, unchanged, and its measured-on version). `### Tests` gives the 65 cells and
+   the table's 386 rows, each killed. Neither copies 2.8.38's "Still refused" wording (COREDEV-3649). The older README
+   sections stay as written. **The number:** 2.8.39 went to COREDEV-3695, and COREDEV-3718 (PR #135) shipped as 2.8.40;
+   so this branch ships as 2.8.41, in the same places; read this item's, V7c's, §5's and §6's "2.8.39" so.
 9. **`scripts/review/callers-scan-exemptions.tsv`, regenerated last** in every commit that edits a file carrying
    records, this plan included once tracked (`git add` first; the scan reads only `git ls-files`); each new record read,
    confirmed prose and listed in the Progress Log; the `--check` and scan commands (Testing) exit 0 before every push.
@@ -980,14 +1007,16 @@ build completes outside the workspace (through an in-tree symlink before 1.5.28,
 ### 4. Verification cells (each seen red, for its stated reason, before green)
 
 - **V1. Red first** (M1). With only §3 item 5's fixtures applied to e8f47a7, the existing suite is green and each of the
-  62 cells is run alone: the red ones fail (or error) for the stated reason; the six "green, row" cells pass. Each
-  `FAIL` or `ERROR` line and the run's wall time go into the Progress Log.
+  first 62 cells is run alone: the red ones fail (or error) for the stated reason; the six "green, row" cells pass. Each
+  `FAIL` or `ERROR` line and the run's wall time go into the Progress Log. Cells 63–65 are run alone on the adapter of
+  e8f47a7 and on that of 8e71d52 (revision 3's pattern).
 - **V2. Red for its own reason.** A cell red at e8f47a7 only through an absent function or option, and each "green, row"
   cell, is shown red for its own reason under its row by V3's per-row procedure. A positive control (a subTest asserting
   only that a legitimate run passes, such as cell 46's real-spelling subTest) needs no row; every other cell and subTest
   has one in §3 item 6. Held by inspection, named in the M2 entry, as no cell in this plan pins them: the shape check's
   `-O` (no unprivileged cell can make a directory another account owns); the preflight's trap-before-`mktemp` order;
-  §2.5's post-stop drain; the ping scratch's `-d` term (row 113 has no P twin).
+  §2.5's post-stop drain; the ping scratch's `-d` term (row 113 has no P twin). **A fixture of a CLI message cites the
+  record it was copied from** (the run and its CLI version); one without a record proves nothing about the CLI.
 - **V3. The mutation tables.**
   - **Static anchor pass.** After M2's code, a short script imports both tables and counts each row's anchor (and each
     extra edit's) in the post-M2 files: every count is 1 except the rows §3 item 6 expects broken; any other row not at
@@ -1002,7 +1031,7 @@ build completes outside the workspace (through an in-tree symlink before 1.5.28,
   - **Headroom.** Adapter cells list this machine's `/` and `/private/tmp`, which other processes change. Cell 43, run
     alone before each whole-table run, must report under 60%.
   - **Whole tables**, on macOS, Python 3.13 or later, in the worktree under `~` (G8), nothing else of this plugin
-    running: `mutate_antigravity_arm.py` prints `survivors/broken/not run: 0 of 378` and exits 0, then
+    running: `mutate_antigravity_arm.py` prints `survivors/broken/not run: 0 of 386` and exits 0, then
     `mutate_gemini_cli_arm.py` prints `survivors/broken/not run: 0`. Both outputs go into the PR. A fix touching the
     adapter, harness, preflight, a suite or a table repeats V3.
 - **V4. The suites.** `python3 -m unittest discover -s scripts/tests` green with `CLAUDE_CONFIG_DIR` unset
@@ -1034,7 +1063,10 @@ build completes outside the workspace (through an in-tree symlink before 1.5.28,
     refused, H5); P5 (H11's descent); P6 through the shipped adapter with the cheap model and its logged label (a late
     sibling: the `FAILED` line names both paths, rendered); X1 and X2 recorded (whether a symlink-spelled rule is live);
     X3 (a case variant asks and is cut); the settings line's prefix length recorded. Green: P2, P5 and P6 as measure-v2
-    recorded them, and a prefix within the 868-byte margin. Any difference stops the work; the owner decides.
+    recorded them, and a prefix within the 868-byte margin. Any difference stops the work; the owner decides. X3 scored
+    `ERROR`, or P6 refused (exit 4) with one path named, says that the adapter's pattern and the message differ, not
+    that a read got through: compare the message with H4's first. On 2026-12-22 the pattern was wrong, not the CLI
+    (Progress Log).
     - **Ancestors** (F32 re-run, H22). `S` is a fresh 0700 directory under `realpath("/tmp")`, untrusted as production's
       tree is (H22); `g` stands for `/private/tmp`, `p` and `q` for the run directory and scratch. Shapes: the review's
       (`S/g/p/tree`, a git checkout), the preflight's (`S/g/q/ping`, non-git) and that one with a `.git` directory in
@@ -1188,6 +1220,9 @@ All still fail closed (ask, auto-deny, MISSING), now with the path named, unless
   of a re-rooted name (`<ws>/Users/x` when the tree holds `users/`) is refused by the re-rooted rule, and D5's in-tree
   refusal then ends the round.
 - A newly protected name in a CLI update: asks.
+- An asked read's message cut inside a path that itself holds the closing (`)`, a newline, the advice's first words)
+  can show a shorter, wrong resolved path beside the right `Path`. No cut message is recorded. Reworded advice shows no
+  resolved path. Wording only: the round is refused either way.
 - **Integrity, new in 2.8.39:** any local account can plant in the shared `/private/tmp` level (H22). A name planted
   above the workspace after the first walk and gone before the second, or one the CLI loads that `_ANCESTOR_NAMES`
   lacks: not fail closed, and a hook it loads runs as the operator before any check; the walks only keep a verdict from
@@ -1236,6 +1271,7 @@ COREDEV-3644, COREDEV-3648 and COREDEV-3649 stay open and are not absorbed.
       states.
 - [x] M2: implementation (§3 items 0–4 and 6); §4 V2, V3.
 - [x] M3: docs, version 2.8.39 and the callers manifest (§3 items 7–9); §4 V4, V5.
+- [ ] Revision 4 (cells 63–65, rows 123–130): its gate round (§5 items 1–2); §4 V3 and V4 again.
 - [ ] M4: §4 V7 (V7b before V7c).
 - [ ] M5: §7's tickets; §4 V6; §5 items 3–4.
 
@@ -2210,6 +2246,42 @@ COREDEV-3644, COREDEV-3648 and COREDEV-3649 stay open and are not absorbed.
 - **Beside V7c** the run stays on 2.8.38, as V7c names it. 2.8.38 refuses the label that CLI 1.6 logs, so a row that
   fails on "the CLI propagated model label(s)" means that this run was not cut by a refused read.
 
+### 2026-12-22 (V7b's first live run stopped; revision 4)
+
+- **V7a.** The first try was not green: the CLI updated itself to 1.6.2 between the settings probe and the review, and
+  the adapter refused, as it should. The second was green on 1.6.2: `READ DENIES` 141 rules, 5,247 bytes, 37%.
+- **V7b** (1.6.2) stopped at its sixth run with a `difference`. P2 and P5 were green, X1 and X2 as measure-v2 recorded
+  them, both store checks clean. X3's asked read was scored a plain `ERROR`, and P6's `FAILED` line named one path, not
+  two. No ancestor cell ran, so V7b starts from its beginning.
+- **The finding.** The CLI behaved as measure-v2 recorded it; the adapter's pattern was wrong from its first commit
+  (`4a62aa4`). It wanted `).` after the resolved path, and every recorded message has `)` and a newline (H4). The full
+  stop came from this plan's test fixture, whose message was invented; the V7 driver's stub had a second invented one.
+  349 arm tests and 147 driver tests passed on them, and the first live check caught it. The refusal never depended on
+  the pattern: P6's round was refused (exit 4), as it should be.
+- **Revision 4.** H4 gives the message as recorded. The pattern (§2.4) was chosen by measuring eight forms on built
+  messages:
+  - Anchored and greedy, but without the two "exactly once" tests, a path holding the text between the two paths still
+    gave a wrong, shorter path (5,400 of 22,143 hostile messages), other advice with a `)` before a newline was
+    swallowed, and 1 MB of hostile text took 47 s.
+  - The form taken gave no wrong path on any of 88,167 whole messages, in the recorded wording and six others, and took
+    at most 0.01 s on 1 MB. What is left is §6's cut message.
+  - Cells 63–65 and rows 123–130 are new, 65 cells and 386 rows in all; row 42's anchor moved; cell 36 is unchanged and
+    now runs on H4's message. §4 V2 has a new rule for fixtures, V7b says what a stop at X3 or P6 means.
+- **Red, then green.** On the adapter of `8e71d52`: cell 36 (both subTests), 63 (all four), 64 (eight of 16) and 65
+  (`another closing`) fail; on that of `e8f47a7`: 63 and 65 whole, 64 on the absent pattern. With the new pattern all
+  pass, on Python 3.14.2 and 3.9.6. Each changed and new row was applied by hand, each named cell seen failing on its
+  assertion; every subTest of cells 63–65 has a row.
+- **Checked on scratch clones** of `8e71d52` with this revision and its code in place, `CLAUDE_CONFIG_DIR` unset:
+  - the scripts suite in four parts: 2,013 of 2,013, 1 skipped as at M3; `test_antigravity_arm` whole, 352, 10 min;
+  - `mutate_antigravity_arm.py` killed 386 of 386 rows and `mutate_gemini_cli_arm.py` 78 of 78, in shards on four
+    clones (43 and 22 min of run time), so not in the worktree with nothing else running, as V3 words it;
+  - the driver's 147 tests pass with H4's message in its stub.
+- **The owner's answer** (2026-12-22): the code repair is applied after this revision's gate round, and the live run
+  (V7b, from its beginning) is started again in the night of 2026-12-22 to 23.
+- **`alpha` at `85aa7a4`** (2.8.40, COREDEV-3718) is merged into this branch at `a17524d`, so **this branch ships as
+  2.8.41**; read the 2026-12-21 entry's 2.8.40 so. Under `scripts/review/` only the callers manifest changed, and no
+  line this plan cites moved. The counts above are from before this merge.
+
 ## Files Changed
 
 Every file §3 items 1–9 name, and this plan; `.github/workflows/plugin-ci.yml` and `scripts/tests/test_python39_floor.py` only if §4 V4 raises a cap.
@@ -2237,8 +2309,9 @@ python3 scripts/review/generate-callers-exemptions.py --check && python3 scripts
 
 ## Notes
 
-- **Reviewing this plan.** Its Gemini rounds run on the installed 2.8.38 (H4), so the plan cites only repository files
-  (measured evidence stays outside, not to be opened).
+- **Reviewing this plan.** Its Gemini rounds run on the installed release (2.8.38; for round 4, 2.8.39 or 2.8.40,
+  whichever is installed when it runs; H4 holds for each), so the plan cites only repository files (measured evidence
+  stays outside, not to be opened).
 - **No personal data enters this plan, the PR or a ticket** (F24): nothing from the CLI's logs, stores or streams is
   copied; facts and V7's records are by role and count, home paths `~`.
 - **The gate.** The approval is digest-bound and worktree-local. After §5 item 2's check only record-keeping edits are
@@ -2254,3 +2327,4 @@ A rejected round's row is written before the next round's snapshot; the approvin
 | 1 | 1, a2e879f (sha256 23b76057163d…) | REQUEST_CHANGES (antigravity, gemini-4-neon-xhigh): 2–10 taken (10c: exit-1 text narrowed); 1 refuted (TERM/HUP run the EXIT trap, measured), as is 10's `:152-155` pin (in range) | REQUEST_CHANGES: 1–8 taken | Revision 2: 62 cells, 115 new rows, 371 |
 | 2 | 2, b2ae49f (sha256 7491442966…) | APPROVE_WITH_NOTES (antigravity, gemini-4-neon-xhigh; a first capture exited 4 on a stray `ReadFile` soft-denied at step 3: MISSING; the owner chose a Neon retry, 73 reads, approving): 1–3 taken; 4 but its NUL guard (refuted, measured; §2.5) | REQUEST_CHANGES (first capture VOID, exit 3, during a Homebrew upgrade; second exit 134, node replaced mid-upgrade; third valid): 1–2 taken | DISAGREEMENT. Revision 3: 62 cells, 122 new rows, 378 |
 | 3 | 3, 90d1c0f (sha256 7732c2315b18…) | APPROVE (gemini-cli, gemini-3.1-pro-preview; the Neon capture exited 4 on a stray `ReadFile` soft-denied at step 3: MISSING; the owner chose the fallback) | APPROVE_WITH_NOTES: 1 LOW (`:361` wording, COREDEV-3674) | APPROVE_WITH_NOTES, GATE OK; pre-review leftovers in COREDEV-3674 |
+| 4 | 4 (commit and digest: written with the verdicts) | to come | to come | Revision 4, after V7b's first live run: H4's message as recorded, the asked read's pattern; 65 cells, 130 new rows, 386 |
