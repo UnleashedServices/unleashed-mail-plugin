@@ -1,4 +1,4 @@
-# UnleashedMail — Claude Code Plugin v2.8.40
+# UnleashedMail — Claude Code Plugin v2.8.41
 
 A multi-agent development plugin for **UnleashedMail**, a native macOS 15+ email client supporting Gmail and Microsoft Graph, built with Swift 6, SwiftUI, AppKit, WKWebView, GRDB.swift (SQLCipher), and MVVM architecture.
 
@@ -8,7 +8,7 @@ A multi-agent development plugin for **UnleashedMail**, a native macOS 15+ email
 
 ## What's New
 
-### v2.8.40
+### v2.8.41
 
 **A stray read no longer ends a Gemini round on the Antigravity backend.** A read the CLI refuses under the
 review's deny rules is now named in the output and the round carries on, where before the first one stopped it.
@@ -31,6 +31,21 @@ The arm still asserts the computed read posture before it trusts a round.
   stray read asks and ends the round as in 2.8.38, or may end the run on a refused read; a read any build
   completes outside the workspace still ends the round, though its content may already have reached the model
   provider.
+
+### v2.8.40
+
+**The app guidance names Claude Opus 5.6 and Sonnet 5.6, with one set of safe request rules.** The agents' own models
+do not change: 10 of the 21 use an alias, and 11 use `inherit` and follow the session's model. With Claude Code 2.1.354
+or later, `opus` is Opus 5.6 and `sonnet` is Sonnet 5.6 on the Anthropic API by default; a pinned version, an
+organization's restriction or an alias override can keep another one. An earlier Claude Code gives an older model, so
+update it.
+
+- **`ai-engineer`** defaults to `claude-opus-5-6`; cheap routes stay on `claude-haiku-5-5`. The same rules cover all
+  three models: read `stop_reason` first, never run a tool call from a declined answer, add to the history instead
+  of editing it, send email text only as a tool result, and mind the 30-day data retention of Opus 5.6.
+- **`concurrency-reviewer`** checks these request shapes, for 5.6 and still for 5.5.
+- **Effort:** `AGENT_CONTRACTS.md` §11 says which models default to `medium`: "5.5 and later".
+- CI validates with Claude Code 2.1.354, the lowest version for Opus 5.6 and Sonnet 5.6.
 
 ### v2.8.39
 

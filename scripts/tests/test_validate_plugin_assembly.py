@@ -454,6 +454,13 @@ class COREDEV2583_SkillKeys(unittest.TestCase):
         )
         self.assertEqual(w, [], "`disallowedTools` is KNOWN — it must not even warn")
 
+    def test_compatibility_is_a_documented_key(self):
+        # COREDEV-3718: the skills page documents it. Neither a problem nor a warning, as above; the loop over
+        # KNOWN_SKILL_KEYS below cannot see the key go missing.
+        p, w = self._run({"name": "x", "description": "y", "compatibility": "macOS 15"})
+        self.assertEqual(p, [])
+        self.assertEqual(w, [])
+
     def test_allowedTools_is_a_targeted_error(self):
         p, w = self._run({"name": "x", "description": "y", "allowedTools": "Read"})
         self.assertTrue(p)

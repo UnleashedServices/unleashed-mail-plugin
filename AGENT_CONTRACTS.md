@@ -510,11 +510,12 @@ Consequence for tier selection: it is a _capability_ decision, made on the assum
 is run at an appropriate effort. If a maintainer needs a guaranteed minimum, it must be set on the
 session (or via `CLAUDE_CODE_EFFORT_LEVEL`), not requested from the plugin.
 
-**What an unset session runs at (Claude Code docs, model-config, re-read 2026-10-08; COREDEV-2872).**
-With nothing set, **Opus 5.5, Sonnet 5.5 and Haiku 5.5 default to `medium`**; for any other model, see
-the model-config page (code.claude.com/docs/en/model-config). An organization's default level replaces
-that default for the organization's default model. The plugin's agents and skills omit `effort:`, so a 5.5
-session that sets no level runs them at `medium`, review agents and gate included. Resolution order:
+**What an unset session runs at (Claude Code docs, model-config, re-read 2026-12-21; COREDEV-3718).**
+With nothing set, **Opus 5.5 and later, Sonnet 5.5 and later, and Haiku 5.5 default to `medium`**; for any other
+model, see the model-config page (code.claude.com/docs/en/model-config). An organization's default level replaces
+that default for the organization's default model. The plugin's agents and skills omit `effort:`, so a session on
+one of these models that sets no level runs them at `medium`, review agents and gate included. Resolution order
+for the SESSION's own level:
 
 1. an explicit choice: `CLAUDE_CODE_EFFORT_LEVEL`, launching with `--effort`, or `/effort`;
 2. saved settings: the per-model level or `effortLevel`;
@@ -591,7 +592,7 @@ unchanged and still mandatory.
 | `implement-wrapup`       | `implement`             | `in`    | `skills/implement/SKILL.md:236`       |
 | `pr-review-report`       | `pr-review`             | `in`    | `skills/pr-review/SKILL.md:68`        |
 | `security-findings`      | `security-reviewer`     | `out`   | `agents/security-reviewer.md:208`     |
-| `concurrency-findings`   | `concurrency-reviewer`  | `out`   | `agents/concurrency-reviewer.md:287`  |
+| `concurrency-findings`   | `concurrency-reviewer`  | `out`   | `agents/concurrency-reviewer.md:299`  |
 | `ux-perf-findings`       | `ux-perf-reviewer`      | `out`   | `agents/ux-perf-reviewer.md:205`      |
 | `accessibility-findings` | `accessibility-auditor` | `out`   | `agents/accessibility-auditor.md:211` |
 | `prompt-safety-findings` | `prompt-review`         | `out`   | `agents/prompt-review.md:95`          |
