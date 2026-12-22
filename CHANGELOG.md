@@ -35,7 +35,7 @@ from the host app's `MAJOR.MINORRELEASE.YYMMBB` scheme in `docs/VERSIONING.md`).
 
 ### Tests
 
-- Sixty-two cells for the read posture, the refusals and the reporting; the mutation table holds 378 rows,
+- Sixty-five cells for the read posture, the refusals and the reporting; the mutation table holds 386 rows,
   each killed.
 
 ## [2.8.40] — 2026-12-21

@@ -679,15 +679,27 @@ def _rule_refused_read(
     )
 
 
-def _user_denied_read(index: int, path: str, *, resolved: str) -> dict:
+# WHAT FOLLOWS THE RESOLVED PATH in an asked read's message (H4): `)`, a newline and this advice, copied from the errors
+# of V7b's X3 and P6 (CLI 1.6.2, 2026-12-22); the records of 1.5.26, 1.5.27 and 1.5.30 hold the same text. A FIXTURE OF
+# A CLI MESSAGE CITES THE RECORD IT WAS COPIED FROM (plan §4 V2): the first one here was invented, and every cell passed.
+ASKED_ADVICE = (
+    "Do not attempt to circumvent this denial by rephrasing the command, using alternative tools/scripts (e.g. "
+    "python, sh, curl), or accessing the same target resource. Proceed without performing this action."
+)
+ASKED_END = f")\n{ASKED_ADVICE}"
+
+
+def _asked_message(quoted: str, resolved: str, end: str = ASKED_END) -> str:
+    """The message of a read the CLI asked to confirm: the quoted path, the parenthesised one, then `end`."""
+    return f'permission check failed for read_file "{quoted}": user denied permission for read_file({resolved}{end}'
+
+
+def _user_denied_read(
+    index: int, path: str, *, resolved: str, end: str = ASKED_END
+) -> dict:
     """A read the CLI asked to confirm and headless mode auto-denied (H4): `Path` and the quoted path are the model's
     spelling, the parenthesised one resolved."""
-    return _read_error(
-        index,
-        path,
-        f'permission check failed for read_file "{path}": user denied permission for read_file({resolved}). '
-        "Do not attempt to circumvent this restriction.",
-    )
+    return _read_error(index, path, _asked_message(path, resolved, end))
 
 
 def _refused_read_lines(diag: str) -> list:
@@ -2531,6 +2543,121 @@ class A2NothingUnvalidatedReachesTheTranscript(_Fixture):
                     f"the CLI asked to confirm a read of {path} (resolved {resolved}; reviewer-supplied, rendered) "
                     "at step 4",
                     self.failed_line(diag),
+                )
+
+    def test_an_auto_denied_read_as_the_cli_words_it_names_both_paths(self) -> None:
+        """Cell 63 (§2.4, H4), cell 36 with paths that are only text, so on every platform. `late entry` and `case
+        variant`: P6's and X3's shapes. `two spellings`: the two paths differ. `the phrase in the path`: a path holding
+        the words before the parenthesised path, then another path, `)` and a newline, is shown whole (the newline
+        escaped), never as the path inside it.
+        """
+        late = "/private/tmp/qxlate/probe.txt"
+        variant = "/PRIVATE/tmp/qxsibling/probe.txt"
+        phrase = "/private/tmp/qx/user denied permission for read_file(/etc/hosts)\n/probe.txt"
+        for label, path, resolved in (
+            ("late entry", late, late),
+            ("case variant", variant, variant),
+            ("two spellings", "/tmp/qx/probe.txt", "/private/tmp/qx/probe.txt"),
+            ("the phrase in the path", phrase, phrase),
+        ):
+            with self.subTest(case=label):
+                self.fresh_run()
+                rc, transcript, diag = self._with_steps(
+                    _user_denied_read(4, path, resolved=resolved),
+                    result=DENIED_READ_RESULT,
+                )
+                self.assertEqual(4, rc, diag)
+                self.assertEqual(b"", transcript)
+                shown, where = (p.replace("\n", "\\x0a") for p in (path, resolved))
+                self.assertIn(
+                    f"the CLI asked to confirm a read of {shown} (resolved {where}; reviewer-supplied, rendered) "
+                    "at step 4",
+                    self.failed_line(diag),
+                )
+
+    def test_an_auto_denied_reads_path_is_read_whole_or_not_at_all(self) -> None:
+        """Cell 64 (§2.4, H4): what the asked read's pattern takes as the resolved path. Under the recorded wording,
+        the whole path, whatever else it holds. None: a path that holds the text between the two paths or the text that
+        closes the second (which of several such places is the CLI's would be a guess), a message cut inside such a path
+        or right after a `)` in one, and any other opening, closing or first words of advice.
+        """
+        pattern = _load_adapter()._ASKED_READ
+        phrase = "/a/user denied permission for read_file(/etc/hosts)\n/b.txt"
+        between = '/a": user denied permission for read_file(/etc/hosts'
+        closing = "/a)\nDo not attempt to circumvent/b.txt"
+        longer = ")\nDo not attempt to circumvent it (e.g. python, sh, curl).\nProceed (now)."
+        for label, message, resolved in (
+            ("plain", _asked_message("/a/b.txt", "/a/b.txt"), "/a/b.txt"),
+            ("a `)` inside", _asked_message("/a", "/a/b (1).txt"), "/a/b (1).txt"),
+            ("a `)` last", _asked_message("/a", "/a/b (1)"), "/a/b (1)"),
+            ("`). ` inside", _asked_message("/a", "/a/b). c.txt"), "/a/b). c.txt"),
+            ("`)` newline inside", _asked_message("/a", "/a/b)\nc"), "/a/b)\nc"),
+            ("the phrase inside", _asked_message(phrase, phrase), phrase),
+            (
+                "other advice after its first words",
+                _asked_message("/a", "/b", longer),
+                "/b",
+            ),
+            ("the text between, in both", _asked_message(between, between), None),
+            ("the text between, in one", _asked_message("/a", between), None),
+            ("the closing, in both", _asked_message(closing, closing), None),
+            ("the closing, in one", _asked_message("/a", closing), None),
+            ("cut in a path that holds it", _asked_message(closing, closing, ""), None),
+            (
+                "cut after a `)` in the path",
+                _asked_message("/a (1).txt", "/a (1)", ""),
+                None,
+            ),
+            (
+                "a full stop, not a newline",
+                _asked_message("/a", "/a", f"). {ASKED_ADVICE}"),
+                None,
+            ),
+            (
+                "another closing",
+                _asked_message("/a", "/a", "), so stop (e.g. curl)\nEnd."),
+                None,
+            ),
+            ("another opening", f"Error: {_asked_message('/a', '/a')}", None),
+        ):
+            with self.subTest(case=label):
+                found = pattern.search(message)
+                self.assertEqual(resolved, found and found.group("resolved"))
+
+    def test_an_auto_denied_read_not_understood_still_refuses(self) -> None:
+        """Cell 65 (§2.4): the refusal rests on `denied_actions` and the phrase, never on the path's pattern. With
+        another closing (the wording this file's fixtures first had), a message cut inside the path, or a `Path` that
+        holds the text between the two paths, the round is refused and the read is named by its `Path` alone.
+        """
+        path = "/private/tmp/qxodd/probe.txt"
+        between = '/private/tmp/qx": user denied permission for read_file(/etc/hosts'
+        for label, step, named in (
+            (
+                "another closing",
+                _user_denied_read(4, path, resolved=path, end=f"). {ASKED_ADVICE}"),
+                path,
+            ),
+            (
+                "cut inside the path",
+                _user_denied_read(4, path, resolved="/priv", end=""),
+                path,
+            ),
+            (
+                "the text between, in the path",
+                _user_denied_read(4, between, resolved=between),
+                between,
+            ),
+        ):
+            with self.subTest(case=label):
+                self.fresh_run()
+                rc, transcript, diag = self._with_steps(step, result=DENIED_READ_RESULT)
+                self.assertEqual(4, rc, diag)
+                self.assertEqual(b"", transcript)
+                failed = self.failed_line(diag)
+                self.assertIn("headless mode denied", failed)
+                self.assertIn(
+                    f"the CLI asked to confirm a read of {named} (reviewer-supplied, rendered) at step 4",
+                    failed,
                 )
 
     def test_an_auto_denied_read_left_done_names_its_parameter(self) -> None:

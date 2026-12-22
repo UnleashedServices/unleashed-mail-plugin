@@ -117,10 +117,16 @@ _DENY_PATTERN = re.compile(
     re.DOTALL,
 )
 # A READ THE CLI ASKED TO CONFIRM (COREDEV-3650 §2.4, H4): headless mode denies it and, through `denied_actions`, cuts
-# the run. Its message carries this phrase, then the resolved path in parentheses and the CLI's own advice.
+# the run. The resolved path is read only from the message as recorded (CLI 1.5.26, 1.5.27, 1.5.30, 1.6.2): the opening,
+# the quoted path, this phrase, the resolved path, `)`, a newline, the CLI's advice. A path may hold any of these, so the
+# text between the two paths and the text that closes the second must each occur ONCE; else none is read, not a guess,
+# and the refusal names `Path` alone.
 _ASKED_READ_PHRASE = "user denied permission for read_file("
 _ASKED_READ = re.compile(
-    r"user denied permission for read_file\((?P<resolved>.*?)\)\.(?=\s|\Z)", re.DOTALL
+    r'\Apermission check failed for read_file "(?!(?:.*": user denied permission for read_file\(){2})'
+    r'(?!(?:.*\)\nDo not attempt to circumvent){2}).*": user denied permission for read_file\('
+    r"(?P<resolved>.*)\)\nDo not attempt to circumvent",
+    re.DOTALL,
 )
 # At most this many refused reads are named, one line each; one more line counts the rest (§2.4).
 _REFUSED_READ_LINES = 20

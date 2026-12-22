@@ -2812,8 +2812,8 @@ MUTANTS: list[tuple] = [
         # The parenthesised path's pattern captures the quoted spelling instead. Declared darwin in NEEDS.
         "3650 row 42: the resolved path taken from the quoted spelling",
         A,
-        '    r"user denied permission for read_file\\((?P<resolved>.*?)\\)\\.(?=\\s|\\Z)", re.DOTALL\n',
-        "    r'read_file \"(?P<resolved>.*?)\": user denied permission for read_file\\(.*?\\)\\.(?=\\s|\\Z)', re.DOTALL\n",
+        '){2}).*": user denied permission for read_file\\(\'\n    r"(?P<resolved>.*)\\)\\nDo not attempt to circumvent",\n',
+        '){2})(?P<resolved>.*)": user denied permission for read_file\\(\'\n    r".*\\)\\nDo not attempt to circumvent",\n',
         [A2 + ".test_an_auto_denied_read_names_both_paths"],
     ),
     (
@@ -3545,6 +3545,76 @@ MUTANTS: list[tuple] = [
         '    return bool(ws) and (p == ws or p.startswith(ws + "/"))\n',
         '    return p == ws or p.startswith(ws + "/")\n',
         [A2 + ".test_a_completed_read_outside_the_workspace_refuses"],
+    ),
+    # --- COREDEV-3650 revision 4, new rows 123-130: how the resolved path is read from an asked read's message (H4). ---
+    (
+        # The closing the first fixture invented; no CLI message has it.
+        "3650 row 123: a full stop wanted after an asked read's path",
+        A,
+        '    r"(?P<resolved>.*)\\)\\nDo not attempt to circumvent",\n',
+        '    r"(?P<resolved>.*)\\)\\. Do not attempt to circumvent",\n',
+        [
+            A2 + ".test_an_auto_denied_read_as_the_cli_words_it_names_both_paths",
+            A2 + ".test_an_auto_denied_reads_path_is_read_whole_or_not_at_all",
+        ],
+    ),
+    (
+        "3650 row 124: an asked read's opening not required",
+        A,
+        "    r'\\Apermission check failed for read_file \"(?!(?:.*\": user denied permission for read_file\\(){2})'\n",
+        "    r'(?!(?:.*\": user denied permission for read_file\\(){2})'\n",
+        [
+            A2 + ".test_an_auto_denied_reads_path_is_read_whole_or_not_at_all",
+            A2 + ".test_an_auto_denied_read_not_understood_still_refuses",
+        ],
+    ),
+    (
+        "3650 row 125: the text between an asked read's paths allowed twice",
+        A,
+        "    r'\\Apermission check failed for read_file \"(?!(?:.*\": user denied permission for read_file\\(){2})'\n",
+        "    r'\\Apermission check failed for read_file \"'\n",
+        [
+            A2 + ".test_an_auto_denied_reads_path_is_read_whole_or_not_at_all",
+            A2 + ".test_an_auto_denied_read_not_understood_still_refuses",
+        ],
+    ),
+    (
+        # Greedy: right for a whole message, wrong for one cut inside a path that holds the closing.
+        "3650 row 126: an asked read's closing allowed twice, the last taken",
+        A,
+        "    r'(?!(?:.*\\)\\nDo not attempt to circumvent){2}).*\": user denied permission for read_file\\('\n",
+        "    r'.*\": user denied permission for read_file\\('\n",
+        [A2 + ".test_an_auto_denied_reads_path_is_read_whole_or_not_at_all"],
+    ),
+    (
+        # Lazy: wrong for every path that holds the closing.
+        "3650 row 127: an asked read's closing allowed twice, the first taken",
+        A,
+        '(?!(?:.*\\)\\nDo not attempt to circumvent){2}).*": user denied permission for read_file\\(\'\n    r"(?P<resolved>.*)',
+        '.*": user denied permission for read_file\\(\'\n    r"(?P<resolved>.*?)',
+        [A2 + ".test_an_auto_denied_reads_path_is_read_whole_or_not_at_all"],
+    ),
+    (
+        "3650 row 128: an asked read's closing without the advice's first words",
+        A,
+        '    r"(?P<resolved>.*)\\)\\nDo not attempt to circumvent",\n',
+        '    r"(?P<resolved>.*)\\)(?=\\n|\\.\\s|\\.?\\Z)",\n',
+        [A2 + ".test_an_auto_denied_reads_path_is_read_whole_or_not_at_all"],
+    ),
+    (
+        # Row 42 through paths that are only text, so it runs on every platform.
+        "3650 row 129: the quoted spelling taken, on every platform",
+        A,
+        '){2}).*": user denied permission for read_file\\(\'\n    r"(?P<resolved>.*)\\)\\nDo not attempt to circumvent",\n',
+        '){2})(?P<resolved>.*)": user denied permission for read_file\\(\'\n    r".*\\)\\nDo not attempt to circumvent",\n',
+        [A2 + ".test_an_auto_denied_read_as_the_cli_words_it_names_both_paths"],
+    ),
+    (
+        "3650 row 130: an asked read whose path is not understood is dropped",
+        A,
+        "            asked = _ASKED_READ.search(message)\n",
+        "            asked = _ASKED_READ.search(message)\n            if asked is None:\n                return True\n",
+        [A2 + ".test_an_auto_denied_read_not_understood_still_refuses"],
     ),
 ]
 
