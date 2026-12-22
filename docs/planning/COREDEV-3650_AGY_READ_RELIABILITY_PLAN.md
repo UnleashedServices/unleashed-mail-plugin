@@ -1271,7 +1271,7 @@ COREDEV-3644, COREDEV-3648 and COREDEV-3649 stay open and are not absorbed.
       states.
 - [x] M2: implementation (§3 items 0–4 and 6); §4 V2, V3.
 - [x] M3: docs, version 2.8.39 and the callers manifest (§3 items 7–9); §4 V4, V5.
-- [ ] Revision 4 (cells 63–65, rows 123–130): its gate round (§5 items 1–2); §4 V3 and V4 again.
+- [x] Revision 4 (cells 63–65, rows 123–130): its gate round (§5 items 1–2); §4 V3, V4 and V5 again.
 - [ ] M4: §4 V7 (V7b before V7c).
 - [ ] M5: §7's tickets; §4 V6; §5 items 3–4.
 
@@ -2281,6 +2281,12 @@ COREDEV-3644, COREDEV-3648 and COREDEV-3649 stay open and are not absorbed.
 - **`alpha` at `85aa7a4`** (2.8.40, COREDEV-3718) is merged into this branch at `a17524d`, so **this branch ships as
   2.8.41**; read the 2026-12-21 entry's 2.8.40 so. Under `scripts/review/` only the callers manifest changed, and no
   line this plan cites moved. The counts above are from before this merge.
+- **Gate round 4** approved this revision (Review log). The code repair is `833d9fc`. On it, on scratch clones four at a
+  time: the scripts suite 2,025 of 2,025, 1 skipped; `mutate_antigravity_arm.py` 386 of 386 and
+  `mutate_gemini_cli_arm.py` 78 of 78 rows killed; the validation list exits 0 but for the known shellcheck SC2337
+  (COREDEV-3684); Trunk finds nothing new against `origin/alpha`, but its own shellcheck does not start on this machine
+  (COREDEV-3702), so 0.12.0 read the two changed shell files and found nothing. The V7 driver's 147 tests pass with H4's
+  message in its stub. V7b starts again from its beginning.
 
 ## Files Changed
 
@@ -2327,4 +2333,4 @@ A rejected round's row is written before the next round's snapshot; the approvin
 | 1 | 1, a2e879f (sha256 23b76057163d…) | REQUEST_CHANGES (antigravity, gemini-4-neon-xhigh): 2–10 taken (10c: exit-1 text narrowed); 1 refuted (TERM/HUP run the EXIT trap, measured), as is 10's `:152-155` pin (in range) | REQUEST_CHANGES: 1–8 taken | Revision 2: 62 cells, 115 new rows, 371 |
 | 2 | 2, b2ae49f (sha256 7491442966…) | APPROVE_WITH_NOTES (antigravity, gemini-4-neon-xhigh; a first capture exited 4 on a stray `ReadFile` soft-denied at step 3: MISSING; the owner chose a Neon retry, 73 reads, approving): 1–3 taken; 4 but its NUL guard (refuted, measured; §2.5) | REQUEST_CHANGES (first capture VOID, exit 3, during a Homebrew upgrade; second exit 134, node replaced mid-upgrade; third valid): 1–2 taken | DISAGREEMENT. Revision 3: 62 cells, 122 new rows, 378 |
 | 3 | 3, 90d1c0f (sha256 7732c2315b18…) | APPROVE (gemini-cli, gemini-3.1-pro-preview; the Neon capture exited 4 on a stray `ReadFile` soft-denied at step 3: MISSING; the owner chose the fallback) | APPROVE_WITH_NOTES: 1 LOW (`:361` wording, COREDEV-3674) | APPROVE_WITH_NOTES, GATE OK; pre-review leftovers in COREDEV-3674 |
-| 4 | 4 (commit and digest: written with the verdicts) | to come | to come | Revision 4, after V7b's first live run: H4's message as recorded, the asked read's pattern; 65 cells, 130 new rows, 386 |
+| 4 | 4, da61cd8 (sha256 d2423d113a2f…) | APPROVE_WITH_NOTES (antigravity, gemini-4-neon-xhigh, CLI 1.6.2; two captures before it exited 4 on a stray `ReadFile` of the prompt's original: MISSING; the owner chose to send it again): 3 MEDIUM, 3 LOW, wording and follow-ups | APPROVE_WITH_NOTES: 1 LOW (§6 and §2.4 claim too much for reworded advice) | APPROVE_WITH_NOTES, GATE OK. Revision 4, after V7b's first live run: H4's message as recorded, the asked read's pattern; 65 cells, 130 new rows, 386. The notes go to a follow-up: reworded advice can show a shorter path (text only), one shared fixture for CLI messages, V7b compares live messages word for word |
