@@ -2194,6 +2194,22 @@ COREDEV-3644, COREDEV-3648 and COREDEV-3649 stay open and are not absorbed.
   SHA-256 values of the adapter, the harness, the preflight and both tables were unchanged.
 - Milestone M3 is done. M4 (V7, live) is next.
 
+### 2026-12-21 (alpha taken in; record only, no design change)
+
+- `alpha` at `942e7d8` (2.8.39, COREDEV-3695: the label that CLI 1.6 logs) is merged into this branch at `10c5622`.
+  2.8.39 is now that release, so **this branch ships as 2.8.40**: read "2.8.39" in §3 item 8, in V7c and in the entries
+  above as 2.8.40. The adapter and the location helper are the same files as before the merge; the harness took the new
+  label only.
+- **Checked on `10c5622`,** with `CLAUDE_CONFIG_DIR` unset: the scripts suite ran 2,010 tests with no failure (1
+  skipped, as at M3); `mutate_antigravity_arm.py` killed 378 of 378 rows and `mutate_gemini_cli_arm.py` 78 of 78, both in
+  shards on clones, so not in the worktree with nothing else running, as V3 words it; the strict version sync, the
+  assembly, the hooks manifest and the callers scan pass.
+- **The V7 driver** was checked again on the merged tree with stubs only (147 tests, 194 breaks caught, dry runs and a
+  rehearsal). The installed CLI is 1.6.1, while §1's facts were measured on 1.5.30, so a `difference` stop in V7b is
+  possible and goes to the owner.
+- **Beside V7c** the run stays on 2.8.38, as V7c names it. 2.8.38 refuses the label that CLI 1.6 logs, so a row that
+  fails on "the CLI propagated model label(s)" means that this run was not cut by a refused read.
+
 ## Files Changed
 
 Every file §3 items 1–9 name, and this plan; `.github/workflows/plugin-ci.yml` and `scripts/tests/test_python39_floor.py` only if §4 V4 raises a cap.
