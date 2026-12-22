@@ -39,13 +39,15 @@ import sys
 import unicodedata
 from pathlib import Path
 
-# Supported Claude Code hook events — the COMPLETE documented set (33). Source:
+# Supported Claude Code hook events — the COMPLETE documented set (35). Source:
 # https://code.claude.com/docs/en/hooks.md and https://code.claude.com/docs/en/plugins-reference.md
 # § "Hooks" (re-verified against the docs 2026-10-03, Claude Code 2.1.289; COREDEV-2873 added
 # DirectoryAdded, PreModelSwitch and PostModelSwitch). Re-verified against the 2.1.294 binary's
-# hook-event array, 2026-10-08 (COREDEV-2875): the 33 events are unchanged. An event NOT in this
-# set will silently never fire. If CI fails here on an event you intend to use, confirm it
-# against the docs above and add it in the SAME PR.
+# hook-event array, 2026-10-08 (COREDEV-2875): the 33 events were unchanged. For the 2.1.354 pin
+# (COREDEV-3718, 2026-12-21) the check was made against the hooks page, not the binary, which is compiled:
+# Interrupt and PreSkillShellCommand are new, and that CLI's `claude plugin validate` knows all 35.
+# An event NOT in this set will silently never fire. If CI fails here on an event you intend to use,
+# confirm it against the docs above and add it in the SAME PR.
 KNOWN_EVENTS = {
     "SessionStart",
     "SessionEnd",
@@ -56,6 +58,7 @@ KNOWN_EVENTS = {
     "PostToolUse",
     "PostToolUseFailure",
     "PostToolBatch",
+    "PreSkillShellCommand",
     "PermissionRequest",
     "PermissionDenied",
     "Notification",
@@ -67,6 +70,7 @@ KNOWN_EVENTS = {
     "TeammateIdle",
     "Stop",
     "StopFailure",
+    "Interrupt",
     "InstructionsLoaded",
     "ConfigChange",
     "CwdChanged",
@@ -90,6 +94,7 @@ TOOL_MATCHER_EVENTS = {
     "PostToolUseFailure",
     "PermissionRequest",
     "PermissionDenied",
+    "PreSkillShellCommand",
 }
 
 # Known Claude Code tool names, used to WARN (never hard-fail) on a likely-typo'd tool matcher.
