@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import unittest
+from pathlib import Path
 
 import test_agy_recipe_gate as recipe  # the shared agy-unit declaration (COREDEV-2875)
 
@@ -462,6 +463,262 @@ class COREDEV2583_DocDefects(unittest.TestCase):
         self.assertEqual(
             offenders, [], "agent bodies must not teach from a superseded model id"
         )
+
+
+class COREDEV3718_ModelCurrency(unittest.TestCase):
+    """The shipped guidance names the current Claude models, each for its own route (COREDEV-3718).
+
+    AT EVERY MODEL RELEASE: change CURRENT, run this class, and correct what it names. No other id may stand in
+    `agents/` or `skills/`. The tests know ids, tables, the Swift example and a few exact sentences, no other
+    prose, so also search the shipped files for the old version number.
+    """
+
+    CURRENT = {
+        "Default": "claude-opus-5-6",
+        "Cheap and bulk": "claude-haiku-5-5",
+        "Only where a route needs Sonnet": "claude-sonnet-5-6",
+    }
+    _ID = re.compile(r"claude-(?:[\d-]+-)?(?:opus|sonnet|haiku|fable|mythos)-[\w-]+")
+
+    # The bullets of the review check, in order: how each one starts, and the shapes that belong to it alone.
+    CHECK = (
+        (
+            "`blocker`, the API rejects every such call:",
+            (
+                "a `thinking` type other than `adaptive`",
+                "any `temperature`, `top_p` or `top_k`",
+                "`disabled` or `between_tools` thinking at `xhigh` or `max` effort, or with a per-message effort change",
+                "a prefilled final assistant turn",
+                "a forced `tool_choice` (`any`/`tool`) to Opus or Sonnet",
+                "a `fallbacks` list to Haiku 5.5",
+                "`fallbacks` without its `anthropic-beta` header",
+                "`nullable` in an output schema or a `strict: true` tool, to a model after 5.5",
+                "`output_config.effort` to an older model without effort support",
+            ),
+        ),
+        (
+            "`blocker`, it can change mail that nobody asked to change:",
+            (
+                "a tool call, strict or not, that runs before `stop_reason` is `tool_use`",
+                "that stands before the last `fallback` block",
+            ),
+        ),
+        (
+            "`warning`, the API takes it today, but the rules leave it out:",
+            (
+                "`disabled` thinking to Haiku 5.5 or `between_tools` to Sonnet 5.5, at `high` effort or lower and without a per-message effort change",
+                "a forced `tool_choice` to Haiku 5.5",
+                "`temperature` or `top_p` alone at its default, on API version `2023-06-01`",
+                '`fallbacks: "default"` to Haiku 5.5',
+            ),
+        ),
+        (
+            "`warning`:",
+            ("JSON parsed before `stop_reason` is `end_turn`",),
+        ),
+        (
+            "`warning`, or `blocker` where every conversation hits it",
+            (
+                "`system`, `tools` or an earlier turn changed while thinking blocks after the change are sent back",
+            ),
+        ),
+    )
+
+    @staticmethod
+    def _shipped():
+        root = Path(_ROOT)
+        for top in ("agents", "skills"):
+            for path in sorted((root / top).rglob("*.md")):
+                yield path.relative_to(root).as_posix()
+
+    def _part(self, rel, start_marker, end_marker):
+        text = _read(rel)
+        self.assertIn(start_marker, text)
+        start = text.index(start_marker)
+        return text[start : text.index(end_marker, start + 1)]
+
+    def _rules(self):
+        return self._part(
+            "agents/ai-engineer.md", "#### Claude request rules", "\n#### "
+        )
+
+    @staticmethod
+    def _rows(text, start):
+        """EVERY row of the table that starts with `start`, the header too: no row and no column swap may hide."""
+        lines = text[text.index(start) :].split("\n\n")[0].split("\n")
+        del lines[1]
+        return [[cell.strip() for cell in line.strip("|").split("|")] for line in lines]
+
+    def test_the_default_model_in_the_example_is_the_current_opus(self):
+        found = [
+            (rel, model)
+            for rel in self._shipped()
+            for model in re.findall(r'let defaultModel = "([^"]+)"', _read(rel))
+        ]
+        self.assertEqual([("agents/ai-engineer.md", self.CURRENT["Default"])], found)
+
+    def test_each_route_names_its_own_current_model(self):
+        """The ROLE is the point: with the ids alone, Opus and Haiku could change places unseen."""
+        self.assertEqual(
+            [
+                ("Route", "Model"),
+                *((route, f"`{model}`") for route, model in self.CURRENT.items()),
+            ],
+            [
+                (re.sub(r" \(.*\)$", "", row[0]), row[1])
+                for row in self._rows(self._rules(), "| Route ")
+            ],
+        )
+
+    def test_model_ids_stand_only_in_the_route_table_and_the_example(self):
+        """Each id once in the table, and the default once more in the example. So no older id, and no copy."""
+        found = [
+            (rel, model)
+            for rel in self._shipped()
+            for model in self._ID.findall(_read(rel))
+        ]
+        expected = [*self.CURRENT.values(), self.CURRENT["Default"]]
+        self.assertEqual(
+            sorted(("agents/ai-engineer.md", model) for model in expected),
+            sorted(found),
+        )
+
+    def test_the_rules_say_what_to_do_at_each_stop_reason(self):
+        """A call from a declined answer can send or delete mail, so every cell is read exactly."""
+        self.assertEqual(
+            [
+                ["`stop_reason`", "Tool calls", "Text and JSON"],
+                [
+                    "`tool_use`",
+                    "run them; if there is a `fallback` block, only those after the last one",
+                    "use the text",
+                ],
+                [
+                    "`end_turn`",
+                    "run none",
+                    "use the text; parse JSON only here, and only the last `text` block: an earlier one can hold unfinished JSON",
+                ],
+                [
+                    "`refusal`",
+                    "run none",
+                    "discard it, also text already shown; keep the answer out of the history; do not retry",
+                ],
+                [
+                    "`schema_enforcement_failed`",
+                    "run none",
+                    "discard it; keep the answer out of the history; retry a limited number of times",
+                ],
+                [
+                    "any other, such as `max_tokens`",
+                    "run none",
+                    "unfinished: parse no JSON; an answer with a tool call, or with no content, stays out of the history",
+                ],
+            ],
+            self._rows(self._rules(), "| `stop_reason` "),
+        )
+
+    def test_the_rules_replace_each_rejected_field(self):
+        self.assertEqual(
+            [
+                ["Do not send", "Instead"],
+                [
+                    "a `thinking` field",
+                    "nothing: thinking is adaptive, and `output_config.effort` steers it",
+                ],
+                [
+                    "`temperature`, `top_p` or `top_k`",
+                    "nothing: guide it in the prompt",
+                ],
+                [
+                    "`tool_choice` `any` or `tool`",
+                    "say in the prompt when to call the tool, and handle an answer without a call",
+                ],
+                [
+                    "a last turn from the assistant (a prefill)",
+                    "end with a `user` turn; structured outputs set the format",
+                ],
+                [
+                    "`nullable`, or another keyword outside JSON Schema, in any schema",
+                    '`"type": ["string", "null"]`; with `enum`, `const` or `allOf` only an `anyOf` of that schema and `{"type": "null"}`',
+                ],
+            ],
+            self._rows(self._rules(), "| Do not send "),
+        )
+
+    def test_the_rules_keep_their_safety_sentences(self):
+        flat = " ".join(self._rules().split())
+        for rule in (
+            "with the `anthropic-beta` header `server-side-fallback-2026-07-01`",
+            "Never send `fallbacks` to Haiku 5.5",
+            "never send the same request again",
+            "The declined turn starts at the last user message that holds no `tool_result`",
+            "also one that failed or that the user did not allow, do not edit its result and do not continue",
+            "never replay an earlier request there",
+            "Never change, cut or summarise a message that Claude has answered",
+            "is enforced in the tool handler behind `ToolRegistry`, never only in a prompt",
+            "Never rebuild a Claude turn from an `AIMessage`",
+            "leave out the `thinking`, `redacted_thinking`, `connector_text` and `tool_use` blocks before the last `fallback` block",
+            "only in a `tool_result` block, never in `system` or a user `text` block",
+            "Never log message text",
+            "delete the `thinking` and `redacted_thinking` blocks of that turn and of every later one",
+            "A message that would then be empty gets the note too",
+        ):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, flat)
+
+    def test_the_safety_example_cleans_only_new_email_text(self):
+        """Every code line is read exactly: a loop over old messages, an uncleaned field or a logged text is wrong.
+
+        `sanitize` only escapes: it leaves injection text as it is. A change of an old message can be a 400.
+        """
+        section = self._part(
+            "agents/ai-engineer.md", "### 4. Safety", "**Future migration:**"
+        )
+        example = section[section.index("```swift\n") : section.rindex("```")]
+        self.assertEqual(
+            [
+                "let clean = LLMInputSanitizer.sanitizeForPromptContext",
+                'let email = ["source": "inbound_email", "from": clean(from), "subject": clean(subject), "body": clean(body)]',
+                "let result = String(decoding: try JSONEncoder().encode(email), as: UTF8.self)",
+                "history.append(.toolResponse(id: toolCall.id, content: result))",
+                'Logger.debug("AI request: \\(result.count) characters", category: Logger.ai)',
+                'Logger.debug("AI response: \\(aiResponse.content.count) characters", category: Logger.ai)',
+            ],
+            [
+                line
+                for line in example.split("\n")[1:]
+                if line and not line.startswith("//")
+            ],
+        )
+
+    def test_section_11_names_the_defaults_and_the_session(self):
+        part = self._part(
+            "AGENT_CONTRACTS.md", "**What an unset session runs at", "\n1. "
+        )
+        flat = " ".join(part.split())
+        self.assertIn(
+            "**Opus 5.5 and later, Sonnet 5.5 and later, and Haiku 5.5 default to `medium`**",
+            flat,
+        )
+        self.assertIn("Resolution order for the SESSION's own level:", flat)
+
+    def test_the_review_check_gives_each_shape_its_severity(self):
+        """The check mirrors the rules: a shape that falls out, or moves to another bullet, is judged wrongly."""
+        item = self._part(
+            "agents/concurrency-reviewer.md",
+            "- [ ] **Claude request shapes**",
+            "\n- [ ] ",
+        )
+        bullets = [" ".join(part.split()) for part in item.split("\n  - ")[1:]]
+        self.assertEqual(len(self.CHECK), len(bullets))
+        for number, (start, shapes) in enumerate(self.CHECK):
+            with self.subTest(bullet=start):
+                self.assertTrue(bullets[number].startswith(start), bullets[number])
+            for shape in shapes:
+                with self.subTest(shape=shape):
+                    self.assertEqual(
+                        [number], [n for n, text in enumerate(bullets) if shape in text]
+                    )
 
 
 class COREDEV2605_Section13Narrowing(unittest.TestCase):
