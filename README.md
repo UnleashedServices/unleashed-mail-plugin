@@ -1,4 +1,4 @@
-# UnleashedMail — Claude Code Plugin v2.8.39
+# UnleashedMail — Claude Code Plugin v2.8.40
 
 A multi-agent development plugin for **UnleashedMail**, a native macOS 15+ email client supporting Gmail and Microsoft Graph, built with Swift 6, SwiftUI, AppKit, WKWebView, GRDB.swift (SQLCipher), and MVVM architecture.
 
@@ -7,6 +7,20 @@ A multi-agent development plugin for **UnleashedMail**, a native macOS 15+ email
 > v2.2.0 introduces [`AGENT_CONTRACTS.md`](AGENT_CONTRACTS.md) — the source of truth for cross-agent boundaries (release contract, plan-implement gate, data→logic→ui handoff, AI pipeline ownership, code review pipeline, CI pinning, MCP tool prefixes, mandatory project gates). When two agents disagree about a boundary, the contracts doc wins.
 
 ## What's New
+
+### v2.8.40
+
+**The app guidance names Claude Opus 5.6 and Sonnet 5.6, with one set of safe request rules.** The agents' own models
+do not change: they use aliases. With Claude Code 2.1.354 or later, `opus` is Opus 5.6 and `sonnet` is Sonnet 5.6 on
+the Anthropic API by default; a pinned version, an organization's restriction or an alias override can keep another
+one. An earlier Claude Code gives an older model, so update it.
+
+- **`ai-engineer`** defaults to `claude-opus-5-6`; cheap routes stay on `claude-haiku-5-5`. The same rules cover all
+  three models: read `stop_reason` first, never run a tool call from a declined answer, add to the history instead
+  of editing it, send email text only as a tool result, and mind the 30-day data retention of Opus 5.6.
+- **`concurrency-reviewer`** checks these request shapes, for 5.6 and still for 5.5.
+- **Effort:** `AGENT_CONTRACTS.md` §11 says which models default to `medium`: "5.5 and later".
+- CI validates with Claude Code 2.1.354, the lowest version for Opus 5.6 and Sonnet 5.6.
 
 ### v2.8.39
 

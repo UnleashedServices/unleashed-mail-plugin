@@ -492,7 +492,7 @@ class COREDEV3718_ModelCurrency(unittest.TestCase):
                 "a forced `tool_choice` (`any`/`tool`) to Opus or Sonnet",
                 "a `fallbacks` list to Haiku 5.5",
                 "`fallbacks` without its `anthropic-beta` header",
-                "`nullable` in an output schema or a `strict: true` tool, to a model after 5.5",
+                "`nullable`, or most other keywords outside JSON Schema, in an output schema or a `strict: true` tool, to a model after 5.5",
                 "`output_config.effort` to an older model without effort support",
             ),
         ),
@@ -506,7 +506,7 @@ class COREDEV3718_ModelCurrency(unittest.TestCase):
         (
             "`warning`, the API takes it today, but the rules leave it out:",
             (
-                "`disabled` thinking to Haiku 5.5 or `between_tools` to Sonnet 5.5, at `high` effort or lower and without a per-message effort change",
+                "`disabled` thinking to Haiku 5.5 or `between_tools` to Sonnet 5.5, with nothing else in the `thinking` field (`display` or `block_binding` beside it is a 400), at `high` effort or lower and without a per-message effort change",
                 "a forced `tool_choice` to Haiku 5.5",
                 "`temperature` or `top_p` alone at its default, on API version `2023-06-01`",
                 '`fallbacks: "default"` to Haiku 5.5',
@@ -514,7 +514,9 @@ class COREDEV3718_ModelCurrency(unittest.TestCase):
         ),
         (
             "`warning`:",
-            ("JSON parsed before `stop_reason` is `end_turn`",),
+            (
+                "JSON parsed when `stop_reason` is not `end_turn`, or from a `text` block other than the last",
+            ),
         ),
         (
             "`warning`, or `blocker` where every conversation hits it",
@@ -638,8 +640,12 @@ class COREDEV3718_ModelCurrency(unittest.TestCase):
                     "end with a `user` turn; structured outputs set the format",
                 ],
                 [
-                    "`nullable`, or another keyword outside JSON Schema, in any schema",
+                    "`nullable`, in any schema",
                     '`"type": ["string", "null"]`; with `enum`, `const` or `allOf` only an `anyOf` of that schema and `{"type": "null"}`',
+                ],
+                [
+                    "another keyword outside JSON Schema, such as `x-order`, in any schema",
+                    "nothing: leave the keyword out",
                 ],
             ],
             self._rows(self._rules(), "| Do not send "),
@@ -648,20 +654,26 @@ class COREDEV3718_ModelCurrency(unittest.TestCase):
     def test_the_rules_keep_their_safety_sentences(self):
         flat = " ".join(self._rules().split())
         for rule in (
+            "In a stream it comes last, in `message_delta`: hold every tool call and all JSON until then",
             "with the `anthropic-beta` header `server-side-fallback-2026-07-01`",
             "Never send `fallbacks` to Haiku 5.5",
             "never send the same request again",
             "The declined turn starts at the last user message that holds no `tool_result`",
             "also one that failed or that the user did not allow, do not edit its result and do not continue",
+            "tell the user what the tools already changed, and go on only in a new conversation that starts with a summary of that",
             "never replay an earlier request there",
             "Never change, cut or summarise a message that Claude has answered",
             "is enforced in the tool handler behind `ToolRegistry`, never only in a prompt",
             "Never rebuild a Claude turn from an `AIMessage`",
             "leave out the `thinking`, `redacted_thinking`, `connector_text` and `tool_use` blocks before the last `fallback` block",
             "only in a `tool_result` block, never in `system` or a user `text` block",
+            "Store the history only encrypted (SQLCipher) and scoped by `account_email`",
             "Never log message text",
+            "also inside a `tool_use` input, which stays a JSON object",
             "delete the `thinking` and `redacted_thinking` blocks of that turn and of every later one",
             "A message that would then be empty gets the note too",
+            "After an injected instruction, also check every tool call made since, and undo or show what it changed",
+            "never switch the model or the retention setting silently",
         ):
             with self.subTest(rule=rule):
                 self.assertIn(rule, flat)

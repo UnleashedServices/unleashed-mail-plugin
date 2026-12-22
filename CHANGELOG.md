@@ -13,6 +13,28 @@ from the host app's `MAJOR.MINORRELEASE.YYMMBB` scheme in `docs/VERSIONING.md`).
 
 ## [Unreleased]
 
+## [2.8.40] — 2026-12-21
+
+### Changed
+
+- **App guidance for Claude Opus 5.6 and Sonnet 5.6.** `ai-engineer` defaults to `claude-opus-5-6`, and its request
+  rules are now one set of safe defaults for all three current models. New: a table of what to do at each stop reason,
+  append-only history, email text only as a tool result, removal of private data, and data retention for Opus 5.6. The
+  example in its safety section cleans each new text once with the function for outside text, logs only its length, and
+  no longer rewrites the history.
+- **`concurrency-reviewer`** checks these request shapes, for 5.6 and still for 5.5, each with its own severity.
+- **`AGENT_CONTRACTS.md` §11** words the default effort as "5.5 and later", and says that its order is the session's.
+- **CI pins Claude Code 2.1.354.** The validators now know the hook events `Interrupt` and `PreSkillShellCommand` and
+  the skill key `compatibility`.
+- **The agents' own models** are aliases and are not changed here. With Claude Code 2.1.354 or later they move to 5.6
+  by default; a pinned version, an organization's restriction or an alias override can keep another one.
+
+### Tests
+
+- New tests fail when a route or the Swift example does not name its current model, when a shipped agent or skill names
+  a model id in any other place, when the table of stop reasons, the table of fields to leave out, a safety sentence
+  or the example for email text changes, and when the review check loses a request shape or changes its severity.
+
 ## [2.8.39] — 2026-12-21
 
 ### Fixed

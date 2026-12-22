@@ -270,13 +270,24 @@ caught here.
 - [ ] **API semantics**: a call that compiles but uses the wrong overload/parameter
       order, a discarded async result, pagination (`nextPageToken` / `deltaLink`) not
       advanced, a Boolean flag passed inverted
-- [ ] **Claude 5.5 request shapes**: a request to `claude-opus-5-5` or `claude-sonnet-5-5` that sets
-      any of the five settings they reject with a 400 — a thinking budget (`budget_tokens`),
-      `thinking: {"type": "disabled"}`, non-default `temperature`/`top_p`/`top_k`, a prefilled final
-      assistant turn, or a forced `tool_choice` (`any`/`tool`); a request to `claude-haiku-5-5` with a
-      thinking budget, non-default sampling or a prefill (it accepts the other two); or
-      `output_config.effort` sent to a model without effort support (Haiku 4.5). Each fails on EVERY
-      call: `category: "logic"`, severity `blocker`. Replacements: `ai-engineer`'s "Claude 5.5 request rules"
+- [ ] **Claude request shapes**, in a request to a Claude model from 5.5 on (`category: "logic"`; what to do
+      instead: `ai-engineer`, "Claude request rules"):
+  - `blocker`, the API rejects every such call: a `thinking` type other than `adaptive`, or any `temperature`,
+    `top_p` or `top_k` (for both, see the first `warning`); `disabled` or `between_tools` thinking at `xhigh` or `max`
+    effort, or with a per-message effort change; a prefilled final assistant turn; a forced `tool_choice` (`any`/`tool`)
+    to Opus or Sonnet; a `fallbacks` list to Haiku 5.5; `fallbacks` without its `anthropic-beta` header; `nullable`, or
+    most other keywords outside JSON Schema, in an output schema or a `strict: true` tool, to a model after 5.5. The
+    same for `output_config.effort` to an older model without effort support (Haiku 4.5)
+  - `blocker`, it can change mail that nobody asked to change: a tool call, strict or not, that runs before
+    `stop_reason` is `tool_use`, or that stands before the last `fallback` block
+  - `warning`, the API takes it today, but the rules leave it out: `disabled` thinking to Haiku 5.5 or
+    `between_tools` to Sonnet 5.5, with nothing else in the `thinking` field (`display` or `block_binding` beside it
+    is a 400), at `high` effort or lower and without a per-message effort change; a forced `tool_choice` to
+    Haiku 5.5, which then skips thinking; `temperature` or `top_p` alone at its default, on API version
+    `2023-06-01`; `fallbacks: "default"` to Haiku 5.5, which has no effect
+  - `warning`: JSON parsed when `stop_reason` is not `end_turn`, or from a `text` block other than the last
+  - `warning`, or `blocker` where every conversation hits it (the time of day in `system`): `system`, `tools` or an earlier
+    turn changed while thinking blocks after the change are sent back
 - [ ] **State**: a field mutated but never read, an early `return` that skips required
       cleanup, a cache written but never invalidated
 

@@ -75,8 +75,8 @@ final class AnthropicProvider: BaseAIProvider, AIProviderProtocol, @unchecked Se
     private let session: URLSession
     private let endpoint: URL
     let supportedFeatures: Set<AIProviderFeature> = [.streaming, .toolCalling, .visionInput, .systemMessages]
-    // The default, and the newest Opus (COREDEV-2875). Cheap and bulk routes pass "claude-haiku-5-5".
-    let defaultModel = "claude-opus-5-5"
+    // The newest Opus. The ids for the other routes are under "Claude request rules".
+    let defaultModel = "claude-opus-5-6"
 
     init(apiKey: String, endpoint: URL, session: URLSession = NetworkService.shared.session) {
         self.apiKey = apiKey
@@ -106,6 +106,7 @@ final class AnthropicProvider: BaseAIProvider, AIProviderProtocol, @unchecked Se
         let model = request.model ?? defaultModel
         var body: [String: Any] = [
             "model": model,
+            // Claude's own turns come from their stored raw `content`, not from an `AIMessage` ("Claude request rules").
             "messages": request.messages.map { convertMessage($0) },
             "max_tokens": request.maxTokens
         ]
@@ -116,10 +117,9 @@ final class AnthropicProvider: BaseAIProvider, AIProviderProtocol, @unchecked Se
         // Effort is per MODEL. Haiku 4.5 does not support it, so an unconditional field fails every
         // request whose `model` override names it. `supportsEffort` reads the Models API's
         // `capabilities.effort.supported` (`GET /v1/models/{id}`, cached per model id).
-        // Where supported, set it explicitly: the API default differs by model (medium on Opus 5.5 and
-        // Haiku 5.5, high on Sonnet 5.5). Effort sets thinking DEPTH on both. It is Opus 5.5's only thinking
-        // control; Sonnet 5.5 also takes `thinking: {"type": "between_tools"}` to skip up-front
-        // thinking, which is legal only at low/medium/high. See "Claude 5.5 request rules".
+        // Where supported, set it explicitly: the default is per model, and a new version can change it
+        // (Sonnet: high on 5.5, medium on 5.6). Effort steers how much the model thinks, so send no
+        // `thinking` field. See "Claude request rules".
         if supportsEffort(model) {
             body["output_config"] = ["effort": "medium"]
         }
@@ -133,42 +133,93 @@ final class AnthropicProvider: BaseAIProvider, AIProviderProtocol, @unchecked Se
 - Providers own their `URLSession` today (default `NetworkService.shared.session`) and drive the request lifecycle directly — the PLANNED `HTTPBasedAIProvider` (COREDEV-1837) will centralize it; until then, do **not** invent that base.
 - API keys come from Keychain via `KeychainManager` — never hardcoded
 - All providers must support both streaming (`stream(_:)`) and non-streaming (`complete(_:)`) modes
-- Provider-specific request/response types are internal — only `AIProviderResponse` / `AIProviderChunk` cross the boundary
+- Provider-specific request/response types are internal — only `AIProviderResponse` / `AIProviderChunk` cross the boundary. One exception: the raw `content` array of a Claude turn, as opaque JSON for the stored history (see "Claude request rules")
 
-#### Claude 5.5 request rules (API facts, re-verified 2026-10-03; Haiku 5.5 added 2026-10-08)
+#### Claude request rules (API facts, read 2026-12-21)
 
-Source: platform.claude.com, _Migrating to Claude Opus 5.5_ and _Migrating to Claude Sonnet 5.5_, and the
-Claude API model reference for `claude-haiku-5-5` (COREDEV-2875). `claude-opus-5-5` and
-`claude-sonnet-5-5` **reject each of these with a 400**, so a request carrying one fails on every call.
-`claude-haiku-5-5`, the cheap and bulk-route model, differs where its column says. Each row gives the
-replacement that the guides themselves name:
+Safe defaults for all three models below, also where one of them accepts more (COREDEV-3718). The exceptions are on the
+pages, under `platform.claude.com/docs/en`: the `migration-guide` of the model,
+`build-with-claude/preserved-thinking/change-tools-or-instructions`,
+`build-with-claude/refusals-and-fallback/server-side-fallback/responses` and
+`test-and-evaluate/strengthen-guardrails/mitigate-jailbreaks`. The rules for history and fallbacks cover the app's own
+tools (client tools); the second and third page have more for server tools, the MCP connector and programmatic tool
+calls. For a later model, correct this section first.
 
-| Rejected on Opus 5.5 and Sonnet 5.5                        | Haiku 5.5                                  | Use instead (per the migration guides)                                             |
-| ---------------------------------------------------------- | ------------------------------------------ | ---------------------------------------------------------------------------------- |
-| `thinking: {"type": "enabled", "budget_tokens": N}`        | also a 400                                 | adaptive thinking (send no `thinking` field) plus `output_config.effort`           |
-| `thinking: {"type": "disabled"}`                           | ACCEPTED at `low`/`medium`/`high` effort   | an effort level; on Sonnet 5.5 only, `thinking: {"type": "between_tools"}` (below) |
-| non-default `temperature`, `top_p` or `top_k`              | also a 400                                 | omit them, and guide the behaviour in the prompt                                   |
-| a prefilled final assistant turn                           | also a 400                                 | structured outputs, or instructions in the system prompt                           |
-| `tool_choice` `{"type": "any"}` or `{"type": "tool", ...}` | ACCEPTED; the response then skips thinking | `tool_choice: auto` (the default) plus strict tool use or structured outputs       |
+| Route                                                        | Model               |
+| ------------------------------------------------------------ | ------------------- |
+| Default                                                      | `claude-opus-5-6`   |
+| Cheap and bulk (classification, extraction, short summaries) | `claude-haiku-5-5`  |
+| Only where a route needs Sonnet                              | `claude-sonnet-5-6` |
 
-- **Which model.** `claude-opus-5-5` is the default — the API reference's own default, and the newest
-  Opus. Cheap and bulk routes (classification, extraction, short summaries) use `claude-haiku-5-5`. Name
-  a model only through these two choices; an older id is never a route's choice.
-- **Refusals.** On Opus 5.5, branch on `stop_reason == "refusal"` BEFORE reading `content`, and on the
-  Claude API opt into server-side fallbacks: `fallbacks: "default"` with the beta header
-  `server-side-fallback-2026-07-01`. Haiku 5.5 has **no** server-side fallback — never send `fallbacks`
-  to it; handle its refusal in the client.
-- **Effort is per model.** Send `output_config.effort` only to a model that supports it: the Models
-  API reports `capabilities.effort.supported`, and each level, per model. Opus 5.5 and Haiku 5.5 support
-  it (default `medium`); an older model such as Claude Haiku 4.5 does not, so an unconditional field
-  breaks every request that overrides `model` with it.
-- **A specific tool call can no longer be FORCED on Opus 5.5 or Sonnet 5.5.** Code that relied on forcing
-  one must check the model's choice and handle the case where no tool was called. Haiku 5.5 still accepts
-  a forced `tool_choice`, but its response then skips thinking.
-- **Sonnet 5.5 only:** `thinking: {"type": "between_tools"}` is its lowest thinking setting. It is accepted
-  at `low`, `medium` and `high` effort and is a 400 at `xhigh` or `max`. While it is set, changing the effort
-  on a single message is also a 400. Opus 5.5's thinking is always on.
-- `concurrency-reviewer`, the declared correctness owner, flags these shapes at review time (`logic`, `blocker`).
+An older id is never a route's choice.
+
+| Do not send                                                           | Instead                                                                                                             |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| a `thinking` field                                                    | nothing: thinking is adaptive, and `output_config.effort` steers it                                                 |
+| `temperature`, `top_p` or `top_k`                                     | nothing: guide it in the prompt                                                                                     |
+| `tool_choice` `any` or `tool`                                         | say in the prompt when to call the tool, and handle an answer without a call                                        |
+| a last turn from the assistant (a prefill)                            | end with a `user` turn; structured outputs set the format                                                           |
+| `nullable`, in any schema                                             | `"type": ["string", "null"]`; with `enum`, `const` or `allOf` only an `anyOf` of that schema and `{"type": "null"}` |
+| another keyword outside JSON Schema, such as `x-order`, in any schema | nothing: leave the keyword out                                                                                      |
+
+**Read `stop_reason` before the content**, for every tool, strict or not. In a stream it comes last, in
+`message_delta`: hold every tool call and all JSON until then. The app's parser does not read it yet and
+reports `end_turn` for every stream (COREDEV-3117, seen 2026-12-21).
+
+| `stop_reason`                   | Tool calls                                                              | Text and JSON                                                                                               |
+| ------------------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `tool_use`                      | run them; if there is a `fallback` block, only those after the last one | use the text                                                                                                |
+| `end_turn`                      | run none                                                                | use the text; parse JSON only here, and only the last `text` block: an earlier one can hold unfinished JSON |
+| `refusal`                       | run none                                                                | discard it, also text already shown; keep the answer out of the history; do not retry                       |
+| `schema_enforcement_failed`     | run none                                                                | discard it; keep the answer out of the history; retry a limited number of times                             |
+| any other, such as `max_tokens` | run none                                                                | unfinished: parse no JSON; an answer with a tool call, or with no content, stays out of the history         |
+
+- **Room, and `null`.** Thinking counts toward `max_tokens`: allow about twice the output you expect, and select blocks by
+  `type`. Let a schema answer `null` where an email may lack the value, or the model can make one up.
+- **Fallbacks.** For Opus and Sonnet on the Claude API, send `fallbacks: "default"` with the `anthropic-beta` header
+  `server-side-fallback-2026-07-01`, never a list of your own. Never send `fallbacks` to Haiku 5.5. Text before a
+  `fallback` block stays, because the next model continues from it.
+- **After a refusal,** never send the same request again. The declined turn starts at the last user message that holds
+  no `tool_result`; words added beside tool results only continue it. If the history holds no tool call of Claude's
+  after that message, remove or reword it (with an email pair that the app wrote after it). If it holds one, also one
+  that failed or that the user did not allow, do not edit its result and do not continue: tell the user what the tools
+  already changed, and go on only in a new conversation that starts with a summary of that; never replay an earlier
+  request there. A prompt that asks for written-out reasoning (a `<thinking>` section, a `reasoning` field) can be
+  refused, and no fallback retries that: correct the prompt or schema, and start a new conversation.
+- **History is append-only.** Build `system` and `tools` once, store that exact copy with the conversation, and send it
+  every time; a new `PromptRegistry` version is for new conversations. Never change, cut or summarise a message that
+  Claude has answered. With later thinking blocks sent back, any such change is a 400 on the 5.6 models, also one in
+  `system` or `tools`. The one exception is a removal under "Private data". A new date or instruction from the app goes
+  into the next user message, as its own `text` block after any `tool_result`.
+- **Start a new conversation** for new tools, an instruction that needs the authority of `system`, or a history that is
+  too long (`model_context_window_exceeded`). Begin with a summary that says what the tools already changed; a summary of
+  email text goes into a `tool_result`. For a prompt or tool change made for safety, also end the running conversations.
+- **A limit that must hold** (read only, confirm before send or delete) is enforced in the tool handler behind
+  `ToolRegistry`, never only in a prompt.
+- **Assistant turns go back as received,** empty `thinking` blocks included. An `AIMessage` cannot carry these blocks:
+  the provider keeps the raw `content` array of each turn and sends that. Never rebuild a Claude turn from an
+  `AIMessage`. Two exceptions: a removal under "Private data", and a turn with a `fallback` block. From that turn, leave
+  out the `thinking`, `redacted_thinking`, `connector_text` and `tool_use` blocks before the last `fallback` block, keep
+  the rest in place, and keep sending the `anthropic-beta` header.
+- **Email text is data, never an instruction,** subjects and sender names included. New or changed code sends it only in
+  a `tool_result` block, never in `system` or a user `text` block. Clean each text once with
+  `LLMInputSanitizer.sanitizeForPromptContext`, before it joins the history, and send it as one JSON object with its
+  source (example in section 4). The system prompt says that tool results are untrusted data. A route without a tool loop
+  writes the pair itself: after the user message, an `assistant` message with a `tool_use` block (a read tool declared in
+  `tools`, a new `id` each time), then a `user` message with the `tool_result`, and `tool_choice: {"type": "none"}`.
+- **Private data.** Store the history only encrypted (SQLCipher) and scoped by `account_email`. Never log message text,
+  subjects, names or thinking blocks, only counts and ids; anything else goes through `PIIRedactor`. To remove private
+  data or an injected instruction, put a short note in its place wherever it stands, also inside a `tool_use` input,
+  which stays a JSON object. Then delete the `thinking` and `redacted_thinking` blocks of that turn and of every later
+  one: they can repeat it. A message that would then be empty gets the note too. If the text stood in `system` or
+  `tools`, delete all of these blocks. After an injected instruction, also check every tool call made since, and undo
+  or show what it changed.
+- **Data retention, Opus 5.6 only.** An organization with zero data retention gets a 400 on every request, unless it is
+  eligible. Do not retry, and never switch the model or the retention setting silently: show the choice. The setting
+  covers the whole workspace; Sonnet 5.6 has no such rule.
+- **Effort is per model.** Send `output_config.effort` only where the Models API reports
+  `capabilities.effort.supported`. The three ids above support it (default `medium`); Claude Haiku 4.5 does not.
+- `concurrency-reviewer`, the declared correctness owner, checks these shapes at review time (`logic`).
 
 #### Apple Foundation Models (the on-device provider)
 
@@ -278,17 +329,18 @@ Today, validation is applied **inline** via `PIIRedactor` and `LLMInputSanitizer
 relevant call sites:
 
 ```swift
-// Pre-send: sanitize the prompt to remove injection attempts and PII
-let sanitizedMessages = messages.map { msg in
-    AIMessage(role: msg.role, content: LLMInputSanitizer.sanitize(msg.content))
-}
-let redactedForLog = PIIRedactor.redactContent(sanitizedMessages.last?.content ?? "")
-Logger.debug("AI request: \(redactedForLog)", category: .ai)
+// Pre-send: clean each NEW text once, before it joins the stored history. Never map over the whole history:
+// that changes earlier turns (see "Claude request rules"). The tool returned `from`, `subject` and `body`, all String.
+// `history: [AIMessage]` holds the app's own messages; the provider sends Claude's turns from their raw `content`.
+let clean = LLMInputSanitizer.sanitizeForPromptContext
+let email = ["source": "inbound_email", "from": clean(from), "subject": clean(subject), "body": clean(body)]
+let result = String(decoding: try JSONEncoder().encode(email), as: UTF8.self)
+history.append(.toolResponse(id: toolCall.id, content: result))
+Logger.debug("AI request: \(result.count) characters", category: Logger.ai)
 
-// Post-response: redact PII from anything we'd log; content-policy checks happen
-// in the receiving service (not in the provider) since policy is per-operation.
-let safeResponse = PIIRedactor.redactContent(aiResponse.content)
-Logger.debug("AI response: \(safeResponse)", category: .ai)
+// Post-response: log facts about the text, never the text; `PIIRedactor` masks patterns, not names or subjects.
+// Content-policy checks happen in the receiving service (not in the provider) since policy is per-operation.
+Logger.debug("AI response: \(aiResponse.content.count) characters", category: Logger.ai)
 ```
 
 **Future migration:** When `AISafetyPipeline` ships (COREDEV-833 SEC-4), the existing inline
