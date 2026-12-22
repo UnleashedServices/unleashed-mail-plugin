@@ -377,8 +377,9 @@ _JOB_DIGESTS = {
     # py39-smoke are re-frozen. Then validate's timeout-minutes moved 15 -> 25 (its suite outgrew 15 on ubuntu).
     # COREDEV-3594: py39-smoke moved to macos-latest and the stock /usr/bin/python3, because setup-python has no
     # 3.9 for Ubuntu 26.04; its pty-capture step now uses BSD `stat` and checks both files' mode for real.
+    # COREDEV-3718: the pin moved to 2.1.354 (the lowest version for Opus 5.6 and Sonnet 5.6), in both jobs.
     ("plugin-ci.yml", "validate"): (
-        "3733f3aaeade541fe587bfa3528a0dc60b0c134d4f051d4626048aab86086f26"
+        "91ded5b374a8241b8b5e75093ba5754f6325728ed457cd8c976a1e2a62bb9f92"
     ),
     ("plugin-ci.yml", "py39-smoke"): (
         "8702bf765b057925008e42d8012b3693673e23940860723e908674b84149af27"
@@ -387,7 +388,7 @@ _JOB_DIGESTS = {
         "9364cf91c8d53c02b357618450f37ecf61aa320657983615bd9361e96bb3e904"
     ),
     ("plugin-ci.yml", "load-check"): (
-        "368bd680b7e079b7c81f79a20ce56344beae65b1dfa54ba1f7b4565f4cf4320c"
+        "5ca81e4ee338fecbd23f560413e6fed8487e67e77fe99eba932d7330368bebf5"
     ),
     ("plugin-ci.yml", "redactor-equivalence"): (
         "4fea961a111c1c7670a2a51f5c573076a907013e2491893576852134b3a67e72"

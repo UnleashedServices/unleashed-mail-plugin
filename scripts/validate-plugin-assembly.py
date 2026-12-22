@@ -61,12 +61,15 @@ KNOWN_AGENT_KEYS = {
 }
 # §4.4 (COREDEV-2583): transcribed VERBATIM from Claude Code 2.1.220's alias table (`h1e`).
 # Re-verified against the 2.1.294 binary, 2026-10-08 (COREDEV-2875): unchanged, `fable[1m]` included.
+# Re-checked for the 2.1.354 pin, 2026-12-21 (COREDEV-3718), against the model-config page and not the binary:
+# that one is compiled and does not show the table. The nine aliases below are unchanged.
 # Re-check this set on every CLI pin bump (.github/workflows/plugin-ci.yml).
 #   h1e = ["sonnet","opus","haiku","fable","best","sonnet[1m]","opus[1m]","fable[1m]","opusplan"]
 # Note there is NO `default`, and only sonnet/opus/fable take the `[1m]` long-context suffix.
 # The bracketed forms are LITERAL set members, never synthesised by stripping a suffix — a
 # "strip then re-validate the base" rule would over-accept haiku[1m]/best[1m]/opusplan[1m]/
-# inherit[1m], none of which the runtime recognises.
+# inherit[1m], none of which the runtime recognised at 2.1.294. The model-config page now names one of them,
+# opusplan[1m]; nothing shipped uses it, so it stays rejected until its own ticket (COREDEV-3718 §4).
 RUNTIME_MODEL_ALIASES = frozenset(
     {
         "sonnet",
@@ -160,6 +163,8 @@ _STALE_TOOLS_LOWER = {
 # it (its own `name` is described "Agent identifier"). Re-derive on every CLI pin bump.
 # Re-derived against the 2.1.294 binary, 2026-10-08 (COREDEV-2875): its 22 keys are unchanged; the two
 # extras below are this validator's own.
+# Re-checked for the 2.1.354 pin, 2026-12-21 (COREDEV-3718), against the skills page and not the binary (it is
+# compiled): one documented key was missing here, `compatibility`, which Claude Code accepts and does not act on.
 #
 # `disallowedTools` IS legal here — the runtime declares it verbatim as "Canonical (normalized)
 # alias of `disallowed-tools`". An earlier draft of this ticket asserted the opposite and would
@@ -188,6 +193,7 @@ KNOWN_SKILL_KEYS = {
     "fallback",
     "created_by",
     "improved_by",
+    "compatibility",
     # accepted in the wild and harmless; not worth false-rejecting over
     "license",
     "metadata",
