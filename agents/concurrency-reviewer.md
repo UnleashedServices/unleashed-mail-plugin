@@ -285,7 +285,8 @@ caught here.
     is a 400), at `high` effort or lower and without a per-message effort change; a forced `tool_choice` to
     Haiku 5.5, which then skips thinking; `temperature` or `top_p` alone at its default, on API version
     `2023-06-01`; `fallbacks: "default"` to Haiku 5.5, which has no effect
-  - `warning`: JSON parsed when `stop_reason` is not `end_turn`, or from a `text` block other than the last
+  - `warning`: a JSON output, not a tool call's input, parsed when `stop_reason` is not `end_turn`, or from a `text`
+    block other than the last
   - `warning`, or `blocker` where every conversation hits it (the time of day in `system`): `system`, `tools` or an earlier
     turn changed while thinking blocks after the change are sent back
 - [ ] **State**: a field mutated but never read, an early `return` that skips required

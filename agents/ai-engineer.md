@@ -123,6 +123,7 @@ final class AnthropicProvider: BaseAIProvider, AIProviderProtocol, @unchecked Se
         if supportsEffort(model) {
             body["output_config"] = ["effort": "medium"]
         }
+        // Opus and Sonnet requests also get `fallbacks` with its `anthropic-beta` header, see "Claude request rules".
         return body
     }
 }
@@ -163,7 +164,7 @@ An older id is never a route's choice.
 | another keyword outside JSON Schema, such as `x-order`, in any schema | nothing: leave the keyword out                                                                                      |
 
 **Read `stop_reason` before the content**, for every tool, strict or not. In a stream it comes last, in
-`message_delta`: hold every tool call and all JSON until then. The app's parser does not read it yet and
+`message_delta`: hold every tool call and all JSON until then. The app's stream parser does not read it yet and
 reports `end_turn` for every stream (COREDEV-3117, seen 2026-12-21).
 
 | `stop_reason`                   | Tool calls                                                              | Text and JSON                                                                                               |
@@ -210,10 +211,10 @@ reports `end_turn` for every stream (COREDEV-3117, seen 2026-12-21).
 - **Private data.** Store the history only encrypted (SQLCipher) and scoped by `account_email`. Never log message text,
   subjects, names or thinking blocks, only counts and ids; anything else goes through `PIIRedactor`. To remove private
   data or an injected instruction, put a short note in its place wherever it stands, also inside a `tool_use` input,
-  which stays a JSON object. Then delete the `thinking` and `redacted_thinking` blocks of that turn and of every later
-  one: they can repeat it. A message that would then be empty gets the note too. If the text stood in `system` or
-  `tools`, delete all of these blocks. After an injected instruction, also check every tool call made since, and undo
-  or show what it changed.
+  which stays a JSON object. Then delete the `thinking` and `redacted_thinking` blocks of the turn where it first stood
+  and of every later one: they can repeat it. A message that would then be empty gets the note too. If the text stood in
+  `system` or `tools`, delete all of these blocks. After an injected instruction, also check every tool call made since,
+  and undo or show what it changed.
 - **Data retention, Opus 5.6 only.** An organization with zero data retention gets a 400 on every request, unless it is
   eligible. Do not retry, and never switch the model or the retention setting silently: show the choice. The setting
   covers the whole workspace; Sonnet 5.6 has no such rule.

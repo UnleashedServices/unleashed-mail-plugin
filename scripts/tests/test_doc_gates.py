@@ -515,7 +515,7 @@ class COREDEV3718_ModelCurrency(unittest.TestCase):
         (
             "`warning`:",
             (
-                "JSON parsed when `stop_reason` is not `end_turn`, or from a `text` block other than the last",
+                "a JSON output, not a tool call's input, parsed when `stop_reason` is not `end_turn`, or from a `text` block other than the last",
             ),
         ),
         (
@@ -670,7 +670,7 @@ class COREDEV3718_ModelCurrency(unittest.TestCase):
             "Store the history only encrypted (SQLCipher) and scoped by `account_email`",
             "Never log message text",
             "also inside a `tool_use` input, which stays a JSON object",
-            "delete the `thinking` and `redacted_thinking` blocks of that turn and of every later one",
+            "delete the `thinking` and `redacted_thinking` blocks of the turn where it first stood and of every later one",
             "A message that would then be empty gets the note too",
             "After an injected instruction, also check every tool call made since, and undo or show what it changed",
             "never switch the model or the retention setting silently",

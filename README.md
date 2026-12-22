@@ -11,9 +11,10 @@ A multi-agent development plugin for **UnleashedMail**, a native macOS 15+ email
 ### v2.8.40
 
 **The app guidance names Claude Opus 5.6 and Sonnet 5.6, with one set of safe request rules.** The agents' own models
-do not change: they use aliases. With Claude Code 2.1.354 or later, `opus` is Opus 5.6 and `sonnet` is Sonnet 5.6 on
-the Anthropic API by default; a pinned version, an organization's restriction or an alias override can keep another
-one. An earlier Claude Code gives an older model, so update it.
+do not change: 10 of the 21 use an alias, and 11 use `inherit` and follow the session's model. With Claude Code 2.1.354
+or later, `opus` is Opus 5.6 and `sonnet` is Sonnet 5.6 on the Anthropic API by default; a pinned version, an
+organization's restriction or an alias override can keep another one. An earlier Claude Code gives an older model, so
+update it.
 
 - **`ai-engineer`** defaults to `claude-opus-5-6`; cheap routes stay on `claude-haiku-5-5`. The same rules cover all
   three models: read `stop_reason` first, never run a tool call from a declined answer, add to the history instead

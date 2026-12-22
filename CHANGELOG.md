@@ -26,14 +26,16 @@ from the host app's `MAJOR.MINORRELEASE.YYMMBB` scheme in `docs/VERSIONING.md`).
 - **`AGENT_CONTRACTS.md` §11** words the default effort as "5.5 and later", and says that its order is the session's.
 - **CI pins Claude Code 2.1.354.** The validators now know the hook events `Interrupt` and `PreSkillShellCommand` and
   the skill key `compatibility`.
-- **The agents' own models** are aliases and are not changed here. With Claude Code 2.1.354 or later they move to 5.6
-  by default; a pinned version, an organization's restriction or an alias override can keep another one.
+- **The agents' own models** are not changed here: 10 of the 21 use an alias, and 11 use `inherit` and follow the
+  session's model. With Claude Code 2.1.354 or later the aliases move to 5.6 by default; a pinned version, an
+  organization's restriction or an alias override can keep another one.
 
 ### Tests
 
 - New tests fail when a route or the Swift example does not name its current model, when a shipped agent or skill names
-  a model id in any other place, when the table of stop reasons, the table of fields to leave out, a safety sentence
-  or the example for email text changes, and when the review check loses a request shape or changes its severity.
+  a model id in any other place, when the table of stop reasons, the table of fields to leave out, one of the listed
+  safety sentences or the example for email text changes, and when the review check loses a request shape or changes its
+  severity.
 
 ## [2.8.39] — 2026-12-21
 
