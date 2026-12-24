@@ -18,12 +18,13 @@ The arm still asserts the computed read posture before it trusts a round.
   the list was built, a case variant of a covered outside path, a directory above the workspace, an uncovered
   collision); a read the CLI completes outside
   the workspace; a refused read of a path inside the workspace that a listed entry now links into; a hooks file
-  that appeared or went between the settings probe and the review; a name that appeared above the workspace
+  that appeared or went between the settings probe and the review; a listed name that appeared above the workspace
   since the first check; and a review that never completed a read of the plan it was asked about.
-- **New refusals before the CLI starts (exit 1).** The arm now refuses a name the CLI could load above the
-  workspace, a level it cannot list, a collision it cannot resolve, a control character in a name, or a list
-  too long for the CLI's log line. Any local account can leave such an entry in the shared `/private/tmp` and
-  stop every round on this backend until it is removed, and you choose the recovery.
+- **New refusals before the CLI starts (exit 1).** The arm now refuses an instruction,
+  reviewer-configuration or git name on its list above the workspace, a level it cannot list, a collision it
+  cannot resolve, a control character in a name, or a list too long for the CLI's log line. Any local account
+  can leave such an entry in the shared `/private/tmp` and stop every round on this backend until it is removed,
+  and you choose the recovery.
 - **A case variant of a protected root name is read, not refused.** `.GIT/...` is read, and on a
   case-insensitive volume it reaches the clone's `.git`.
 - **Version floor:** unchanged at 1.5.21. The read posture was measured on 1.5.30, and the read messages were
