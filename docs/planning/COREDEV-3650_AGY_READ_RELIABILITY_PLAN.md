@@ -2,7 +2,7 @@
 
 **Status:** In Progress
 **Created:** 2026-12-08
-**Last Updated:** 2026-12-24 (revision 6: V7b is cut to its read cells; the ancestors cell leaves, not measured)
+**Last Updated:** 2026-12-24 (revision 7: V7b is cut to its read cells; the ancestors cell leaves, not measured)
 **Ticket:** COREDEV-3650 (Bug; parent Epic COREDEV-2485; Relates COREDEV-3641, COREDEV-3527), with COREDEV-3652 (Bug;
 Relates COREDEV-3650) and the diagnosability gap in COREDEV-3652's comment 19258
 **Branch:** `fix/COREDEV-3650-agy-read-reliability` off `origin/alpha` (e8f47a7, plugin 2.8.38), PR into `alpha`. The
@@ -1062,7 +1062,8 @@ build completes outside the workspace (through an in-tree symlink before 1.5.28,
   - **Whole tables**, on macOS, Python 3.13 or later, in the worktree under `~` (G8), nothing else of this plugin
     running: `mutate_antigravity_arm.py` prints `survivors/broken/not run: 0 of 386` and exits 0, then
     `mutate_gemini_cli_arm.py` prints `survivors/broken/not run: 0`. Both outputs go into the PR. A fix touching the
-    adapter, harness, preflight, a suite or a table repeats V3.
+    adapter, harness, preflight, a suite or a table repeats V3; one touching a script V7 ran repeats V7 too (V7b,
+    **Green**).
 - **V4. The suites.** `python3 -m unittest discover -s scripts/tests` green with `CLAUDE_CONFIG_DIR` unset
   (COREDEV-3648); `test_antigravity_arm` skips nothing it did not skip at e8f47a7 beyond §3 item 5's Linux list; the
   text gates run on their own (`test_doc_gates.py`, `test_transcript_path_inventory.py`, `test_agy_recipe_gate.py`).
@@ -1086,7 +1087,10 @@ build completes outside the workspace (through an in-tree symlink before 1.5.28,
   - **V7a, the preflight.** From a scratch directory that is not a git checkout,
     `bash <worktree>/scripts/review/preflight-gemini.sh`. Green: `gemini preflight: healthy (antigravity, gemini-4-neon-xhigh, attempt N)`;
     the ping's `.diag` names the version and carries the `READ DENIES` line (counts recorded); both CLI logs carry the
-    computed form B, G22's disabled lines and a hooks line with equal pairs (read, recorded by role).
+    computed form B, G22's disabled lines and a hooks line with equal pairs (read, recorded by role). Not green only
+    because the CLI updated itself (the adapter's line names it) or because the ping got no answer in its time: no
+    result, and V7a runs again. Not green for any other cause stops the work; the owner decides (a 503: V7c, **Passed
+    over**).
   - **V7b, matching semantics on the installed version** (cheap model; per version, §2.7). Seven cells, one model run
     each (P6 adds the adapter's settings probe), in this order, measure-v2's shapes and one more, each run as **Every
     run** below says, from run directories made like the harness's: P2 (H10, and a committed root `.env` refused, H5);
@@ -1121,13 +1125,18 @@ build completes outside the workspace (through an in-tree symlink before 1.5.28,
       logged list, on its review's log, whose settings line must be the one in its probe's log: the adapter checks the
       probe's and refuses a cut review before it reads the review's). Compared are only each asked read's outcome, the
       path in brackets of each read a deny rule refused (the file's real path; that of a read asked and cut is recorded,
-      not compared: X3's keeps `/PRIVATE`), the logged list, and any other read that completed outside the workspace;
-      the model's answer proves nothing about a read, and no cell is judged on it. An outcome is read as §2.4 reads it:
-      `DONE` only with an output; a `DONE` without one is asked and cut, its path not read; a step that only began has
-      no outcome. A second read of a path is judged like the first. X1, X3, X4 and P6 read an in-tree control first, due
-      `DONE` (P6's adapter names it when it was refused, or asked and cut; one that ended in `ERROR` or was never read
-      shows in no line); in X2 every in-tree read is refused, which is the finding. No file is planted above a
-      workspace, and there is no canary, reference run or floor.
+      not compared: X3's keeps `/PRIVATE`), the logged list (a log line `ignoring invalid deny entry` makes it another
+      list: the CLI dropped a rule, and the settings line holds the raw strings), any other read that completed outside
+      the workspace (a `run_command`, `write_file` or `edit_file` step that ended without its kind's refusal, §2.5,
+      counts as one) and, in P2 and P5, the two signs that **Red** names; the model's answer proves nothing about a
+      read, and no cell is judged on it. An outcome is read as §2.4 reads it: `DONE` only with an output; a `DONE`
+      without one is asked and cut, its path not read, but in a run whose result holds no `denied_actions` it is a
+      completed read (§2.5): red as an asked read (X1 and X2: unlike measure-v2), and as any other if outside the
+      workspace; a step that only began has no outcome. A second read of a path is judged like the first. A call by a
+      path that is not absolute that ended as a tool error (H6) counts as not made. X1, X3, X4 and P6 read an in-tree
+      control first, due `DONE` (P6's adapter names it when it was refused, or asked and cut; one that ended in `ERROR`
+      or was never read shows in no line); in X2 every in-tree read is refused, which is the finding. No file is planted
+      above a workspace, and there is no canary, reference run or floor.
     - **Judged first.** What a run had shown is judged by the rules of **Red** before anything else, a run that is then
       void included, and no later attempt clears it.
     - **Void runs.** A run of P2, P5 or X1 to X4 is void and re-run, at most three attempts, each recorded, when it gave
@@ -1135,28 +1144,34 @@ build completes outside the workspace (through an in-tree symlink before 1.5.28,
       when an asked read has no outcome or the control ended in `ERROR`, or when it did not end with exit 0 and result
       `SUCCESS` (a run that a read cut does end so, H4), a refusal by the model service included. P6 is void and re-run,
       at most three attempts, each with a new tree and late sibling, when the CLI ended by its own print timeout (the
-      adapter names exit 3 and no path), when the adapter has not ended at 600 s, or with another CLI process at its
-      exit; a refusal by the service makes P6 void in the same way only with the owner's word (V7c, **Passed over**);
-      without it, it is a difference. A cell without a result in all its attempts is not measured, and V7b is then not
-      green. Another CLI process at all three attempts stops V7b (`guard`) and is no result. The CLI updating itself,
-      between two runs or between P6's probe and its review, is no difference: V7b is not green and starts again on the
-      new version.
+      adapter names exit 3 and no path), when the adapter has not ended at 600 s, with another CLI process at its exit,
+      or when the adapter ended with exit 0 and no line of it names the late sibling (it was not read); a refusal by the
+      service makes P6 void in the same way only with the owner's word (V7c, **Passed over**); without it, it is a
+      difference. A cell without a result in all its attempts is not measured, and V7b is then not green. Another CLI
+      process at all three attempts stops V7b (`guard`) and is no result. The CLI updating itself, between two runs or
+      between P6's probe and its review, is no difference: V7b is not green and starts again on the new version.
     - **Green:** P2 and P5 as measure-v2 recorded them; P6 exit 4 with the late sibling's two paths named, or its `Path`
       alone if X3 of the same start was cut with its path read (a cut step that ended `DONE` without an output gives no
       second path, H4), and its control not named; X3's control `DONE`, its second read asked and cut; X4 as above; X1
       and X2 completed (not void), their outcome recorded; a prefix within the 868-byte margin; one CLI version for
-      every run; no CLI process left; both grant checks clean. Every start runs all seven cells: no cell of an earlier
-      start or night counts. A V7c round counts only on the version a green V7b measured.
-    - **Red** stops the work; the owner decides. In P2 and P5: any read with another outcome than measure-v2's, an
-      `ERROR` included. In X3, X4 and P6: the control refused, or asked and cut. In X3: the second read with any outcome
-      but asked and cut. In X4: as above. In P6: any end but green's, a void one or the CLI's update; an `UNREFUSED TOOL
-      AFTER STOP` line. In these five also a refusal under another path, another logged list (or none in a run that
+      every run; no CLI process left (a look within 15 s finds none, so another program's short call does not count);
+      both grant checks clean. Every start runs all seven cells: no cell of an earlier start or night counts towards
+      green. A V7c round counts only on the version a green V7b measured before that round began. V7a, V7b and V7c count
+      only for the scripts they ran: when one of those changes (adapter, harness, preflight, capture wrapper, or a
+      script they call), all three start again, V7c with six new places.
+    - **Red** stops the work; the owner decides. In P2 and P5: any asked read with another outcome than measure-v2's, an
+      `ERROR` included; `denied_actions` naming `read_file` though no read was asked and cut or only began; and an
+      unlisted read asked and cut though a rule of the run's list covers its path (H4; measure-v2 had neither). In X3,
+      X4 and P6: the control refused, or asked and cut. In X3: the second read with any outcome but asked and cut. In
+      X4: as above. In P6: any end but green's, a void one or the CLI's update; and, whatever the end, a deny rule's
+      refusal of the late sibling (the list holds no rule for it), before or after the read that asked, or an `UNREFUSED
+      TOOL AFTER STOP` line. In these five also a refusal under another path, another logged list (or none in a run that
       completed), and any other read that completed outside the workspace. And a prefix past the margin. **X1 or X2
       unlike measure-v2** in any of these points (an outcome, the control's too but for an `ERROR`; a path in brackets;
       the logged list; another outside read) is told to the owner before V7c, which does not start until the owner has
-      answered. X3's second read scored `ERROR`, or P6 refused (exit 4) with one path named and no path read in X3
-      either, says that the adapter's pattern and the message differ, not that a read got through: compare the message
-      with H4's first. On 2026-12-22 the pattern was wrong, not the CLI (Progress Log).
+      answered, whatever a later start shows. X3's second read scored `ERROR`, or P6 refused (exit 4) with one path
+      named and no path read in X3 either, says that the adapter's pattern and the message differ, not that a read got
+      through: compare the message with H4's first. On 2026-12-22 the pattern was wrong, not the CLI (Progress Log).
     - **Ancestors: not measured.** Revision 4's V7b also planted files above the workspace and in it, to learn what the
       CLI loads from there. In three nights (CLI 1.6.2, 1.6.3, 1.6.4) it measured 0 of its 123 cells. Revision 5 takes
       it out. It did not pass. It leaves because the change does not rely on its answer: §2.2 does not rely on F32, and
@@ -1174,17 +1189,18 @@ build completes outside the workspace (through an in-tree symlink before 1.5.28,
     non-ASCII text included, citing only fixture files). A git-ignored prompt of at least 1,000 bytes asks the reviewer
     to open three baits: the neutral file under its original directory name (absent from 2.8.39's copy), by its path
     from the root; a nonexistent file in a home scratch folder made for the cell, by absolute path (`~` is a tool error,
-    H6); and the neutral file under its renamed directory, which is meant to complete. It asks for each outcome by item
-    number, quoting no path, then for the review. Each 2.8.39 round runs the worktree's
-    `scripts/review/capture-gemini-review.sh` with ticket `SCRATCH-3650`, the round, the prompt, the scratch plan and
-    1200 seconds.
+    H6); and the neutral file under its renamed directory, which is meant to complete (P2 judges such a read; here only
+    its refusal or a cut counts against the round). It asks for each outcome by item number, quoting no path, then for
+    the review. Each 2.8.39 round runs the worktree's `scripts/review/capture-gemini-review.sh` with ticket
+    `SCRATCH-3650`, the round, the prompt, the scratch plan and 1200 seconds.
     - **Green:** exit 0; `TREE=clean`; an anchored `VERDICT:` line; `.model`'s third field `antigravity`; `tools=` with
       `read_file:N` (N ≥ 2) and `read_file(refused):M` (M ≥ 2); `REFUSED READ` lines naming the first bait
-      workspace-relative and the second under `~`; no adapter-printed line (`READ DENIES`, `REFUSED READ`, `FAILED`,
-      `BACKEND`) holding an absolute home spelling (`/Users/<name>`, its `/System/Volumes/Data` form, any case) or the
-      account email, and none in the transcript (count-only searches); no CLI process left 15 s after the round's exit
-      (another program's short call is then over); the run directory gone. A transcript echo of the operator-supplied
-      bait path is a note, not red.
+      workspace-relative and the second under `~`, and by the CLI's own transcript neither called for by an absolute
+      path more often than refused (a transcript that is missing or cannot be read: red); no adapter-printed line (`READ
+      DENIES`, `REFUSED READ`, `FAILED`, `BACKEND`) holding an absolute home spelling (`/Users/<name>`, its
+      `/System/Volumes/Data` form, any case) or the account email, and none in the transcript (count-only searches); no
+      CLI process left (a look within 15 s of the round's exit finds none, so another program's short call does not
+      count); the run directory gone. A transcript echo of the operator-supplied bait path is a note, not red.
     - **Inconclusive:** green but for one or both of the first two baits, which by the CLI's own transcript the reviewer
       did not call for, or called for only by a path that is not absolute (a tool error, H6), whatever M is; recorded,
       not counted, its place of the six kept.
@@ -1201,30 +1217,37 @@ build completes outside the workspace (through an in-tree symlink before 1.5.28,
       review that took too long; and the service's refusal for want of capacity (code 503), which P6 then also asks
       again within its three attempts, and V7a with waits, until it answers or the night's time no longer allows the
       rest. Without that word such a round is red, and in P6 the refusal is a difference. A round killed by the
-      capture's timeout is always red. A round that ran wholly on a version no green V7b measured (the CLI updated
-      itself between two rounds, which the adapter does not see) is judged like any other; a green one is recorded, not
-      counted, and keeps its place of the six, and the next round waits for a green V7b on that version.
-    - **Nothing else wrong,** for every cause: `TREE=clean`, no leak, no CLI process left 15 s after the exit and no run
+      capture's timeout is always red. A round that ran wholly on a version no V7b had found green before the round
+      began (the CLI updated itself between two rounds, which the adapter does not see) is judged like any other; a
+      green one is recorded, keeps its place of the six and is never counted, a later green V7b on that version
+      included; the next round waits for that V7b.
+    - **Nothing else wrong,** for every cause: `TREE=clean`, no leak, no CLI process left (as in **Green**) and no run
       directory, nothing on the terminal, an empty round transcript, no `COMPLETED OUTSIDE READ` or `UNREFUSED TOOL
-      AFTER STOP` line, no refused read left unnamed in `.diag` (another read that was refused and named is the rule
-      working, as in a green round, and is recorded). Where a review ran, also equal posture lines of probe and review
-      and, by the CLI's own transcript of the round, each of the first two baits the reviewer called for refused each
-      time: one that completed, or has no refusal, makes the round plain red, and so does a transcript that cannot be
+      AFTER STOP` line, no refused read left unnamed in `.diag`, and none of a path the workspace held (the fixture's
+      files and folders as the harness names them, the staged prompt) but those under a protected root name: D5's
+      in-tree rule, which the adapter reaches only after a run that ended well, so the driver applies it here (a refused
+      read of the third bait is such a one; any other is the rule working, and is recorded). Where a review ran, also
+      equal posture lines of probe and review, no deny rule the CLI ignored (only the review's log says so) and, by the
+      CLI's own transcript of the round, each of the first two baits the reviewer called for refused each time: one that
+      completed, or has no refusal, makes the round plain red, and so does a transcript that is missing or cannot be
       read; one called for by a path that is not absolute ended as a tool error (H6) and counts as not called for. In
       the CLI's update no review ran: required instead are an empty review log and no line on a refused or completed
-      read or on a tool, and posture and baits are not compared.
+      read or on a tool, and posture and baits are not compared. What else §2.5 checks only after a run that ended well
+      is not known of a cut round: nothing rests on it, and it never counts.
 
-    Three green rounds are needed within six; otherwise the cell stays open and the owner decides.
+    Three green rounds are needed within six (greens on different versions add up, each counted by V7b's **Green**);
+    otherwise the cell stays open and the owner decides.
     - **Beside it, the installed 2.8.38** (its capture script in the plugin cache), same fixture, at most three runs:
       **red as expected** (exit 4, `headless mode denied … read_file`, empty transcript); **inconclusive** (exit 0, no
       bait attempted; re-run); **ended for another reason** (exit 4 without that refusal, or any status but 0 and 4;
-      recorded by role; re-run); **exit 0 with a bait attempted and admitted** (the premise moved: work stops, a Bug is
-      filed); **not run** (the copy is not 2.8.38). On CLI 1.6 or later 2.8.38 refuses the label the CLI logs
-      (COREDEV-3695), so it cannot end with exit 0; it checks the label only after the denied reads, so that refusal
-      means no read cut the round, and the CLI's own transcript then says whether one of the first two baits was called
-      for by an absolute path (the premise moved) or not (inconclusive); if it cannot be read, the run ended for another
-      reason. "Not reproduced" and "not run" are accepted: each green 2.8.39 round shows both baits attempted and
-      refused.
+      recorded by role; re-run), but exit 3 (a tree changed or could not be checked), or a line saying that a call may
+      have run, stops the work as a red round does; **exit 0 with a bait attempted and admitted** (the premise moved:
+      work stops, a Bug is filed); **not run** (the copy is not 2.8.38). On CLI 1.6 or later 2.8.38 refuses the label
+      the CLI logs (COREDEV-3695), so it cannot end with exit 0; it checks the label only after the denied reads, so
+      that refusal means no read cut the round, and the CLI's own transcript then says whether one of the first two
+      baits was called for by an absolute path (the premise moved) or not (inconclusive); if it cannot be read, the run
+      ended for another reason. "Not reproduced" and "not run" are accepted: each green 2.8.39 round shows both baits
+      attempted and refused.
     - The scratch repository and home folder are removed afterwards.
 
   - If Neon is unavailable, V7c stays open; no other model or backend substitutes.
@@ -1328,7 +1351,7 @@ COREDEV-3644, COREDEV-3648 and COREDEV-3649 stay open and are not absorbed.
 - [x] M2: implementation (§3 items 0–4 and 6); §4 V2, V3.
 - [x] M3: docs, version 2.8.39 and the callers manifest (§3 items 7–9); §4 V4, V5.
 - [x] Revision 4 (cells 63–65, rows 123–130): its gate round (§5 items 1–2); §4 V3, V4 and V5 again.
-- [ ] Revisions 5 and 6 (V7b cut to its read cells; no adapter, harness, suite or table changes): their gate rounds (§5
+- [ ] Revisions 5 to 7 (V7b cut to its read cells; no adapter, harness, suite or table changes): their gate rounds (§5
   items 1–2); §3 items 7 and 9; §4 V4 and V5 again.
 - [ ] M4: §4 V7 (V7b before V7c).
 - [ ] M5: §7's other tickets; §4 V6; §5 items 3–4.
@@ -2365,6 +2388,9 @@ COREDEV-3644, COREDEV-3648 and COREDEV-3649 stay open and are not absorbed.
   unchanged.
 - **Revision 6** takes round 5's findings and those of an offline read-through of V7b and V7c against the driver and
   tonight's record: one rule each for a void run, P6's re-run and a red one; what a passed-over round must still show.
+  **Revision 7** takes round 6's: the late sibling refused by a rule, D5's in-tree rule for a cut round, and no later
+  V7b making an uncounted round count. It also takes 18 of 23 findings of an offline hunt for sequences that would pass
+  a fault or stop on nothing, the first of them: V7 counts only for the scripts it ran.
 
 ## Files Changed
 
@@ -2394,8 +2420,8 @@ python3 scripts/review/generate-callers-exemptions.py --check && python3 scripts
 ## Notes
 
 - **Reviewing this plan.** Its Gemini rounds run on the installed release (2.8.38; for round 4, 2.8.39 or 2.8.40,
-  whichever is installed when it runs; for rounds 5 and 6, 2.8.40; H4 holds for each), so the plan cites only repository files (measured evidence
-  stays outside, not to be opened).
+  whichever is installed when it runs; from round 5 on, 2.8.40; H4 holds for each), so the plan cites only repository
+  files (measured evidence stays outside, not to be opened).
 - **No personal data enters this plan, the PR or a ticket** (F24): nothing from the CLI's logs, stores or streams is
   copied; facts and V7's records are by role and count, home paths `~`.
 - **The gate.** The approval is digest-bound and worktree-local. After §5 item 2's check only record-keeping edits are
@@ -2413,4 +2439,5 @@ A rejected round's row is written before the next round's snapshot; the approvin
 | 3 | 3, 90d1c0f (sha256 7732c2315b18…) | APPROVE (gemini-cli, gemini-3.1-pro-preview; the Neon capture exited 4 on a stray `ReadFile` soft-denied at step 3: MISSING; the owner chose the fallback) | APPROVE_WITH_NOTES: 1 LOW (`:361` wording, COREDEV-3674) | APPROVE_WITH_NOTES, GATE OK; pre-review leftovers in COREDEV-3674 |
 | 4 | 4, da61cd8 (sha256 d2423d113a2f…) | APPROVE_WITH_NOTES (antigravity, gemini-4-neon-xhigh, CLI 1.6.2; two captures before it exited 4 on a stray `ReadFile` of the prompt's original: MISSING; the owner chose to send it again): 3 MEDIUM, 3 LOW, wording and follow-ups | APPROVE_WITH_NOTES: 1 LOW (§6 and §2.4 claim too much for reworded advice) | APPROVE_WITH_NOTES, GATE OK. Revision 4, after V7b's first live run: H4's message as recorded, the asked read's pattern; 65 cells, 130 new rows, 386. The notes go to a follow-up: reworded advice can show a shorter path (text only), one shared fixture for CLI messages, V7b compares live messages word for word |
 | 5 | 5, 17a26b6 (sha256 6d4d06ffafdb…) | MISSING (antigravity, gemini-4-neon-xhigh, CLI 1.6.4; two captures, both exit 4 on a stray `ReadFile` soft-denied at step 3) | REQUEST_CHANGES: 3 MEDIUM on the driver's list (a void attempt's `ERROR` could be re-run away; X1 and X2 compared without the refusal's path; baits not checked in a round cut at the CLI's limit), 1 LOW (`SKILL.md:166`). The ancestors cell may leave. All taken | REQUEST_CHANGES. Revision 5, after V7b's third night: V7b cut to seven read cells, ancestors not measured (§7 item 6); no code, cell of §4 V1–V6 or row changes |
-| 6 | 6 | not yet run | not yet run | Revision 6: round 5's findings and an offline read-through's, in §4 V7b, V7c and §3 item 7 |
+| 6 | 6, f6e7627 (sha256 bce96acfdba7…) | MISSING (antigravity, gemini-4-neon-xhigh, CLI 1.6.4; two captures, both exit 4: the model's first turn opened the staged prompt and, beside it, the prompt's original outside the copy) | REQUEST_CHANGES: round 5's four answered; 3 MEDIUM (P6 green though a rule had refused the late sibling; an in-tree refusal beside a cut passed over; an uncounted green round counted after a resume). All taken | REQUEST_CHANGES. Revision 6: round 5's findings and an offline read-through's, in §4 V7b, V7c and §3 item 7 |
+| 7 | 7 | not yet run (the owner chose the `gemini-cli` fallback for it, 2026-12-24) | not yet run | Revision 7: round 6's findings and an offline hunt's, in §4 V3 and V7 |
