@@ -1329,14 +1329,15 @@ Out of scope: D6's surfaces, COREDEV-3642, COREDEV-3643.
 
 Each parent COREDEV-2485, Relates COREDEV-3650; a Jira search first, an existing ticket named instead of a new one.
 
-1. **Bug:** reads that still end a round (§6: late entries, ancestors, dropped collisions, skipped symlinks, swapped
+1. **Bug COREDEV-3812:** reads that still end a round (§6: late entries, ancestors, dropped collisions, skipped symlinks, swapped
    shared-level entries), and `$TMPDIR`'s parent as a location with no shared level, so no other account can block,
    steer or (where the CLI loads ancestor hooks, H26) run code in a round (§2.2, §6).
-2. **Bug:** case variants, of covered outside paths (cut) and of protected names inside the tree (read; t11).
-3. **Task (owner opt-in):** whether to enable renaming committed credential-class root files, which ship withheld, and
+2. **Bug COREDEV-3811:** case variants, of covered outside paths (cut), of protected names inside the tree (read; t11)
+   and, from §4 V6, of the bound plan and the workspace's own prefix (the round refused).
+3. **Task COREDEV-3813 (owner opt-in):** whether to enable renaming committed credential-class root files, which ship withheld, and
    whether to refuse an exactly spelled one outright, since a case-variant path reads it (t11).
-4. **Task:** automate V7b's re-measure when the CLI auto-updates.
-5. **Task:** measure the read posture on Linux.
+4. **Task COREDEV-3814:** automate V7b's re-measure when the CLI auto-updates.
+5. **Task COREDEV-3815:** measure the read posture on Linux.
 6. **Task COREDEV-3809 (filed 2026-12-24):** measure what the CLI loads from above the workspace and from the reviewed tree
    (§4 V7b's former ancestors cell; H24, H26): all seven sources (instruction files, skills, hooks, plugins, MCP,
    settings, `.env`) in all three shapes (the review's, the ping's, and the ping's with `.git` above, where the vendor's
@@ -1355,7 +1356,7 @@ COREDEV-3644, COREDEV-3648 and COREDEV-3649 stay open and are not absorbed.
 - [x] M2: implementation (§3 items 0–4 and 6); §4 V2, V3.
 - [x] M3: docs, version 2.8.39 and the callers manifest (§3 items 7–9); §4 V4, V5.
 - [x] Revision 4 (cells 63–65, rows 123–130): its gate round (§5 items 1–2); §4 V3, V4 and V5 again.
-- [ ] Revisions 5 to 8 (V7b cut to its read cells; no adapter, harness, suite or table changes): their gate rounds (§5
+- [x] Revisions 5 to 8 (V7b cut to its read cells; no adapter, harness, suite or table changes): their gate rounds (§5
   items 1–2); §3 items 7 and 9; §4 V4 and V5 again.
 - [ ] M4: §4 V7 (V7b before V7c).
 - [ ] M5: §7's other tickets; §4 V6; §5 items 3–4.
@@ -2396,6 +2397,13 @@ COREDEV-3644, COREDEV-3648 and COREDEV-3649 stay open and are not absorbed.
   V7b making an uncounted round count. It also takes 18 of 23 findings of an offline hunt for sequences that would pass
   a fault or stop on nothing, the first of them: V7 counts only for the scripts it ran. **Revision 8** answers round 7:
   what an asked read is, and what a read not called for, or ended in a state no rule names, counts as.
+- **The gate** passed on revision 8 (Review log). §3 item 7's sentences and the callers manifest: `d89fab6`. On it:
+  - **V4.** 2,025 of 2,025 tests ran, 1 skipped, in four scratch clones side by side, split by class (8 min). One class
+    failed only because of the split (it counts cells through the loader's filter); its whole file passes, 118 of 118.
+    The three text gates pass on their own.
+  - **V5.** Every item exits 0 but shellcheck, with the known SC2337 (COREDEV-3684). Trunk finds nothing new.
+  - **V6**, before the first live start of this revision: one finding, P2, fail closed: a read of the bound plan in
+    another letter case does not count as a read of it. Filed (§7 item 2), not fixed. §7's other tickets are filed.
 
 ## Files Changed
 
