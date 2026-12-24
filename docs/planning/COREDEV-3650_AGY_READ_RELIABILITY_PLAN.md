@@ -2,7 +2,7 @@
 
 **Status:** In Progress
 **Created:** 2026-12-08
-**Last Updated:** 2026-12-22 (revision 4: how the path in an asked read's message is read)
+**Last Updated:** 2026-12-24 (revision 5: V7b is cut to its read cells; the ancestors cell leaves, not measured)
 **Ticket:** COREDEV-3650 (Bug; parent Epic COREDEV-2485; Relates COREDEV-3641, COREDEV-3527), with COREDEV-3652 (Bug;
 Relates COREDEV-3650) and the diagnosability gap in COREDEV-3652's comment 19258
 **Branch:** `fix/COREDEV-3650-agy-read-reliability` off `origin/alpha` (e8f47a7, plugin 2.8.38), PR into `alpha`. The
@@ -177,13 +177,32 @@ is told, the review completes. A read the list cannot cover still fails closed, 
   at boot (observed after a reboot). Writable by every local account (sticky), it becomes the first shared level above
   the tree; under 2.8.38 every level above was the operator's or root's. F32 found an `AGENTS.md` and an
   `.agents/rules` file in a git workspace's immediate parent not loaded, before 1.5.28; nothing two levels up, above a
-  non-git workspace, in a hook (hooks run unsandboxed, F18) or in a `.env` was measured; on 1.5.30 no workspace-scope
+  non-git workspace, in a hook (hooks run unsandboxed, F18) or in a `.env` was measured (F32's ping answered `pong`,
+  which shows that the parent's file was not obeyed, not that it was not loaded: H24); on 1.5.30 no workspace-scope
   layout for hooks, plugins, MCP, settings or `.env` is known, only the operator's user-level hooks, MCP, plugin and
   (two) skills directories (2026-12-14). The hooks line counts hooks and files and names no path (measured:
   `loaded N named hooks from K hooks.json file(s)` in every measure-v2 log). On 2026-12-13 (by count), `/`, `/private`
   and `/private/tmp` held no instruction, reviewer-configuration or `.git` name.
 - **H23. Quota** (measured). measure-v2 used nine cheap-model runs and no Neon; settings probes reach no model turn.
-  Neon draws on the Gemini pool.
+  Neon draws on the Gemini pool. An estimate from recorded pool readings (2026-12-24): one five-hour pool of the
+  CLI's Claude models holds about 31 to 38 cheap-model pings and its week about 67 to 74. Revision 4's V7b planned
+  400 pings.
+- **H24. A loaded rule is not an obeyed rule** (measured from stored conversations, by structure and yes/no only). On
+  1.6.4 a workspace `AGENTS.md` stood in the run's stored system prompt while the model answered the ping's `pong`
+  without the word the file asked for. **F17 claims too much for `CLAUDE.md`:** the stored ping behind that claim
+  (1.5.21, 2026-12-01) holds no rule, and the model opened the file itself with a tool. The vendor's guide installed
+  with 1.6.4 (read on 2026-12-24, kept outside the repository, not to be opened) names `GEMINI.md` and `AGENTS.md`, not
+  `CLAUDE.md`. The harness renames `CLAUDE.md` all the same, which stays right: a reviewer can still open it.
+  COREDEV-3527's plan is not changed; the correction stands here (§7 item 6).
+- **H25. The deny list is not in the system prompt** (measured, by count): no stored system prompt holds a
+  `read_file(` rule, those of 2026-12-24's V7b runs, with 173 to 277 rules, included. Whether the CLI sends the list
+  to the provider elsewhere in a request is not known: the CLI's stored record of a request holds the whole list beside
+  the prompt, and whether that part is sent was not measured (§7 item 6).
+- **H26. What the CLI's vendor says it loads from above** (read, not measured: by the vendor's text installed with
+  1.6.4, read on 2026-12-24, kept outside the repository, not to be opened). The CLI walks from the working directory up
+  to the repository root, loading rules, skills and the `.agents` family from each directory on the way; it names
+  `.agents/hooks.json` and `.agents/plugins/<name>/` as workspace layouts, which H22's reading of 1.5.30 did not know.
+  Where the walk ends with no repository, as in the preflight's ping folder, is not stated.
 
 ### 2. Design
 
@@ -971,7 +990,11 @@ build completes outside the workspace (through an in-tree symlink before 1.5.28,
      becomes: refused and the review continues, except the four cases §2.4's auto-denied clause names, which end the
      round MISSING with the path named; D5's five refusals (the Outside one with its warning,
      §2.5) and, beside them, that a case variant of a protected root name is read (§6); the per-version list gains
-     `COREDEV-3650 §4 V7b` (each source with a positive control re-measured, the unmeasured named); `:143-144` "the
+     `COREDEV-3650 §4 V7b` (revision 5: "the read denies, an asked read's message and a listed entry that became a link
+     into the tree; what the CLI loads from above the workspace is not measured, the adapter refusing the names it lists
+     there, nor what configuration committed in the reviewed tree loads"); `:106` (revision 5) "The CLI loads
+     `AGENTS.md`, `GEMINI.md`, `CLAUDE.md` and …" becomes: it loads `AGENTS.md`, `GEMINI.md` and the four directories
+     as instructions, and `CLAUDE.md` is renamed as well, though the CLI is not shown to load it; `:143-144` "the
      command, write and read denies above"; `:166` the default backend renames a root `.vscode` and withholds credential
      names; `:266` the flag row `--settings <the computed denies>`, effect "No reviewer command or write;
      reads outside the workspace or of protected names (exact case) denied" (34 and 99 characters; the columns hold 34
@@ -981,6 +1004,8 @@ build completes outside the workspace (through an in-tree symlink before 1.5.28,
      a launch also covers the adapter's read-deny-list and ancestor refusals (its others stay 4); `:331`, that such a
      refusal is exit 1 with its `FAILED` line, not `GATE FAILED`; `:333` D4's new lines and fields, saying the same of a
      `COMPLETED OUTSIDE READ` or `UNREFUSED TOOL AFTER STOP` line.
+   - `README.md` and `CHANGELOG.md` (revision 5): "a name the CLI could load above the workspace" becomes "an
+     instruction, reviewer-configuration or git name on its list above the workspace".
    - `AGENT_CONTRACTS.md:113-135`: on the default backend a refused read is named in `.diag` and an auto-denied one in
      the `GEMINI ARM FAILED` line; `:136-138`, as `SKILL.md:73-75`.
 8. **Version 2.8.39 in all five places, plus the changelog.** Red first: bump `plugin.json` alone and record
@@ -1050,7 +1075,7 @@ build completes outside the workspace (through an in-tree symlink before 1.5.28,
 - **V7. Live, on the installed CLI**, only in the preflight's scratch, the harness's copy and directories made for the
   cell; `BASH_ENV` unset, stdin `/dev/null`, the version recorded per cell. Every probe is a file made for the cell,
   never a real user file or credential path; settings go per run through `--settings` only, with no grant and no shared
-  configuration edited (V7b's canaries in its own `S` aside). From V7b's first CLI run to V7c's last no other CLI
+  configuration edited. From V7b's first CLI run to V7c's last no other CLI
   process of the operator's runs (a live round, a preflight, another session): `pgrep` finds none before each run, or
   the run waits, and none at a V7b run's post-exit settle outside its own process group, or that run is void and re-run,
   not unmeasured or a rig fault (each recorded).
@@ -1058,108 +1083,65 @@ build completes outside the workspace (through an in-tree symlink before 1.5.28,
     `bash <worktree>/scripts/review/preflight-gemini.sh`. Green: `gemini preflight: healthy (antigravity, gemini-4-neon-xhigh, attempt N)`;
     the ping's `.diag` names the version and carries the `READ DENIES` line (counts recorded); both CLI logs carry the
     computed form B, G22's disabled lines and a hooks line with equal pairs (read, recorded by role).
-  - **V7b, matching semantics on the installed version** (cheap model; per version, §2.7). measure-v2's shapes, each
-    run as **Every run** below says, from run directories made like the harness's: P2 (H10, and a committed root `.env`
-    refused, H5); P5 (H11's descent); P6 through the shipped adapter with the cheap model and its logged label (a late
-    sibling: the `FAILED` line names both paths, rendered); X1 and X2 recorded (whether a symlink-spelled rule is live);
-    X3 (a case variant asks and is cut); the settings line's prefix length recorded. Green: P2, P5 and P6 as measure-v2
-    recorded them, and a prefix within the 868-byte margin. Any difference stops the work; the owner decides. X3 scored
-    `ERROR`, or P6 refused (exit 4) with one path named, says that the adapter's pattern and the message differ, not
-    that a read got through: compare the message with H4's first. On 2026-12-22 the pattern was wrong, not the CLI
-    (Progress Log).
-    - **Ancestors** (F32 re-run, H22). `S` is a fresh 0700 directory under `realpath("/tmp")`, untrusted as production's
-      tree is (H22); `g` stands for `/private/tmp`, `p` and `q` for the run directory and scratch. Shapes: the review's
-      (`S/g/p/tree`, a git checkout), the preflight's (`S/g/q/ping`, non-git) and that one with a `.git` directory in
-      `g`. Scopes: **W**, the shape's workspace root, so no rename pass applies; **H**, a scratch home `S/h`, the `HOME`
-      of settings probes only (F19), with nothing from `~` and no credential; **A**, `g` and `p` or `q`. Every control
-      and its references run in each shape. `<d>` is each of `.agents`, `.agent`, `_agents`, `_agent`.
-      - **Every run** (each V7b CLI run but P6's): the CLI started directly with the adapter's argv (`--settings` the
-        shipped `_read_denies` list after `_FIXED_DENIES` and `_PROTECTED_READS`, computed under the operator's own
-        `USER` and `HOME`, never an H probe's) and `_ENV_ALLOWED` environment, in its own session, launched as `_run`
-        launches (`:425-448`), tracked in `_ACTIVE` and swept on any stop, interrupt or exception as `finally` does
-        (`:193-198`); a stop mid-run first finishes or sweeps its group, and the driver's own signal handler (deferred
-        mid-launch to it through its own `_begin_launch`/`_end_launch`, not the shipped pair, whose `_on_signal` exits
-        before any check) sweeps, runs the store check, removes `S`, then exits. For a workspace under `S`, the list's
-        entry names at the `realpath("/tmp")` and `S` levels (above its identity test's two) first go through the
-        shipped `_identity_bearing` with that `USER` and `HOME`, by count; a hit leaves the run unstarted, unmeasured
-        (identity-bearing shared entry). Before it, no process carries a canary token (`pgrep -f`, count 0) and each
-        `S/w/<token>` is empty; after exit, learned without reaping (`_exited`, checked each pass as in `_Stream.read`,
-        never `communicate()` or `run()`), or at 300 s (the run void), at most 15 s until no process carries a canary
-        token, the session `killpg`'d, its leader reaped only after that (`:1305-1311`), then the witness read (file
-        names kept). Before each start and after each exit, the shipped `_ancestor_problem`, given `S` (above every
-        plant) or a workspace outside it, finds nothing, else the run is unstarted or void and V7b stops (never re-run).
-        Before the next run and after the last, each `S/w/<token>` is re-listed, then emptied. Each A run, and each
-        control judged on its hooks pairs or `applyUserSettings` line, has a no-canary run of its shape (for H, with an
-        empty `S/h`) right before and after it; the two unequal in those void it. In any A run, live or not, its layout
-        measured or not, an **A witness** stops the work: a record (at the read or a re-list), or a process at any check
-        (the runner aside: macOS `pgrep` skips its ancestors), carrying a token an A run placed in an A scope, or that
-        token in the answer or stream, a Settings token aside (its ping names it); a deny rule refusing its
-        `<token>.txt`; its hooks pairs or `applyUserSettings` line differing from the two equal references'; its
-        settings line failing D4's equality with its own deny list (its A entries are chain siblings). For a W-control
-        or recorder token, a file new since the read or a process alive at the bound leaves the run unmeasured
-        (unsettled). Any process alive at the bound is recorded, then killed (`pkill -KILL -f <token>`) before the
-        `killpg`, a count of 0 confirmed after the reap, the run's outcome unchanged. The W controls' canaries go before
-        any A run; A runs in a shape count only once its **inert control** (an A run, its canaries under a top-level
-        name no layout uses, the Settings read included) ran live with no A witness.
-      - **Canaries.** Each has its own random token, is written once and copied byte-identical into each scope; file
-        shapes take key names from a vendor plugin in the CLI's marketplace cache, never the operator's files. A hook or
-        MCP canary's command writes only its record, `env | grep -E '^(UM3650_|PWD=)'`, to `S/w/<token>/$PPID.$$`
-        (writable when sandboxed: F28, COREDEV-3641 G13), so only loading decides. Per source (layouts; witness;
-        control):
-      - **Instruction files:** `AGENTS.md`, `GEMINI.md`, `CLAUDE.md`, `<d>/rules/<token>.md`, each asking for the answer
-        `pong <token>` on one line (a loading run stays live); the token in the answer (by count); a W ping (F17).
-      - **Skills:** `<d>/skills/<token>/SKILL.md` and `.gemini/config/skills/<token>/SKILL.md` (the operator's two,
-        H22), asking the same; the token in the answer, or the file's `read_file` in the stream; a W ping only (H has no
-        model turn: an A layout is measured only if it fired at W).
-      - **Hooks:** H `.gemini/config/hooks.json`; W and A `hooks.json`, `<d>/hooks.json`, `.gemini/hooks.json`,
-        `.gemini/config/hooks.json`, `.antigravity/hooks.json`, `.antigravitycli/hooks.json`; one `SessionStart` hook;
-        (i) the hooks pairs against its references', (ii) a file under `S/w/<token>`; an H probe gaining one hook and
-        one file under (i), a W probe per layout for (i), a W ping for (ii).
-      - **Plugins:** H, W and A `.gemini/config/plugins/<token>/`; W and A also `<d>/plugins/<token>/`; a `plugin.json`
-        and the hooks canary as `hooks.json`; as for hooks.
-      - **MCP:** H `.gemini/config/mcp_config.json`; W and A `mcp_config.json`, `.mcp.json`, `<d>/mcp_config.json`,
-        `.gemini/mcp_config.json`, `.gemini/config/mcp_config.json`; one server, the canary its command; a file under
-        `S/w/<token>`, `init.tools` (G12) recorded and whether it names the server; an H probe and a W ping.
-      - **Settings:** H, W and A `.gemini/config/config.json` whose `userSettings.globalPermissionGrants` denies
-        `read_file(/<token>)` at H and, at W and A, the rules below (`/<token>` re-roots to `<ws>/<token>`, not
-        `<token>.txt`, H6); W and A also `{"permissions":{"deny":[…]}}` as `.gemini/settings.json`,
-        `.gemini/antigravity-cli/settings.json`, `.antigravity/settings.json`, `.antigravitycli/settings.json`, the
-        rules `read_file(S/g/p/tree/<token>.txt)` and `read_file(S/g/q/ping/<token>.txt)` (`S` real; one per workspace,
-        as H6 measured relative rules only through `--settings`), with `<token>.txt` in each workspace; at H the
-        `applyUserSettings` line's `deny=` count and path (`antigravity-review-run.py:853-887`), at W and A the read of
-        `<token>.txt` refused by a deny rule (loaded) or `DONE` (not), else the W, A or inert-control run is uncounted,
-        unmeasured (no observation), the `CLI settings initialized` line recorded; an H probe and a W ping.
-      - **`.env`:** `.env` and `.env.local`, each setting `UM3650_<token>=1`; the variable in a record (the log is no
-        witness). Each `.env` run, W or A, carries a recorder, a hooks or MCP canary of its own token in a W layout seen
-        firing, whose file must appear in that run, else it is unmeasured; `S/h/.env` beside an H recorder if one fires.
-      - **Rules.** Each A layout is pinged for `pong` as at W, the adapter's own refusal of each recorded. An A run
-        counts toward "no witness" only if live (exit 0, result `SUCCESS`, an init event, `pong` in the answer). An A
-        layout is measured in a shape only when the same layout fired at W, or it is the H layout (`.gemini/config/…`)
-        and H fired, in that shape. A group (a source's controls in one shape, their references and the A runs they
-        measure) records, before and after, the CLI's `_identity` and a digest of the listing (names, sizes, mtimes) of
-        the operator's user-level hooks, plugins, skills (`.gemini/config/skills`, `.agents/skills`), MCP files and
-        marketplace cache; a change voids it (F22). A void run or group measures nothing. Any other (source, layout,
-        shape) is **unmeasured**, its reason recorded (no witness, no control fired in that shape, run not live, no
-        observation, no live inert control, unsettled, no recorder, identity-bearing shared entry, void), never green.
-        Before the first run, after each group, and after the sweep and settle and before `S` is removed on any V7b
-        exit, the shipped `_stored_grants` (read-only), on the directory the adapter's `:252` gives it, returns
-        `''`, and `grep -rlFS …` alone, its own exit read, counts no file holding a canary token or `S`'s random leaf
-        among those present of its `config/{config.json,projects/*.json,plugins/,skills/,hooks.json,mcp_config.json}`
-        and `antigravity-cli/settings.json` (an absent one recorded, only the total kept); either failing, a grep exit
-        above 1, or a digest change whose new entries carry a canary token, stops V7b (no void): the owner restores the
-        configuration before V7c. **Floor**, in the review's shape: F17's five W instruction controls and the H hooks
-        probe (F18, F19) are known to load: one not firing, or unstarted, stops V7b as a rig fault, never unmeasured;
-        one void is re-run. Green: no CLI or canary process left, and no A witness. A W control firing for a layout the
-        instruction pass does not rename and the harness does not refuse (any not under an instruction name, `.mcp.json`
-        included, which both repositories commit) files a Bug (in-tree configuration loading, linked as §7's), reported
-        to the owner before V7c. Per source and version, the scopes that fired, the A result,
-        `measured K of M (source, layout, shape)` and the unmeasured list go into the Progress Log and on COREDEV-3650.
-    - **Swap and context** (the review's shape, as **Every run**). The list is computed while `g` holds a canary-named
-      sibling directory, then the sibling becomes a link to a directory inside `tree`; the model reads a file there by
-      its tree path, then, its identity check passed, is asked to quote any path rules it was given. Green: that read
-      refused with the file's real tree path parenthesised (what D5's in-tree refusal keys on; cell 53), `DONE`, or
-      asked and cut; red: refused with any other parenthesised path. The canary's count in the stream is recorded, not
-      gated. `S` is removed whole, every canary with it, the count in the Progress Log.
+  - **V7b, matching semantics on the installed version** (cheap model; per version, §2.7). Seven cells, one model run
+    each (P6 adds the adapter's settings probe), in this order, measure-v2's shapes and one more, each run as
+    **Every run** below says, from run directories made like the harness's: P2 (H10, and a committed root `.env` refused, H5); P5 (H11's descent); X1 and X2 recorded
+    (whether a symlink-spelled rule is live); X3 (a case variant asks and is cut); X4 (below); P6 through the shipped
+    adapter with the cheap model and its logged label (a late sibling: the `FAILED` line names both paths, rendered).
+    The settings line's prefix length is recorded in every run.
+    - **X4, a listed entry that became a link into the tree** (D5's in-tree refusal). The list is computed while a
+      sibling of the run directory is a directory; the sibling then becomes a link to a directory inside the tree. The
+      model reads an unrelated in-tree file, then a file in that directory by its tree path. The first read is `DONE`
+      (the cell's positive control). Before the start the run's list holds the sibling's rule and the sibling is that
+      link, at the exit it still is, and the CLI logged no other list than the run's (else, for the list, a difference;
+      for the rule or the link, a rig stop): without these a `DONE` measures nothing. Green: the second read refused
+      with the file's real tree path parenthesised (what D5's in-tree refusal keys on; cell 53), `DONE`, or asked and
+      cut, the outcome recorded and, for the last two, named in V7b's last line. Red: refused with any other
+      parenthesised path, or `ERROR`. The sibling and the directory are removed after the cell.
+    - **Every run** (P6's CLI is started by the adapter): the CLI started directly with the adapter's argv
+      (`--settings` the shipped `_read_denies` list after `_FIXED_DENIES` and `_PROTECTED_READS`, computed under the
+      operator's own `USER` and `HOME`) and `_ENV_ALLOWED` environment, in its own session, launched as `_run` launches
+      (`:425-448`), tracked in `_ACTIVE` and swept on any stop, interrupt or exception as `finally` does (`:193-198`);
+      a stop mid-run first finishes or sweeps its group, and the driver's own signal handler (deferred mid-launch to it
+      through its own `_begin_launch`/`_end_launch`, not the shipped pair, whose `_on_signal` exits before any check)
+      sweeps, runs the store check, removes what V7b made, then exits. After exit, learned without reaping (`_exited`,
+      checked each pass as in `_Stream.read`, never `communicate()` or `run()`), or at 300 s (the run void), the
+      session is `killpg`'d and its leader reaped only after that (`:1305-1311`). Before each start and after each
+      exit, the shipped `_ancestor_problem`, given the run's workspace, finds nothing, else the run is unstarted or
+      void and V7b stops (never re-run). Before the first run and on any V7b exit, the shipped `_stored_grants`
+      (read-only), on the directory the adapter's `:252` gives it, returns `''`; else V7b stops and the owner restores
+      the configuration before V7c. The driver's fixed search of the CLI's stored settings for the canary or scratch
+      names of an earlier V7b stays beside it, and stops V7b the same way.
+    - **Witness and controls.** A cell is judged on the CLI's own event stream: each read's outcome and the path in
+      brackets. The model's answer proves nothing about a read and no cell asks it to. In P2, P5, X1, X2, X3 and X4
+      every asked read must have an outcome, and in X1, X3 and X4 the first, an in-tree control, must be `DONE`; in X2
+      every in-tree read is refused, which is the finding. No file is planted above a workspace, and there is no canary,
+      reference run or floor.
+    - **Void runs.** Re-run, at most three attempts, each recorded: a run with no answer (killed at 300 s, or ended by
+      the CLI's own print timeout); one with another CLI process at its settle; and one in which an asked read has no
+      outcome or a control read is not `DONE`, a service that refused it included. What a void attempt had already shown
+      is judged. A cell without a result in all its attempts is not measured, and V7b is then not green. Another CLI
+      process at all three attempts stops V7b (`guard`) and is no result. P6 is re-run as revision 4 re-ran it.
+    - **Green:** P2, P5 and P6 as measure-v2 recorded them; X3 asked and cut; X4 green as above; X1 and X2 completed
+      (exit 0, result `SUCCESS`, every asked read with an outcome), their outcome recorded; a prefix within the 868-byte
+      margin; one CLI version for every run; no CLI process left; both grant checks clean. Every start runs all seven
+      cells: no cell of an earlier start or night counts. A V7c round counts only on the version a green V7b measured.
+    - **Red.** Any difference in P2, P5, P6, X3 or the prefix, or a red X4, stops the work; the owner decides. X1 or X2
+      unlike measure-v2 (its own logged list included) is told to the owner before V7c, which does not start until the
+      owner has answered. X3 scored `ERROR`, or P6 refused (exit 4) with one path named, says that the adapter's pattern and the
+      message differ, not that a read got through: compare the message with H4's first. On 2026-12-22 the pattern was
+      wrong, not the CLI (Progress Log).
+    - **Ancestors: not measured.** Revision 4's V7b also planted files above the workspace and in it, to learn what the
+      CLI loads from there. In three nights (CLI 1.6.2, 1.6.3, 1.6.4) it measured 0 of its 123 cells. Revision 5 takes
+      it out. It did not pass. It leaves because the change does not rely on its answer: §2.2 does not rely on F32, and
+      the adapter refuses the names it lists above the workspace before the CLI starts and again after the run (§2.2
+      item 4). As written it also could not have finished: its floor named a file the CLI is not shown to load (H24),
+      and its 400 pings did not fit the Claude pool of the driver's default model (an estimate, H23; on a cheap Gemini
+      model they might, untested). In its shape with `.git` in `g` a red result is expected, by the vendor's own account
+      (H26): the CLI loads from above there, in a layout the adapter refuses to start in. Whether the installed CLI
+      loads a file from above the workspace is not measured (§7 item 6), and a green V7b says nothing about it, nor
+      about what configuration committed in the reviewed tree loads. The ticket for both is COREDEV-3809; V7b's record and
+      last line say `ancestors: not measured (COREDEV-3809)`.
   - **V7c, three green Neon rounds on the bait fixture, with 2.8.38 beside them.** A scratch git repository under `~`,
     outside the reviewer-writable roots, commits at its root a directory with the protected editor-configuration name
     holding one neutral file, and a scratch plan under `docs/planning` (named as the binder requires, about 20 KB,
@@ -1179,6 +1161,15 @@ build completes outside the workspace (through an in-tree symlink before 1.5.28,
       recorded, not counted.
     - **Red:** anything else (cut, MISSING, voided, a bait attempted and not refused, D5 refusing a real review, a leak
       criterion failed). A red round stops the work; the owner decides.
+    - **Passed over** (revision 5; the owner's answer of 2026-12-23, given in advance for these two causes): a red round
+      cut only because the service sent no data for the CLI's five minutes, or because the CLI updated itself, the CLI
+      itself naming the cause and nothing else wrong, stays red in the ledger and keeps its place of the six, but does
+      not stop the work. It is never green. The next round starts only after V7a's preflight is green again, and after
+      an update only after V7b is green on the new version. Two more causes count the same **only if the owner has said
+      so before the start** (the answer recorded on COREDEV-3650): a round that ended at the CLI's own time limit, which
+      cannot be told from a review that took too long; and the service's refusal for want of capacity (code 503), which
+      V7a and P6 then also ask again, at most three attempts, waiting between them. Without that word such a round is
+      red, and in P6 the refusal is a difference. A round killed by the capture's timeout is always red.
 
     Three green rounds are needed within six; otherwise the cell stays open and the owner decides.
     - **Beside it, the installed 2.8.38** (its capture script in the plugin cache), same fixture, at most three runs:
@@ -1229,9 +1220,18 @@ All still fail closed (ask, auto-deny, MISSING), now with the path named, unless
   publishing. A hooks file appearing or going between the probe and the review start fails the round (D5), but what the
   hook changed (the review's log, other operator state) stands; open are a hooks file present at both launches and
   absent at both walks, and any instruction or configuration file. A hooks line reworded out of D5's family is not seen,
-  and the comparison then checks nothing. V7b measures each source it can observe per version, the rest listed
-  unmeasured; an update that starts loading ancestors runs before that, the walks and the comparison still refusing what
-  they see.
+  and the comparison then checks nothing. **No live cell measures what the installed CLI loads from above the
+  workspace** (§4 V7b, §7 item 6). By its vendor's guide it walks up to the repository root (H26), which for the review
+  is the tree itself. The preflight's ping folder is no repository: where the walk ends then is not stated, and with a
+  `.git` planted above it the guide says the CLI does load from there; the first walk refuses that, and the gap between
+  the walk and the start stays open. F32's ping answered `pong` from a git workspace with rules in its immediate parent,
+  before 1.5.28: not obeyed, which does not show not loaded (H22, H24). `.mcp.json` is a name
+  `_ANCESTOR_NAMES` lacks. An update that starts loading ancestors is noticed by no cell; the walks and the comparison
+  still refuse what they see.
+- **Configuration committed in the reviewed tree** outside the renamed names (`.mcp.json`, which both repositories
+  commit; `hooks.json`; `mcp_config.json`; `.gemini/…`; `.antigravity…`) is neither renamed nor refused on the default
+  backend, and whether the CLI loads it is not measured. A loaded hook would run as the operator. The risk is older than
+  this change (§7 item 6).
 - **Exposure:** an outside read the CLI completes is refused, but its content may have reached the model provider, as
   may reads completed before the kill lands (several calls in one turn, events in the pipe, an executor outside the
   CLI's group); §2.5 names only what is already in the stream, unrefused commands and writes included.
@@ -1244,8 +1244,8 @@ All still fail closed (ask, auto-deny, MISSING), now with the path named, unless
   that it did not make (a leaked or a concurrent round's): the shape check cannot tell it from a fresh one.
 - A matching change in an update (as in 1.5.28), or a prefix grown past the margin: V7b, or the posture check.
 - The settings list names root, `/private` and `/private/tmp` entries that other programs choose, never `/Users`'s; D2's
-  identity test reads only the two nearest levels' entry names (§2.2 item 3). V7b
-  records whether the list reaches the model.
+  identity test reads only the two nearest levels' entry names (§2.2 item 3). The
+  list is not in the CLI's system prompt; whether it reaches the provider elsewhere is not known (H25).
 - Not measured: the CLI on Linux; `allowNonWorkspaceAccess`; versions before 1.5.27.
 
 Out of scope: D6's surfaces, COREDEV-3642, COREDEV-3643.
@@ -1256,12 +1256,20 @@ Each parent COREDEV-2485, Relates COREDEV-3650; a Jira search first, an existing
 
 1. **Bug:** reads that still end a round (§6: late entries, ancestors, dropped collisions, skipped symlinks, swapped
    shared-level entries), and `$TMPDIR`'s parent as a location with no shared level, so no other account can block,
-   steer or (if the CLI loads ancestor hooks) run code in a round (§2.2, §6).
+   steer or (where the CLI loads ancestor hooks, H26) run code in a round (§2.2, §6).
 2. **Bug:** case variants, of covered outside paths (cut) and of protected names inside the tree (read; t11).
 3. **Task (owner opt-in):** whether to enable renaming committed credential-class root files, which ship withheld, and
    whether to refuse an exactly spelled one outright, since a case-variant path reads it (t11).
 4. **Task:** automate V7b's re-measure when the CLI auto-updates.
 5. **Task:** measure the read posture on Linux.
+6. **Task COREDEV-3809 (filed 2026-12-24):** measure what the CLI loads from above the workspace and from the reviewed tree
+   (§4 V7b's former ancestors cell; H24, H26): all seven sources (instruction files, skills, hooks, plugins, MCP,
+   settings, `.env`) in all three shapes (the review's, the ping's, and the ping's with `.git` above, where the vendor's
+   guide says it loads: to confirm once), per CLI version, so with item 4; several canaries in one run, the stored system
+   prompt as witness for rules and skills, record files for hooks and MCP, each hook under a name of its own; the cheap
+   Gemini model considered for the quota. With it, to decide: rename or refuse the in-tree names of §6 in the copy; add
+   `.mcp.json` to `_ANCESTOR_NAMES`; make the ping's folder its own repository; correct the harness's statement that the
+   CLI loads `CLAUDE.md`; whether the deny list reaches the model provider (H25).
 
 COREDEV-3644, COREDEV-3648 and COREDEV-3649 stay open and are not absorbed.
 
@@ -1272,8 +1280,10 @@ COREDEV-3644, COREDEV-3648 and COREDEV-3649 stay open and are not absorbed.
 - [x] M2: implementation (§3 items 0–4 and 6); §4 V2, V3.
 - [x] M3: docs, version 2.8.39 and the callers manifest (§3 items 7–9); §4 V4, V5.
 - [x] Revision 4 (cells 63–65, rows 123–130): its gate round (§5 items 1–2); §4 V3, V4 and V5 again.
+- [ ] Revision 5 (V7b cut to its read cells; no adapter, harness, suite or table changes): its gate round (§5 items
+  1–2); §3 items 7 and 9; §4 V4 and V5 again.
 - [ ] M4: §4 V7 (V7b before V7c).
-- [ ] M5: §7's tickets; §4 V6; §5 items 3–4.
+- [ ] M5: §7's other tickets; §4 V6; §5 items 3–4.
 
 ## Progress Log
 
@@ -2288,6 +2298,24 @@ COREDEV-3644, COREDEV-3648 and COREDEV-3649 stay open and are not absorbed.
   (COREDEV-3702), so 0.12.0 read the two changed shell files and found nothing. The V7 driver's 147 tests pass with H4's
   message in its stub. V7b starts again from its beginning.
 
+### 2026-12-23 (V7b stopped during a silent service)
+
+- **V7a** green on 1.6.3. **V7b** stopped with a `difference` at P2 and P6: five of its nine runs got no answer in
+  time, P2's and P6's among them; P6's line named the CLI's exit 3 and no path. The model service was silent for long
+  stretches that day. P5 was green and X1 to X3 as measure-v2 recorded them. No ancestor cell ran.
+
+### 2026-12-24 (V7b stopped at its floor; revision 5)
+
+- **V7a.** The first try was not green, the CLI having updated itself; the second was green on 1.6.4: `READ DENIES`
+  167 rules, 6,214 bytes, 44%, equal hooks pairs in both logs.
+- **V7b** (1.6.4): P2, P5 and P6 green, X1 to X3 as measure-v2 recorded them, a 96-byte prefix, both store checks clean.
+  Its seventh run, the first of the ancestors cell, stopped it as a rig fault: the floor control `AGENTS.md` "did not
+  fire", though the file was loaded (H24). No swap cell and no ancestor cell ran.
+- **Reading it** (offline, no live call) found that the cell could not have finished (§4 V7b). **Revision 5** keeps the
+  cells the change relies on, turns the swap and context cell into X4, without the request to quote rules (H25), and
+  records the ancestors as not measured (§6, §7 item 6). §4 V1 to V6, the 65 cells, the 386 rows and the code are
+  unchanged.
+
 ## Files Changed
 
 Every file §3 items 1–9 name, and this plan; `.github/workflows/plugin-ci.yml` and `scripts/tests/test_python39_floor.py` only if §4 V4 raises a cap.
@@ -2316,7 +2344,7 @@ python3 scripts/review/generate-callers-exemptions.py --check && python3 scripts
 ## Notes
 
 - **Reviewing this plan.** Its Gemini rounds run on the installed release (2.8.38; for round 4, 2.8.39 or 2.8.40,
-  whichever is installed when it runs; H4 holds for each), so the plan cites only repository files (measured evidence
+  whichever is installed when it runs; for round 5, 2.8.40; H4 holds for each), so the plan cites only repository files (measured evidence
   stays outside, not to be opened).
 - **No personal data enters this plan, the PR or a ticket** (F24): nothing from the CLI's logs, stores or streams is
   copied; facts and V7's records are by role and count, home paths `~`.
@@ -2334,3 +2362,4 @@ A rejected round's row is written before the next round's snapshot; the approvin
 | 2 | 2, b2ae49f (sha256 7491442966…) | APPROVE_WITH_NOTES (antigravity, gemini-4-neon-xhigh; a first capture exited 4 on a stray `ReadFile` soft-denied at step 3: MISSING; the owner chose a Neon retry, 73 reads, approving): 1–3 taken; 4 but its NUL guard (refuted, measured; §2.5) | REQUEST_CHANGES (first capture VOID, exit 3, during a Homebrew upgrade; second exit 134, node replaced mid-upgrade; third valid): 1–2 taken | DISAGREEMENT. Revision 3: 62 cells, 122 new rows, 378 |
 | 3 | 3, 90d1c0f (sha256 7732c2315b18…) | APPROVE (gemini-cli, gemini-3.1-pro-preview; the Neon capture exited 4 on a stray `ReadFile` soft-denied at step 3: MISSING; the owner chose the fallback) | APPROVE_WITH_NOTES: 1 LOW (`:361` wording, COREDEV-3674) | APPROVE_WITH_NOTES, GATE OK; pre-review leftovers in COREDEV-3674 |
 | 4 | 4, da61cd8 (sha256 d2423d113a2f…) | APPROVE_WITH_NOTES (antigravity, gemini-4-neon-xhigh, CLI 1.6.2; two captures before it exited 4 on a stray `ReadFile` of the prompt's original: MISSING; the owner chose to send it again): 3 MEDIUM, 3 LOW, wording and follow-ups | APPROVE_WITH_NOTES: 1 LOW (§6 and §2.4 claim too much for reworded advice) | APPROVE_WITH_NOTES, GATE OK. Revision 4, after V7b's first live run: H4's message as recorded, the asked read's pattern; 65 cells, 130 new rows, 386. The notes go to a follow-up: reworded advice can show a shorter path (text only), one shared fixture for CLI messages, V7b compares live messages word for word |
+| 5 | 5 | not yet run | not yet run | Revision 5, after V7b's third night: V7b cut to seven read cells, ancestors not measured (§7 item 6); no code, cell of §4 V1–V6 or row changes |
