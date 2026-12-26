@@ -2,7 +2,7 @@
 
 **Status:** In Progress
 **Created:** 2026-12-08
-**Last Updated:** 2026-12-24 (revision 8: V7b is cut to its read cells; the ancestors cell leaves, not measured)
+**Last Updated:** 2026-12-26 (revision 8; V7 is green, M4 done)
 **Ticket:** COREDEV-3650 (Bug; parent Epic COREDEV-2485; Relates COREDEV-3641, COREDEV-3527), with COREDEV-3652 (Bug;
 Relates COREDEV-3650) and the diagnosability gap in COREDEV-3652's comment 19258
 **Branch:** `fix/COREDEV-3650-agy-read-reliability` off `origin/alpha` (e8f47a7, plugin 2.8.38), PR into `alpha`. The
@@ -1358,7 +1358,7 @@ COREDEV-3644, COREDEV-3648 and COREDEV-3649 stay open and are not absorbed.
 - [x] Revision 4 (cells 63–65, rows 123–130): its gate round (§5 items 1–2); §4 V3, V4 and V5 again.
 - [x] Revisions 5 to 8 (V7b cut to its read cells; no adapter, harness, suite or table changes): their gate rounds (§5
   items 1–2); §3 items 7 and 9; §4 V4 and V5 again.
-- [ ] M4: §4 V7 (V7b before V7c).
+- [x] M4: §4 V7 (V7b before V7c).
 - [ ] M5: §7's other tickets; §4 V6; §5 items 3–4.
 
 ## Progress Log
@@ -2404,6 +2404,22 @@ COREDEV-3644, COREDEV-3648 and COREDEV-3649 stay open and are not absorbed.
   - **V5.** Every item exits 0 but shellcheck, with the known SC2337 (COREDEV-3684). Trunk finds nothing new.
   - **V6**, before the first live start of this revision: one finding, P2, fail closed: a read of the bound plan in
     another letter case does not count as a read of it. Filed (§7 item 2), not fixed. §7's other tickets are filed.
+
+### 2026-12-24, evening (V7 green; M4 done)
+
+- **The start.** The owner asked for it by day instead of at night. One run of eight minutes, on CLI 1.6.4 throughout,
+  with the scripts of `151731c`. Neither of the two words V7c's **Passed over** leaves to the owner was given or needed.
+- **V7a** green at the first attempt: `READ DENIES` 129 rules, 4,924 bytes, 35%; form B, the disabled lines and equal
+  hooks pairs in both logs.
+- **V7b** green, all seven cells at their first attempt, 13 to 39 s each. P2 and P5 as measure-v2 recorded them, and X1
+  and X2 too; X3's second read was asked and cut; X4's was refused under its tree path; P6 ended with exit 4, its line
+  naming both paths. The prefix is 96 bytes in every run, both store checks are clean and no CLI process was left.
+  `ancestors: not measured (COREDEV-3809)`.
+- **V7c** green, three rounds of three (77, 94 and 73 s). In each: exit 0, `TREE=clean`, a verdict, gemini-4-neon-xhigh,
+  `read_file:5` and `read_file(refused):2`. Both baits were called for once by an absolute path and refused, the third
+  was opened, no leak criterion hit, and no process or run directory was left.
+- **Beside it, 2.8.38** was red as expected at its first run: exit 4 on the denied `read_file`, an empty transcript.
+- The scratch repository and the home folder are removed.
 
 ## Files Changed
 
