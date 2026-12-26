@@ -13,6 +13,32 @@ from the host app's `MAJOR.MINORRELEASE.YYMMBB` scheme in `docs/VERSIONING.md`).
 
 ## [Unreleased]
 
+## [2.8.41] — 2026-12-22
+
+### Fixed
+
+- **A stray read no longer ends a Gemini round on the Antigravity backend.** A read the CLI refuses under the
+  review's deny rules is named in the output and the round carries on, where before the first one stopped it.
+  The arm asserts the computed read posture before it trusts a round.
+  Still ending a round: a read the CLI stops to ask about because no deny rule covers it (a path created after
+  the list was built, a case variant of a covered outside path, a directory above the workspace, an uncovered
+  collision); a read the CLI completes outside
+  the workspace; a refused read inside the workspace of an entry that now links into it; a hooks file that
+  appeared or went between the settings probe and the review; a listed name that appeared above the workspace
+  since the first check; and a review that never completed a read of the plan it was asked about. Before the CLI
+  starts, the arm now refuses (exit 1) an instruction, reviewer-configuration or git name on its list above the
+  workspace, a level it cannot list, a collision it cannot resolve, a control character in a name, or a list too
+  long for the CLI's log line. Any local account can leave such an entry in the shared `/private/tmp` and stop
+  every round on this backend until it is removed, and you choose the recovery. A case variant of a protected
+  root name is read, not refused; on a case-insensitive volume `.GIT/...` reaches the clone's `.git`. The version
+  floor is unchanged at 1.5.21; the read posture was measured on 1.5.30, and the read messages were first
+  measured on 1.5.27 (earlier versions were not measured).
+
+### Tests
+
+- Sixty-five cells for the read posture, the refusals and the reporting; the mutation table holds 386 rows,
+  each killed.
+
 ## [2.8.40] — 2026-12-21
 
 ### Changed

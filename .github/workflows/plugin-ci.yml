@@ -675,12 +675,13 @@ jobs:
   # main/alpha, so the job runs exactly when it should. A job-level `if:` would skip without
   # provisioning anyway — unlike the STEP-level `if:` the redactor matrix comment warns about.
   #
-  # 35 minutes, against a measured 12-16: macOS runners are free on this public repo (measured,
+  # 45 minutes, against a first measured 12-16 and about 29 on PR #131, which COREDEV-3650's cells
+  # project past 30 (its plan §4 V4): macOS runners are free on this public repo (measured,
   # `MACOS.total_ms = 0`), so a generous cap costs nothing and a tight one costs a false red.
   darwin-suite:
     name: darwin-suite
     runs-on: macos-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

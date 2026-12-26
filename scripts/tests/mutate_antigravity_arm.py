@@ -14,9 +14,10 @@ Not a unittest module (it is not named `test_*`): it re-runs suites once per mut
 change to the arm ships, and its output is recorded in the PR.
 
 Usage: PYTHONDONTWRITEBYTECODE=1 python3 scripts/tests/mutate_antigravity_arm.py <repo root> [mutant name ...]
-Exit:  0 every mutant was killed · 1 a mutant survived, an anchor was broken, or a row cannot run on this platform
-       (NOT RUN: declared in NEEDS, or every cell skipped here; see `mutation_platform`) · 2 the baseline failed, a
-       selected name names no row, or NEEDS is wrong
+Exit:  0 every mutant was killed · 1 a mutant survived, an anchor was broken, a cell reported this machine
+       (ENVIRONMENT, COREDEV-3650 §3 item 6), or a row cannot run on this platform (NOT RUN: declared in NEEDS, or
+       every cell skipped here; see `mutation_platform`) · 2 the baseline failed, a selected name names no row, or
+       NEEDS is wrong
 """
 
 from __future__ import annotations
@@ -48,6 +49,19 @@ T = "scripts.tests.test_antigravity_arm."
 A2 = T + "A2NothingUnvalidatedReachesTheTranscript"
 A3 = T + "A3TheTranscriptIsTheResponse"
 A2B = T + "A2bTheSettingsProbeGatesTheReview"
+# COREDEV-3650 §3 item 6's new rows: the preflight, and the classes their cells sit in (two in the fallback's suite).
+P = "scripts/review/preflight-antigravity.sh"
+A4 = T + "A4WhatTheCliReceives"
+A5 = T + "A5ThePreflight"
+A6 = T + "A6TheReviewerSeesTheBoundPlan"
+A7 = T + "A7InstructionFilesAreNeutralized"
+A7B = T + "A7bFoldedInstructionNamesAreNeutralized"
+A7D = T + "A7dTheGuardNoteIsNotCountedTowardTheFloor"
+A10 = T + "A10RefusedRoundsAreMissing"
+A12 = T + "A12ThePromptAndTheTreeAreStaged"
+A13 = T + "A13TheReadDenyList"
+GC4A = "scripts.tests.test_gemini_cli_arm.G4aWhatTheCliReceives"
+GC7 = "scripts.tests.test_gemini_cli_arm.G7AReviewedTreeCannotConfigureItsReviewer"
 MUTANTS: list[tuple] = [
     # --- the adapter: model and posture assertions (A2) ---
     (
@@ -119,9 +133,10 @@ MUTANTS: list[tuple] = [
     (
         "logged permissions not checked",
         A,
-        # Re-anchored (COREDEV-3641 §3 item 3): black wraps the condition, and the logged permissions are compared by
-        # membership in the two-form set. The whole condition becomes `False`.
-        "        if (\n            found.group(2) != _PERMISSION_MODE\n            or found.group(1) not in _PERMISSIONS_LOGGED\n        ):",
+        # Re-anchored (COREDEV-3641 §3 item 3; COREDEV-3650 §3 item 6): the logged permissions are compared by
+        # membership in the two forms computed from the run's deny list (`forms`), on black's one line. The whole
+        # condition becomes `False`.
+        "        if found.group(2) != _PERMISSION_MODE or found.group(1) not in forms:",
         "        if False:",
         [
             A2 + ".test_logged_tool_permission_not_proceed_in_sandbox",
@@ -134,25 +149,56 @@ MUTANTS: list[tuple] = [
     (
         "1.5.26 permission form not accepted",
         A,
-        '    "&{Allow:[] Deny:[command(*) write_file(*)] Ask:[] V2Migrated:false}",\n',
+        # Re-anchored (COREDEV-3650 §3 item 6): the forms are computed, so `_permissions_logged()` returns form A alone.
+        # The two sites sizing the list by form B (the budget and the `READ DENIES` line) then take the last form, so
+        # the one-member tuple refuses the logged form B rather than ending the adapter with an `IndexError` (V3).
+        '        f"&{{Allow:[] Deny:[{rules}] Ask:[] V2Migrated:false}}",\n',
         "",
         [A2B + ".test_the_1_5_26_posture_passes_the_probe_and_the_review"],
+        [
+            (
+                A,
+                '    size = len(_permissions_logged(deny)[1].encode("utf-8"))\n    if size > _LOGGED_FORM_LIMIT:\n',
+                '    size = len(_permissions_logged(deny)[-1].encode("utf-8"))\n    if size > _LOGGED_FORM_LIMIT:\n',
+            ),
+            (
+                A,
+                '    size = len(_permissions_logged(deny)[1].encode("utf-8"))\n    room = size * 100 // _LOGGED_FORM_LIMIT\n',
+                '    size = len(_permissions_logged(deny)[-1].encode("utf-8"))\n    room = size * 100 // _LOGGED_FORM_LIMIT\n',
+            ),
+        ],
     ),
     (
         "1.5.21 permission form not accepted",
         A,
-        '    "&{Allow:[] Deny:[command(*) write_file(*)] Ask:[]}",\n',
+        # Re-anchored (COREDEV-3650 §3 item 6): `_permissions_logged()` returns form B alone, the two sizing sites
+        # guarded as in the row above.
+        '        f"&{{Allow:[] Deny:[{rules}] Ask:[]}}",\n',
         "",
         [
             A2 + ".test_the_valid_base_run_passes",
             A2B + ".test_a_passing_probe_then_the_review",
         ],
+        [
+            (
+                A,
+                '    size = len(_permissions_logged(deny)[1].encode("utf-8"))\n    if size > _LOGGED_FORM_LIMIT:\n',
+                '    size = len(_permissions_logged(deny)[-1].encode("utf-8"))\n    if size > _LOGGED_FORM_LIMIT:\n',
+            ),
+            (
+                A,
+                '    size = len(_permissions_logged(deny)[1].encode("utf-8"))\n    room = size * 100 // _LOGGED_FORM_LIMIT\n',
+                '    size = len(_permissions_logged(deny)[-1].encode("utf-8"))\n    room = size * 100 // _LOGGED_FORM_LIMIT\n',
+            ),
+        ],
     ),
     (
         "any V2Migrated value accepted",
         A,
-        "            or found.group(1) not in _PERMISSIONS_LOGGED\n",
-        '            or re.sub(r"V2Migrated:\\w+", "V2Migrated:false", found.group(1)) not in _PERMISSIONS_LOGGED\n',
+        # Re-anchored (COREDEV-3650 §3 item 6), as are the four rows after it: the membership test is in the computed
+        # `forms`, on the condition's one line.
+        "        if found.group(2) != _PERMISSION_MODE or found.group(1) not in forms:\n",
+        '        if found.group(2) != _PERMISSION_MODE or re.sub(r"V2Migrated:\\w+", "V2Migrated:false", found.group(1)) not in forms:\n',
         [
             A2 + ".test_logged_permissions_with_v2_migrated_true",
             A2B + ".test_a_v2_migrated_true_posture_in_the_probe_stops_the_review",
@@ -161,8 +207,8 @@ MUTANTS: list[tuple] = [
     (
         "permissions accepted by form A's prefix",
         A,
-        "            or found.group(1) not in _PERMISSIONS_LOGGED\n",
-        "            or not found.group(1).startswith(_PERMISSIONS_LOGGED[0][:-1])\n",
+        "        if found.group(2) != _PERMISSION_MODE or found.group(1) not in forms:\n",
+        "        if found.group(2) != _PERMISSION_MODE or not found.group(1).startswith(forms[0][:-1]):\n",
         [
             A2 + ".test_logged_permissions_with_v2_migrated_true",
             A2 + ".test_logged_permissions_with_a_field_after_v2_migrated",
@@ -172,22 +218,23 @@ MUTANTS: list[tuple] = [
     (
         "permissions accepted by the V2Migrated suffix",
         A,
-        "            or found.group(1) not in _PERMISSIONS_LOGGED\n",
-        '            or (found.group(1) not in _PERMISSIONS_LOGGED and not found.group(1).endswith(" V2Migrated:false}"))\n',
+        "        if found.group(2) != _PERMISSION_MODE or found.group(1) not in forms:\n",
+        '        if found.group(2) != _PERMISSION_MODE or (found.group(1) not in forms and not found.group(1).endswith(" V2Migrated:false}")):\n',
         [A2 + ".test_logged_1_5_26_permissions_with_another_deny_list"],
     ),
     (
         "permission fields compared in any order",
         A,
-        "            or found.group(1) not in _PERMISSIONS_LOGGED\n",
-        '            or sorted(re.findall(r"\\w+:(?:\\[[^\\]]*\\]|\\w+)", found.group(1))) not in [sorted(re.findall(r"\\w+:(?:\\[[^\\]]*\\]|\\w+)", form)) for form in _PERMISSIONS_LOGGED]\n',
+        "        if found.group(2) != _PERMISSION_MODE or found.group(1) not in forms:\n",
+        '        if found.group(2) != _PERMISSION_MODE or sorted(re.findall(r"\\w+:(?:\\[[^\\]]*\\]|\\w+)", found.group(1))) not in [sorted(re.findall(r"\\w+:(?:\\[[^\\]]*\\]|\\w+)", form)) for form in forms]:\n',
         [A2 + ".test_logged_permissions_with_v2_migrated_out_of_order"],
     ),
     (
         "form B skips the toolPermission check",
         A,
-        "            found.group(2) != _PERMISSION_MODE\n",
-        "            (found.group(2) != _PERMISSION_MODE and found.group(1) not in _PERMISSIONS_LOGGED[1:])\n",
+        # Re-anchored (COREDEV-3650 §3 item 6): the mode test is on the condition's one line, and form B is `forms[1:]`.
+        "        if found.group(2) != _PERMISSION_MODE or found.group(1) not in forms:\n",
+        "        if (found.group(2) != _PERMISSION_MODE and found.group(1) not in forms[1:]) or found.group(1) not in forms:\n",
         [A2 + ".test_logged_1_5_26_permissions_not_proceed_in_sandbox"],
     ),
     (
@@ -256,8 +303,9 @@ MUTANTS: list[tuple] = [
     (
         "grants-v2 shape checked only under form B",
         A,
+        # Mutation rewritten (COREDEV-3650 §3 item 6), its anchor kept: form B is the computed `forms[1:]`.
         "    migrations, problem = keyed(\n",
-        '    form_b = any(found.group(1) in _PERMISSIONS_LOGGED[1:] for found in settings)\n    migrations, problem = ([], "") if not form_b else keyed(\n',
+        '    form_b = any(found.group(1) in forms[1:] for found in settings)\n    migrations, problem = ([], "") if not form_b else keyed(\n',
         [A2 + ".test_logged_1_5_21_permissions_with_a_grants_v2_migration_enabled"],
     ),
     (
@@ -672,8 +720,6 @@ MUTANTS: list[tuple] = [
         [
             T
             + "A7InstructionFilesAreNeutralized.test_a_plan_staged_under_an_instruction_path_refuses",
-            T
-            + "A7InstructionFilesAreNeutralized.test_a_state_directory_under_an_instruction_name_refuses",
         ],
     ),
     (
@@ -921,22 +967,24 @@ MUTANTS: list[tuple] = [
     (
         "allow rule added",
         A,
-        '"permissions":{"deny":["command(*)","write_file(*)"]}}\'',
-        '"permissions":{"allow":["command(*)"],"deny":["command(*)","write_file(*)"]}}\'',
+        # Re-anchored (COREDEV-3650 §3 item 6), as are the two rows after it: the settings string is computed by
+        # `_settings()`, whose fixed rules are `_FIXED_DENIES`. Here `_settings()` emits an `allow` key.
+        '        {"toolPermission": _PERMISSION_MODE, "permissions": {"deny": list(deny)}},\n',
+        '        {"toolPermission": _PERMISSION_MODE, "permissions": {"allow": ["command(*)"], "deny": list(deny)}},\n',
         [T + "A4WhatTheCliReceives"],
     ),
     (
         "command deny dropped",
         A,
-        '"permissions":{"deny":["command(*)","write_file(*)"]}}\'',
-        '"permissions":{"deny":["write_file(*)"]}}\'',
+        '_FIXED_DENIES: Final[tuple[str, ...]] = ("command(*)", "write_file(*)")\n',
+        '_FIXED_DENIES: Final[tuple[str, ...]] = ("write_file(*)",)\n',
         [T + "A4WhatTheCliReceives"],
     ),
     (
         "write deny dropped",
         A,
-        '"permissions":{"deny":["command(*)","write_file(*)"]}}\'',
-        '"permissions":{"deny":["command(*)"]}}\'',
+        '_FIXED_DENIES: Final[tuple[str, ...]] = ("command(*)", "write_file(*)")\n',
+        '_FIXED_DENIES: Final[tuple[str, ...]] = ("command(*)",)\n',
         [T + "A4WhatTheCliReceives"],
     ),
     (
@@ -1107,10 +1155,10 @@ MUTANTS: list[tuple] = [
     (
         "revision 6 permission forms accepted",
         A,
-        # Re-anchored (COREDEV-3641 §3 item 3): the set is a tuple of the two measured forms, so it is widened by
-        # unpacking it beside the two revision-6 forms.
-        "            or found.group(1) not in _PERMISSIONS_LOGGED\n",
-        '            or found.group(1) not in (*_PERMISSIONS_LOGGED, "<nil>", "&{Allow:[] Deny:[] Ask:[]}")\n',
+        # Re-anchored (COREDEV-3641 §3 item 3; COREDEV-3650 §3 item 6): the set is a tuple of the two forms computed
+        # from the run's deny list (`forms`), so it is widened by unpacking it beside the two revision-6 forms.
+        "        if found.group(2) != _PERMISSION_MODE or found.group(1) not in forms:\n",
+        '        if found.group(2) != _PERMISSION_MODE or found.group(1) not in (*forms, "<nil>", "&{Allow:[] Deny:[] Ask:[]}"):\n',
         [
             A2 + ".test_logged_permissions_without_any_rule",
             A2 + ".test_logged_permissions_with_an_empty_deny_list",
@@ -1269,9 +1317,11 @@ MUTANTS: list[tuple] = [
             A2B + ".test_a_widened_posture_in_the_probe_stops_the_review",
         ],
         [
+            # Re-anchored (COREDEV-3650 §3 item 6): the probe's `_read_log` call also takes the list; the third edit
+            # guards D5's hooks-pairs comparison, as the second guards the version's.
             (
                 A,
-                '    probe_facts, problem = _read_log(\n        args.agy_log + ".probe", None, None, config, workspace\n    )',
+                '    probe_facts, problem = _read_log(\n        args.agy_log + ".probe", None, None, config, workspace, deny\n    )',
                 '    probe_facts, problem = None, ""',
             ),
             (
@@ -1279,13 +1329,20 @@ MUTANTS: list[tuple] = [
                 '    if facts["version"] != probe_facts["version"]:',
                 '    if probe_facts is not None and facts["version"] != probe_facts["version"]:',
             ),
+            (
+                A,
+                '    if facts["hook_pairs"] != probe_facts["hook_pairs"]:',
+                '    if probe_facts is not None and facts["hook_pairs"] != probe_facts["hook_pairs"]:',
+            ),
         ],
     ),
     (
         "probe posture not asserted",
         A,
-        '    probe_facts, problem = _read_log(\n        args.agy_log + ".probe", None, None, config, workspace\n    )',
-        '    probe_facts, problem = {"version": "1.5.21"}, ""',
+        # Re-anchored (COREDEV-3650 §3 item 6): the call also takes the list, and the stand-in carries the fixtures'
+        # base hooks pairs (`loaded 2 named hooks from 1 hooks.json file(s)`) under D5's key.
+        '    probe_facts, problem = _read_log(\n        args.agy_log + ".probe", None, None, config, workspace, deny\n    )',
+        '    probe_facts, problem = {"version": "1.5.21", "hook_pairs": {(2, 1)}}, ""',
         [A2B],
     ),
     (
@@ -1850,8 +1907,9 @@ MUTANTS: list[tuple] = [
     (
         "probe built without the sandbox flag",
         A,
-        '        args.agy_log + ".probe",\n    )\n',
-        '        args.agy_log + ".probe",\n    )\n    probe_argv.remove("--sandbox")\n',
+        # Re-anchored (COREDEV-3650 §3 item 6): the probe's `_argv` call ends with the list.
+        '        args.agy_log + ".probe",\n        deny,\n    )\n',
+        '        args.agy_log + ".probe",\n        deny,\n    )\n    probe_argv.remove("--sandbox")\n',
         [A2B + ".test_the_probe_argv_is_the_reviews_but_three_values"],
     ),
     (
@@ -1871,8 +1929,9 @@ MUTANTS: list[tuple] = [
     (
         "probe posture asserted only after the review",
         A,
-        '    probe_facts, problem = _read_log(\n        args.agy_log + ".probe", None, None, config, workspace\n    )\n    if problem:\n        return _fail(f"settings probe: {problem}")\n',
-        '    probe_facts, probe_problem = _read_log(\n        args.agy_log + ".probe", None, None, config, workspace\n    )\n',
+        # Re-anchored (COREDEV-3650 §3 item 6): both `_read_log` calls also take the list, and black wraps the review's.
+        '    probe_facts, problem = _read_log(\n        args.agy_log + ".probe", None, None, config, workspace, deny\n    )\n    if problem:\n        return _fail(f"settings probe: {problem}")\n',
+        '    probe_facts, probe_problem = _read_log(\n        args.agy_log + ".probe", None, None, config, workspace, deny\n    )\n',
         [
             A2B + ".test_a_widened_posture_in_the_probe_stops_the_review",
             A2B + ".test_an_operator_grant_in_the_probe_stops_the_review",
@@ -1880,8 +1939,8 @@ MUTANTS: list[tuple] = [
         [
             (
                 A,
-                "    facts, problem = _read_log(args.agy_log, args.model, args.label, config, workspace)\n",
-                '    if probe_problem:\n        return _fail(f"settings probe: {probe_problem}")\n    facts, problem = _read_log(args.agy_log, args.model, args.label, config, workspace)\n',
+                "    facts, problem = _read_log(\n        args.agy_log, args.model, args.label, config, workspace, deny\n    )\n",
+                '    if probe_problem:\n        return _fail(f"settings probe: {probe_problem}")\n    facts, problem = _read_log(\n        args.agy_log, args.model, args.label, config, workspace, deny\n    )\n',
             ),
         ],
     ),
@@ -2411,6 +2470,1152 @@ MUTANTS: list[tuple] = [
             + "A7dTheGuardNoteIsNotCountedTowardTheFloor.test_the_task_needs_the_same_bytes_with_and_without_the_note"
         ],
     ),
+    # --- COREDEV-3650 §3 item 6, new rows 1-40 (H harness, A adapter, P preflight). Each name opens with the row's
+    # number in the plan's table; each mutation is the row's, re-expressed on the code M2 wrote. ---
+    (
+        "3650 row 1: staging --rel given PROMPT_REL",
+        H,
+        '--tree "${TREE}" --rel "${STAGED_PROMPT_REL}"',
+        '--tree "${TREE}" --rel "${PROMPT_REL}"',
+        [
+            A12 + ".test_the_prompt_is_staged_in_the_workspace_and_named_relative",
+            A7 + ".test_an_instruction_state_directory_no_longer_reaches_the_copy",
+            A7B + ".test_a_folded_instruction_state_directory_no_longer_reaches_it",
+        ],
+    ),
+    (
+        "3650 row 2: default launch path made absolute",
+        H,
+        '"Read and follow ${STAGED_PROMPT_REL}") >/dev/null',
+        '"Read and follow ${TREE}/${STAGED_PROMPT_REL}") >/dev/null',
+        [A12 + ".test_the_prompt_is_staged_in_the_workspace_and_named_relative"],
+    ),
+    (
+        "3650 row 3: the .unleashed-review refusal made a no-op",
+        H,
+        '    if unicodedata.normalize("NFD", entry).casefold() == ".unleashed-review":\n',
+        "    if False:\n",
+        [
+            A12 + ".test_a_committed_unleashed_review_entry_refuses_before_launch",
+            GC7 + ".test_a_committed_unleashed_review_entry_refuses_the_fallback",
+        ],
+    ),
+    (
+        "3650 row 4: the prompt digest comparison made false",
+        H,
+        'if [[ ${ACTUAL_PROMPT_SHA} != "${PROMPT_TREE_SHA}" ]]; then\n',
+        "if false; then\n",
+        [A12 + ".test_a_reviewer_rewrite_of_the_staged_prompt_voids_the_round"],
+    ),
+    (
+        "3650 row 5: fallback launch given TREE/PROMPT_REL",
+        H,
+        '"Read and follow ${TREE}/${STAGED_PROMPT_REL}") >/dev/null',
+        '"Read and follow ${TREE}/${PROMPT_REL}") >/dev/null',
+        [GC4A + ".test_the_fallback_prompt_is_staged_in_the_workspace"],
+    ),
+    # Rows 6 and 10 put the tree, or the ping, under the fixtures' `$TMPDIR`, whose hundreds of entries the budget
+    # would refuse (scored broken): each also raises `_LOGGED_FORM_LIMIT`, so its cell fails on the location.
+    (
+        "3650 row 6: default TREE_BASE set to SCR",
+        H,
+        '\tTREE_BASE="${TREE_RUN}"\n',
+        '\tTREE_BASE="${SCR}"\n',
+        [A12 + ".test_the_tree_is_alone_in_a_private_run_directory_and_removed"],
+        [(A, "_LOGGED_FORM_LIMIT = 14_000\n", "_LOGGED_FORM_LIMIT = 10**7\n")],
+    ),
+    (
+        "3650 row 7: the cleanup's TREE_RUN line dropped",
+        H,
+        '\t[[ -n ${TREE_RUN} ]] && rm -rf -- "${TREE_RUN}"\n',
+        "",
+        [
+            A12 + ".test_the_tree_is_alone_in_a_private_run_directory_and_removed",
+            A10 + ".test_a_term_while_the_reviewer_runs_removes_the_run_directory",
+            A10 + ".test_an_int_while_the_reviewer_runs_removes_the_run_directory",
+            A10 + ".test_a_hup_while_the_reviewer_runs_removes_the_run_directory",
+        ],
+    ),
+    (
+        "3650 row 8: a TERM/INT/HUP trap emptying TREE_RUN",
+        H,
+        "trap cleanup EXIT\n",
+        "trap cleanup EXIT\ntrap 'TREE_RUN=\"\"; exit 1' TERM INT HUP\n",
+        [
+            A10 + ".test_a_term_while_the_reviewer_runs_removes_the_run_directory",
+            A10 + ".test_an_int_while_the_reviewer_runs_removes_the_run_directory",
+            A10 + ".test_a_hup_while_the_reviewer_runs_removes_the_run_directory",
+        ],
+    ),
+    (
+        # `TMP_ROOT` defined on the fallback too, so the cell fails on the location, not an unbound variable.
+        "3650 row 9: fallback TREE_BASE made like the default's",
+        H,
+        '\tTREE_BASE="${SCR}"\n',
+        '\tTMP_ROOT="$(CDPATH=\'\' cd -P /tmp && pwd -P)"\n\tTREE_RUN="$(mktemp -d "${TMP_ROOT}/unleashed-review.XXXXXXXX")"\n\tTREE_BASE="${TREE_RUN}"\n',
+        [GC4A + ".test_the_fallback_tree_stays_in_its_scratch"],
+    ),
+    (
+        # The template and the shape check are left as they are, and pass. Declared darwin in NEEDS.
+        "3650 row 10: the ping's TMP_ROOT set to TMPDIR's physical path",
+        P,
+        "TMP_ROOT=\"$(CDPATH='' cd -P /tmp && pwd -P)\"",
+        'TMP_ROOT="$(CDPATH=\'\' cd -P "${TMPDIR}" && pwd -P)"',
+        [A5 + ".test_the_ping_runs_from_a_private_scratch_under_the_real_tmp"],
+        [(A, "_LOGGED_FORM_LIMIT = 14_000\n", "_LOGGED_FORM_LIMIT = 10**7\n")],
+    ),
+    (
+        # The base run is red on rc 1: an ancestor in the list (no ENVIRONMENT phrase).
+        "3650 row 11: the chain component not excluded at its level",
+        A,
+        "            if name == skip or is_link:\n",
+        "            if is_link:\n",
+        [
+            A13 + ".test_every_chain_sibling_is_denied_and_nothing_else",
+            A2 + ".test_the_valid_base_run_passes",
+        ],
+    ),
+    (
+        "3650 row 12: the tree's own level skipped",
+        A,
+        "    for index, component in enumerate(parts):\n",
+        "    for index, component in enumerate(parts[:-1]):\n",
+        [A13 + ".test_every_chain_sibling_is_denied_and_nothing_else"],
+    ),
+    (
+        "3650 row 13: root entries not listed",
+        A,
+        "    for index, component in enumerate(parts):\n",
+        "    for index, component in enumerate(parts):\n        if index == 0:\n            continue\n",
+        [A13 + ".test_every_chain_sibling_is_denied_and_nothing_else"],
+    ),
+    (
+        # Kept at every level: the chain levels' and the descent's.
+        "3650 row 14: symlink entries kept",
+        A,
+        "            if name == skip or is_link:\n",
+        "            if name == skip:\n",
+        [A13 + ".test_symlink_entries_are_skipped_at_every_level"],
+        [
+            (
+                A,
+                "        for child, is_link, _is_dir in children:\n            if is_link:\n                continue\n",
+                "        for child, is_link, _is_dir in children:\n",
+            )
+        ],
+    ),
+    (
+        "3650 row 15: dot-named entries skipped",
+        A,
+        "            if name == skip or is_link:\n",
+        '            if name == skip or is_link or name.startswith("."):\n',
+        [A13 + ".test_every_chain_sibling_is_denied_and_nothing_else"],
+    ),
+    (
+        "3650 row 16: a collided rule dropped instead of descended",
+        A,
+        "            problem = self.descend(\n                path, [*components, name], is_dir=is_dir, nearest=nearest\n            )\n",
+        '            problem = ""\n',
+        [A13 + ".test_a_colliding_rule_descends_exactly_one_level"],
+    ),
+    (
+        "3650 row 17: a collided rule kept",
+        A,
+        "            if not self.collides([*components, name]):\n",
+        "            if True:\n",
+        [A13 + ".test_a_colliding_rule_descends_exactly_one_level"],
+    ),
+    (
+        "3650 row 18: descent recursive, not one level",
+        A,
+        "            if self.collides([*components, child]):\n                return (\n",
+        "            if self.collides([*components, child]):\n                problem = self.descend(\n                    _child(path, child), [*components, child], is_dir=_is_dir, nearest=nearest\n                )\n                if problem:\n                    return problem\n                continue\n            if False:\n                return (\n",
+        [A13 + ".test_a_second_level_collision_refuses"],
+    ),
+    (
+        "3650 row 19: a colliding file kept",
+        A,
+        "        if children is None:\n",
+        '        if children is None and not is_dir:\n            self.rules.append(path)\n            return ""\n        if children is None:\n',
+        [A13 + ".test_an_undescendable_collision_is_dropped_and_reported"],
+    ),
+    (
+        "3650 row 20: an uncovered collision not written to .diag",
+        A,
+        "    if uncovered:\n        with contextlib.suppress(OSError):\n",
+        "    if False:\n        with contextlib.suppress(OSError):\n",
+        [A2 + ".test_an_uncovered_collision_is_named_in_diag"],
+    ),
+    (
+        "3650 row 21: a chain level's listing error swallowed",
+        A,
+        "            entries = _scan(directory)\n        except OSError as error:\n            return (\n",
+        '            entries = _scan(directory)\n        except OSError as error:\n            return "" if error else (\n',
+        [A13 + ".test_an_unlistable_chain_level_refuses"],
+    ),
+    (
+        "3650 row 22: the resolved at-above-into check made a no-op",
+        A,
+        "        if (\n            resolved == real\n",
+        "        if False and (\n            resolved == real\n",
+        [A13 + ".test_a_rule_resolving_at_above_or_into_the_tree_refuses"],
+    ),
+    (
+        "3650 row 23: the budget check made a no-op",
+        A,
+        "    if size > _LOGGED_FORM_LIMIT:\n",
+        "    if False:\n",
+        [
+            A13 + ".test_the_budget_boundary",
+            A2 + ".test_a_deny_list_over_the_budget_refuses_before_the_probe",
+        ],
+    ),
+    (
+        "3650 row 24: the budget compared with >=",
+        A,
+        "    if size > _LOGGED_FORM_LIMIT:\n",
+        "    if size >= _LOGGED_FORM_LIMIT:\n",
+        [A13 + ".test_the_budget_boundary"],
+    ),
+    (
+        "3650 row 25: the control-character check made a no-op",
+        A,
+        "        if any(_breaks_a_line(character) for character in rule):\n",
+        "        if False:\n",
+        [A2 + ".test_a_rule_with_a_control_character_refuses_before_the_probe"],
+    ),
+    (
+        "3650 row 26: _PROTECTED_READS emptied",
+        A,
+        "_PROTECTED_READS: Final[tuple[str, ...]] = (\n",
+        "_PROTECTED_READS: Final[tuple[str, ...]] = () and (\n",
+        [A4 + ".test_the_cli_receives_the_computed_deny_list"],
+    ),
+    (
+        "3650 row 27: the probe given no read rules",
+        A,
+        '        args.agy_log + ".probe",\n        deny,\n    )\n',
+        '        args.agy_log + ".probe",\n        [rule for rule in deny if not rule.startswith("read_file(")],\n    )\n',
+        [A2B + ".test_the_probe_and_the_review_carry_one_computed_list"],
+    ),
+    (
+        "3650 row 28: the .vscode rename made a no-op",
+        H,
+        "    os.rename(os.path.join(tree, entry), os.path.join(tree, moved))\n",
+        "    pass\n",
+        [A7 + ".test_the_root_vscode_is_renamed_and_denied"],
+    ),
+    (
+        "3650 row 29: .vscode matched by exact spelling",
+        H,
+        "for entry in list(instruction_entries(tree, sorted(os.listdir(tree)), renamed_roots)):\n",
+        "for entry in [name for name in sorted(os.listdir(tree)) if name in renamed_roots]:\n",
+        [A7B + ".test_a_folded_root_vscode_is_renamed"],
+    ),
+    (
+        # The rename then raises onto the committed target, which the cell's no-Traceback assertion catches.
+        "3650 row 30: the .vscode rename's collision refusal made a no-op",
+        H,
+        "    if os.path.lexists(os.path.join(tree, moved)):\n",
+        "    if False:\n",
+        [A7 + ".test_a_protected_rename_collision_refuses_naming_the_target"],
+    ),
+    (
+        "3650 row 31: the protected-plan refusal made a no-op",
+        H,
+        'if unicodedata.normalize("NFD", first).casefold() in names:\n',
+        "if False:\n",
+        [A7 + ".test_a_plan_under_a_protected_root_name_refuses"],
+    ),
+    (
+        # The note's new sentences replaced by e8f47a7's closing ones: the line is then e8f47a7's byte for byte.
+        "3650 row 32: GUARD_NOTE given its e8f47a7 text",
+        H,
+        'A root .vscode directory, if the repository has one, was renamed the same way: read it as .vscode.unleashed-review. Root credential files (.env, .env.local, .env.development, .env.production, .env.staging, .netrc, .npmrc, .pypirc and .git-credentials) are withheld by design: do not read them. Your task is staged in the .unleashed-review directory at the root of this workspace. Cite every file by its workspace-relative path, never an absolute one. Do not delegate any part of this review to a sub-agent: a review that uses one is discarded. Read only files inside this workspace; a read of any other path, of the root .git directory or of a withheld file is refused by design, so do not retry it; a few such reads still end the review unfinished."\n',
+        'Do not delegate any part of this review to a sub-agent: a review that uses one is discarded. Do not open any file outside this workspace (skill files included): such a read is refused and ends the review unfinished."\n',
+        [A7D + ".test_the_guard_note_names_the_renames_and_the_staged_task"],
+    ),
+    (
+        "3650 row 33: a prefix of a computed form accepted",
+        A,
+        "        if found.group(2) != _PERMISSION_MODE or found.group(1) not in forms:\n",
+        "        if found.group(2) != _PERMISSION_MODE or not any(form.startswith(found.group(1)) for form in forms):\n",
+        [A2 + ".test_a_logged_line_cut_inside_the_deny_list_refuses"],
+    ),
+    (
+        "3650 row 34: a line starting with a computed form accepted",
+        A,
+        "        if found.group(2) != _PERMISSION_MODE or found.group(1) not in forms:\n",
+        "        if found.group(2) != _PERMISSION_MODE or not any(found.group(1).startswith(form) for form in forms):\n",
+        [A2 + ".test_a_logged_line_with_text_after_the_form_refuses"],
+    ),
+    (
+        # 2.8.38's refusal (e8f47a7), its two forms joined from the computed ones.
+        "3650 row 35: the posture refusal text back to 2.8.38's",
+        A,
+        "            return {}, _posture_refusal(found.group(1), found.group(2), deny)\n",
+        '            return {}, (\n                f"the session\'s permissions were {found.group(1)[:120]!r} / {found.group(2)[:40]!r}, not "\n                f"{_PERMISSION_MODE!r} with exactly {\' or \'.join(repr(form) for form in forms)} (no grants; every command and every write denied); "\n                "only measured forms are accepted, so a CLI update that changes this line refuses every round "\n                "until the new form is measured"\n            )\n',
+        [A2 + ".test_the_posture_refusal_names_the_computed_list"],
+    ),
+    (
+        "3650 row 36: read_file dropped from _DENY_PATTERN's kinds",
+        A,
+        "(?P<kind>command|unsandboxed|write_file|read_file) ",
+        "(?P<kind>command|unsandboxed|write_file) ",
+        [A2 + ".test_a_rule_refused_read_is_counted_and_named"],
+    ),
+    (
+        "3650 row 37: the quoted path required to equal the resolved",
+        A,
+        '            and by_rule.group("kind") == "read_file"\n',
+        '            and by_rule.group("kind") == "read_file"\n            and message.startswith(f\'permission check failed for read_file "{by_rule.group("resolved")}": \')\n',
+        [A2 + ".test_a_rule_refused_read_is_counted_and_named"],
+    ),
+    (
+        # With the test made true, the recording lines are guarded, so a read with no match records no `.group`.
+        "3650 row 38: any read_file ERROR counted refused",
+        A,
+        "        if (\n            by_rule is not None\n",
+        "        if True or (\n            by_rule is not None\n",
+        [A2 + ".test_a_failed_read_is_not_counted_refused"],
+        [
+            (
+                A,
+                '            self.refused_reads.append(by_rule.group("resolved") or given)\n            self.refused_resolved.append(by_rule.group("resolved"))\n',
+                '            self.refused_reads.append((by_rule.group("resolved") if by_rule else None) or given)\n            if by_rule is not None:\n                self.refused_resolved.append(by_rule.group("resolved"))\n',
+            )
+        ],
+    ),
+    (
+        "3650 row 39: the read refusal's kind not compared",
+        A,
+        '            and by_rule.group("kind") == "read_file"\n            and failure.get("type") == "TOOL_ERROR"\n',
+        '            and failure.get("type") == "TOOL_ERROR"\n',
+        [A2 + ".test_a_read_refusal_naming_another_kind_is_not_counted"],
+    ),
+    (
+        "3650 row 40: REFUSED READ lines not printed",
+        A,
+        "        for path in stream.refused_reads[:_REFUSED_READ_LINES]\n",
+        "        for path in stream.refused_reads[:0]\n",
+        [A2 + ".test_a_rule_refused_read_is_counted_and_named"],
+    ),
+    # --- COREDEV-3650 §3 item 6, new rows 41-81, named and re-expressed as rows 1-40 are. ---
+    (
+        "3650 row 41: the auto-denied clause omitted",
+        A,
+        '            f"its output is not a review; {_asked_reads(stream, workspace)}"\n',
+        '            "its output is not a review"\n',
+        [A2 + ".test_an_auto_denied_read_names_both_paths"],
+    ),
+    (
+        # The parenthesised path's pattern captures the quoted spelling instead. Declared darwin in NEEDS.
+        "3650 row 42: the resolved path taken from the quoted spelling",
+        A,
+        '){2}).*": user denied permission for read_file\\(\'\n    r"(?P<resolved>.*)\\)\\nDo not attempt to circumvent",\n',
+        '){2})(?P<resolved>.*)": user denied permission for read_file\\(\'\n    r".*\\)\\nDo not attempt to circumvent",\n',
+        [A2 + ".test_an_auto_denied_read_names_both_paths"],
+    ),
+    (
+        "3650 row 43: an output-less DONE read not recorded",
+        A,
+        "            else:\n                self.asked_reads.append((given, None, step))\n",
+        "            else:\n                pass\n",
+        [A2 + ".test_an_auto_denied_read_left_done_names_its_parameter"],
+    ),
+    (
+        "3650 row 44: the renderer's step 1 dropped",
+        A,
+        "    text = _normal(path)\n",
+        "    text = path\n",
+        [A2 + ".test_refused_read_paths_are_rendered_and_redacted"],
+    ),
+    (
+        "3650 row 45: HOME not compared",
+        A,
+        '    homes = [_normal(home), os.path.realpath(home)] if home.startswith("/") else []\n',
+        "    homes: list[str] = []\n",
+        [A2 + ".test_refused_read_paths_are_rendered_and_redacted"],
+    ),
+    (
+        "3650 row 46: USER and the home basename not redacted",
+        A,
+        '    tokens = _identity_tokens(os.environ.get("USER"), home)\n',
+        "    tokens: list[str] = []\n",
+        [A2 + ".test_refused_read_paths_are_rendered_and_redacted"],
+    ),
+    (
+        "3650 row 47: @ and email-shaped tokens not redacted",
+        A,
+        '        if "@" in part:\n',
+        "        if False:\n",
+        [A2 + ".test_refused_read_paths_are_rendered_and_redacted"],
+    ),
+    (
+        "3650 row 48: control characters not escaped",
+        A,
+        "        if not _breaks_a_line(character):\n",
+        "        if True:\n",
+        [A2 + ".test_a_refused_read_path_with_a_control_character_is_escaped"],
+    ),
+    (
+        "3650 row 49: the 160-character cut dropped",
+        A,
+        "    return _escape(_redact(text, tokens))[:_RENDER_CUT]\n",
+        "    return _escape(_redact(text, tokens))\n",
+        [A2 + ".test_a_long_refused_read_path_is_cut"],
+    ),
+    (
+        "3650 row 50: the twenty-line cap dropped",
+        A,
+        "        for path in stream.refused_reads[:_REFUSED_READ_LINES]\n",
+        "        for path in stream.refused_reads\n",
+        [A2 + ".test_refused_read_lines_stop_at_twenty_and_count_the_rest"],
+    ),
+    (
+        # The lines printed at the interpreter's exit, after whichever refusal `_fail` printed.
+        "3650 row 51: REFUSED READ lines after the refusal",
+        A,
+        "    _report_reads(deny, stream, workspace)\n",
+        '    __import__("atexit").register(_report_reads, deny, stream, workspace)\n',
+        [A2 + ".test_refused_read_lines_precede_a_later_refusal"],
+    ),
+    (
+        "3650 row 52: the READ DENIES line not printed",
+        A,
+        '    lines = [\n        f"GEMINI ARM READ DENIES {len(deny)} rules, {size} bytes, {room}% of the log line\'s room"\n    ]\n',
+        "    lines: list[str] = []\n",
+        [A2 + ".test_the_read_deny_size_is_reported"],
+    ),
+    (
+        "3650 row 53: --plan not passed",
+        H,
+        '\t\tPLAN_OPTION=(--plan "${PLAN_REL}")\n',
+        "\t\tPLAN_OPTION=()\n",
+        [
+            A6 + ".test_the_adapter_is_given_the_bound_plan_and_prompt",
+            A10 + ".test_a_round_whose_reviewer_never_read_the_plan_is_missing",
+        ],
+    ),
+    (
+        "3650 row 54: the plan-read check made a no-op",
+        A,
+        "    if (\n        args.plan is not None\n",
+        "    if False and (\n        args.plan is not None\n",
+        [
+            A2 + ".test_a_review_that_never_read_the_plan_refuses",
+            A10 + ".test_a_round_whose_reviewer_never_read_the_plan_is_missing",
+        ],
+    ),
+    (
+        # The inside test keeps `realpath`; the path recorded for the plan-read check is the read's own `Path`.
+        # Declared darwin in NEEDS.
+        "3650 row 55: the plan's Path compared without realpath",
+        A,
+        "            self.read_paths.append(real)\n",
+        "            self.read_paths.append(given)\n",
+        [A2 + ".test_a_review_that_read_the_plan_passes"],
+    ),
+    (
+        # Both kinds recorded for the plan-read check: an output-less `DONE` read's `Path` and a rule-refused one's.
+        "3650 row 56: a refused or output-less read of the plan counted",
+        A,
+        "            else:\n                self.asked_reads.append((given, None, step))\n",
+        "            else:\n                self.asked_reads.append((given, None, step))\n                if given is not None:\n                    self.read_paths.append(os.path.realpath(given))\n",
+        [A2 + ".test_a_refused_or_output_less_read_of_the_plan_does_not_count"],
+        [
+            (
+                A,
+                '            self.refused_resolved.append(by_rule.group("resolved"))\n            return True\n',
+                '            self.refused_resolved.append(by_rule.group("resolved"))\n            if given is not None:\n                self.read_paths.append(os.path.realpath(given))\n            return True\n',
+            )
+        ],
+    ),
+    (
+        "3650 row 57: the plan matched by its basename",
+        A,
+        "        and os.path.realpath(Path(workspace) / args.plan) not in stream.read_paths\n",
+        "        and os.path.basename(args.plan)\n        not in {os.path.basename(path) for path in stream.read_paths}\n",
+        [A2 + ".test_a_read_of_another_file_named_like_the_plan_does_not_count"],
+    ),
+    (
+        "3650 row 58: in-tree paths not shown workspace-relative",
+        A,
+        "    inside = _beneath(text, _normal(workspace)) if workspace else None\n",
+        "    inside = None\n",
+        [A2 + ".test_refused_read_paths_are_rendered_and_redacted"],
+    ),
+    (
+        # Without the marker the fixture never finds the default backend's scratch: the moment is never reached.
+        "3650 row 59: SCR/round not written",
+        H,
+        '\tif ! printf \'%s\\n\' "${OUT##*/}" >"${SCR}/round"; then\n',
+        "\tif false; then\n",
+        [
+            A10 + ".test_a_hard_kill_during_verification_publishes_nothing",
+            A10 + ".test_a_term_during_verification_publishes_nothing",
+        ],
+    ),
+    (
+        "3650 row 60: every protected name but .git renamed",
+        H,
+        'renamed_roots = {".vscode"}\n',
+        "renamed_roots = set(sys.argv[3].split())\n",
+        [A7 + ".test_root_credential_names_stay_denied_and_unrenamed"],
+    ),
+    (
+        "3650 row 61: the credential-variant refusal made a no-op",
+        H,
+        "    if entry not in withheld:\n",
+        "    if False:\n",
+        [A7B + ".test_a_root_credential_name_in_another_spelling_refuses"],
+    ),
+    (
+        # The rename pass walks the whole tree, as the instruction pass does, instead of listing the root.
+        "3650 row 62: the .vscode rename applied at every depth",
+        H,
+        "for entry in list(instruction_entries(tree, sorted(os.listdir(tree)), renamed_roots)):\n",
+        "for entry in [os.path.relpath(os.path.join(top, name), tree) for top, dirs, files in os.walk(tree) for name in instruction_entries(top, sorted(dirs + files), renamed_roots)]:\n",
+        [A7 + ".test_the_root_vscode_is_renamed_and_denied"],
+    ),
+    (
+        "3650 row 63: an unlistable colliding directory kept",
+        A,
+        "        except OSError:\n            children = None\n",
+        '        except OSError:\n            self.rules.append(path)\n            return ""\n',
+        [A13 + ".test_an_undescendable_collision_is_dropped_and_reported"],
+    ),
+    (
+        # The walk before the probe; the post-run walk (row 70) is left, so each subTest fails on the CLI having run.
+        "3650 row 64: the ancestor check made a no-op",
+        A,
+        "    problem = _ancestor_problem(workspace)\n    if problem:\n        return _fail(problem, 1)\n",
+        '    problem = ""\n    if problem:\n        return _fail(problem, 1)\n',
+        [A2 + ".test_a_reviewer_name_above_the_workspace_refuses_before_probe"],
+    ),
+    (
+        "3650 row 65: ancestor names compared without case folding",
+        A,
+        '            folded = unicodedata.normalize("NFD", name).casefold()\n',
+        '            folded = unicodedata.normalize("NFD", name)\n',
+        [A2 + ".test_a_reviewer_name_above_the_workspace_refuses_before_probe"],
+    ),
+    (
+        "3650 row 66: the ping run in the scratch, not in ping",
+        P,
+        '(cd "${SCRATCH}/ping" && python3',
+        '(cd "${SCRATCH}" && python3',
+        [A5 + ".test_the_ping_runs_from_a_private_scratch_under_the_real_tmp"],
+    ),
+    (
+        "3650 row 67: the in-tree refusal made a no-op",
+        A,
+        "    problem = _in_tree_problem(stream, workspace)\n",
+        '    problem = ""\n',
+        [A2 + ".test_a_rule_refused_read_of_an_existing_tree_file_refuses"],
+    ),
+    (
+        "3650 row 68: a colliding /Users or /Volumes descended",
+        A,
+        "        if len(components) == 1 and components[0] in _UNDESCENDED_ROOT_NAMES:\n",
+        "        if False:\n",
+        [A13 + ".test_a_second_level_collision_refuses"],
+    ),
+    (
+        "3650 row 69: identity-bearing chain rules kept",
+        A,
+        "            if nearest and _identity_bearing(name, self.user, self.home):\n",
+        "            if False:\n",
+        [A13 + ".test_a_sibling_name_carrying_an_identity_token_is_left_out"],
+    ),
+    (
+        # The walk after the run (`_fail(problem)`; the one before the probe exits 1).
+        "3650 row 70: the post-run ancestor walk dropped",
+        A,
+        "    problem = _ancestor_problem(workspace)\n    if problem:\n        return _fail(problem)\n",
+        "",
+        [A2 + ".test_a_name_appearing_above_the_workspace_mid_run_refuses"],
+    ),
+    # Rows 71-81 (cells 56 and 57): row 71 kills `empty` on the checkout failure at `/tree` replacing the shape
+    # refusal; rows 72, 74 and 75 on the foreign directory the cleanup removes; row 73 on the shape refusal replacing
+    # the `mktemp` line; rows 76-81 (and 71's and 74's `leaf`) on their subTest's directory removed and no shape refusal.
+    (
+        "3650 row 71: the run directory's whole shape check dropped, TREE_RUN set unchecked",
+        H,
+        '\tif ! [[ ${CANDIDATE%/*} == "${TMP_ROOT}" && ${CANDIDATE##*/} =~ ^unleashed-review\\.[A-Za-z0-9]{8}$ && -d ${CANDIDATE} && ! -L ${CANDIDATE} && -O ${CANDIDATE} ]] ||\n\t\t! MODE="$(find "${CANDIDATE}" -maxdepth 0 -perm 0700 -print)" || [[ ${MODE} != "${CANDIDATE}" ]] ||\n\t\t! FIRST="$(find "${CANDIDATE}" -mindepth 1 -print -quit)" || [[ -n ${FIRST} ]]; then\n',
+        "\tif false; then\n",
+        [A12 + ".test_a_failed_or_foreign_run_directory_refuses_and_is_kept"],
+    ),
+    (
+        "3650 row 72: TREE_RUN assigned before the shape check",
+        H,
+        '\tif ! [[ ${CANDIDATE%/*} == "${TMP_ROOT}" && ${CANDIDATE##*/} =~ ^unleashed-review',
+        '\tTREE_RUN="${CANDIDATE}"\n\tif ! [[ ${CANDIDATE%/*} == "${TMP_ROOT}" && ${CANDIDATE##*/} =~ ^unleashed-review',
+        [A12 + ".test_a_failed_or_foreign_run_directory_refuses_and_is_kept"],
+    ),
+    (
+        "3650 row 73: the run directory's mktemp failure made a no-op",
+        H,
+        '\tif ! CANDIDATE="$(mktemp -d "${TMP_ROOT}/unleashed-review.XXXXXXXX")"; then\n',
+        '\tCANDIDATE="$(mktemp -d "${TMP_ROOT}/unleashed-review.XXXXXXXX")"\n\tif false; then\n',
+        [A12 + ".test_a_failed_or_foreign_run_directory_refuses_and_is_kept"],
+    ),
+    (
+        "3650 row 74: the ping scratch's whole shape check dropped, SCRATCH set unchecked",
+        P,
+        'if ! [[ ${CANDIDATE%/*} == "${TMP_ROOT}" && ${CANDIDATE##*/} =~ ^unleashed-preflight\\.[A-Za-z0-9]{8}$ && -d ${CANDIDATE} && ! -L ${CANDIDATE} && -O ${CANDIDATE} ]] ||\n\t! MODE="$(find "${CANDIDATE}" -maxdepth 0 -perm 0700 -print)" || [[ ${MODE} != "${CANDIDATE}" ]] ||\n\t! FIRST="$(find "${CANDIDATE}" -mindepth 1 -print -quit)" || [[ -n ${FIRST} ]]; then\n',
+        "if false; then\n",
+        [A5 + ".test_a_foreign_ping_scratch_refuses_and_is_kept"],
+    ),
+    (
+        "3650 row 75: SCRATCH assigned before the shape check",
+        P,
+        'if ! [[ ${CANDIDATE%/*} == "${TMP_ROOT}" && ${CANDIDATE##*/} =~ ^unleashed-preflight',
+        'SCRATCH="${CANDIDATE}"\nif ! [[ ${CANDIDATE%/*} == "${TMP_ROOT}" && ${CANDIDATE##*/} =~ ^unleashed-preflight',
+        [A5 + ".test_a_foreign_ping_scratch_refuses_and_is_kept"],
+    ),
+    (
+        "3650 row 76: the run directory's parent anchor dropped",
+        H,
+        '[[ ${CANDIDATE%/*} == "${TMP_ROOT}" && ${CANDIDATE##*/} =~ ^unleashed-review',
+        "[[ ${CANDIDATE##*/} =~ ^unleashed-review",
+        [A12 + ".test_a_failed_or_foreign_run_directory_refuses_and_is_kept"],
+    ),
+    (
+        "3650 row 77: the leaf anchor loosened to unleashed-review.*",
+        H,
+        "${CANDIDATE##*/} =~ ^unleashed-review\\.[A-Za-z0-9]{8}$ &&",
+        "${CANDIDATE##*/} == unleashed-review.* &&",
+        [A12 + ".test_a_failed_or_foreign_run_directory_refuses_and_is_kept"],
+    ),
+    (
+        "3650 row 78: the run directory's emptiness test dropped",
+        H,
+        ' ||\n\t\t! FIRST="$(find "${CANDIDATE}" -mindepth 1 -print -quit)" || [[ -n ${FIRST} ]]; then\n',
+        "; then\n",
+        [A12 + ".test_a_failed_or_foreign_run_directory_refuses_and_is_kept"],
+    ),
+    (
+        "3650 row 79: the ping scratch's parent anchor dropped",
+        P,
+        '[[ ${CANDIDATE%/*} == "${TMP_ROOT}" && ${CANDIDATE##*/} =~ ^unleashed-preflight',
+        "[[ ${CANDIDATE##*/} =~ ^unleashed-preflight",
+        [A5 + ".test_a_foreign_ping_scratch_refuses_and_is_kept"],
+    ),
+    (
+        "3650 row 80: the ping leaf anchor loosened to a prefix glob",
+        P,
+        "${CANDIDATE##*/} =~ ^unleashed-preflight\\.[A-Za-z0-9]{8}$ &&",
+        "${CANDIDATE##*/} == unleashed-preflight.* &&",
+        [A5 + ".test_a_foreign_ping_scratch_refuses_and_is_kept"],
+    ),
+    (
+        "3650 row 81: the ping scratch's emptiness test dropped",
+        P,
+        ' ||\n\t! FIRST="$(find "${CANDIDATE}" -mindepth 1 -print -quit)" || [[ -n ${FIRST} ]]; then\n',
+        "; then\n",
+        [A5 + ".test_a_foreign_ping_scratch_refuses_and_is_kept"],
+    ),
+    # --- COREDEV-3650 §3 item 6, new rows 82-122, named and re-expressed as rows 1-81 are. ---
+    (
+        "3650 row 82: the probe-to-review hooks comparison dropped",
+        A,
+        '    if facts["hook_pairs"] != probe_facts["hook_pairs"]:\n',
+        "    if False:\n",
+        [A2B + ".test_a_hooks_file_appearing_after_the_probe_refuses"],
+    ),
+    (
+        # The removal together with the absence test that reads its result (row 98 drops that test alone), so the copy
+        # keeps `.git/logs` and the round goes on: the reviewer reads `logs/HEAD`.
+        "3650 row 83: the .git/logs removal dropped",
+        H,
+        '\tif ! rm -rf -- "${TREE}/.git/logs" || [[ -e ${TREE}/.git/logs || -L ${TREE}/.git/logs ]]; then\n',
+        "\tif false; then\n",
+        [A12 + ".test_the_copy_holds_no_git_logs"],
+    ),
+    (
+        "3650 row 84: hooks.json dropped from _ANCESTOR_NAMES",
+        A,
+        '        "hooks.json",\n',
+        "",
+        [A2 + ".test_a_reviewer_name_above_the_workspace_refuses_before_probe"],
+    ),
+    # Rows 85-88, 102, 103 and 113 (cells 56 and 57): rows 85-88 kill on their subTest's directory removed and no shape
+    # refusal; rows 102 and 103 on a template `mktemp` call and its line replacing `TMP_ROOT`'s; row 113 on the
+    # checkout failure and the file removed.
+    (
+        "3650 row 85: the run directory's mode test dropped",
+        H,
+        '\t\t! MODE="$(find "${CANDIDATE}" -maxdepth 0 -perm 0700 -print)" || [[ ${MODE} != "${CANDIDATE}" ]] ||\n',
+        "",
+        [A12 + ".test_a_failed_or_foreign_run_directory_refuses_and_is_kept"],
+    ),
+    (
+        # `[[ -n $(…) ]]` keeps the emptiness test and ignores the `find`'s status.
+        "3650 row 86: the run directory's emptiness find status ignored",
+        H,
+        '\t\t! FIRST="$(find "${CANDIDATE}" -mindepth 1 -print -quit)" || [[ -n ${FIRST} ]]; then\n',
+        '\t\t[[ -n $(find "${CANDIDATE}" -mindepth 1 -print -quit) ]]; then\n',
+        [A12 + ".test_a_failed_or_foreign_run_directory_refuses_and_is_kept"],
+    ),
+    (
+        "3650 row 87: the ping scratch's mode test dropped",
+        P,
+        '\t! MODE="$(find "${CANDIDATE}" -maxdepth 0 -perm 0700 -print)" || [[ ${MODE} != "${CANDIDATE}" ]] ||\n',
+        "",
+        [A5 + ".test_a_foreign_ping_scratch_refuses_and_is_kept"],
+    ),
+    (
+        "3650 row 88: the ping scratch's emptiness find status ignored",
+        P,
+        '\t! FIRST="$(find "${CANDIDATE}" -mindepth 1 -print -quit)" || [[ -n ${FIRST} ]]; then\n',
+        '\t[[ -n $(find "${CANDIDATE}" -mindepth 1 -print -quit) ]]; then\n',
+        [A5 + ".test_a_foreign_ping_scratch_refuses_and_is_kept"],
+    ),
+    (
+        # An unset `USER` and a `HOME` normalising to `/` each give an empty token, which every name holds.
+        "3650 row 89: empty identity tokens not skipped",
+        A,
+        '    tokens = [user] if user else []\n    if home and home.startswith("/"):\n        normal = _normal(home)\n        if normal != "/":\n',
+        '    tokens = [user or ""]\n    if home and home.startswith("/"):\n        normal = _normal(home)\n        if True:\n',
+        [A13 + ".test_a_sibling_name_carrying_an_identity_token_is_left_out"],
+    ),
+    (
+        # Renderer step 1 (row 121 is the in-tree check's own).
+        "3650 row 90: leading slashes not collapsed",
+        A,
+        "    text = _normal(path)\n",
+        "    text = os.path.normpath(path)\n",
+        [A2 + ".test_refused_read_paths_are_rendered_and_redacted"],
+    ),
+    (
+        # Killed by cell 55's subTest with `USER` `user` beside the synthetic `Users` (the cell labels it `root`).
+        "3650 row 91: identity tested on rules above the two nearest levels",
+        A,
+        "            nearest=index >= len(parts) - _IDENTITY_LEVELS,\n",
+        "            nearest=True,\n",
+        [A13 + ".test_a_sibling_name_carrying_an_identity_token_is_left_out"],
+    ),
+    (
+        "3650 row 92: step 2's base tested as a bare string prefix",
+        A,
+        '    if path.startswith(base + "/"):\n        return path[len(base) + 1 :]\n',
+        '    if path.startswith(base):\n        return path[len(base) :].lstrip("/")\n',
+        [A2 + ".test_refused_read_paths_are_rendered_and_redacted"],
+    ),
+    (
+        # Declared darwin in NEEDS: its subTest skips where the synthetic root's volume is case-sensitive.
+        "3650 row 93: collisions tested with lexists",
+        A,
+        "        current = self.real\n        for component in components:\n",
+        '        return os.path.lexists("/".join([self.real, *components]))\n        current = self.real\n        for component in components:\n',
+        [A13 + ".test_a_colliding_rule_descends_exactly_one_level"],
+    ),
+    (
+        # The walk after the run only (the one before the probe keeps its refusal): an ancestor it cannot list is
+        # passed over and the walk goes on.
+        "3650 row 94: the post-run ancestor listing error swallowed",
+        A,
+        "    problem = _ancestor_problem(workspace)\n    if problem:\n        return _fail(problem)\n",
+        "    problem = _ancestor_problem(workspace, swallow=True)\n    if problem:\n        return _fail(problem)\n",
+        [A2 + ".test_a_name_appearing_above_the_workspace_mid_run_refuses"],
+        [
+            (
+                A,
+                "def _ancestor_problem(real: str) -> str:\n",
+                "def _ancestor_problem(real: str, swallow: bool = False) -> str:\n",
+            ),
+            (
+                A,
+                '        except OSError as error:\n            return (\n                f"unlistable chain level {_render(current, real)} above the workspace "\n',
+                '        except OSError as error:\n            if swallow:\n                continue\n            return (\n                f"unlistable chain level {_render(current, real)} above the workspace "\n',
+            ),
+        ],
+    ),
+    (
+        # Only lines of the measured shape are read; any other line of the family is passed over.
+        "3650 row 95: hooks lines not keyed as a family",
+        A,
+        "        if not _HOOKS_FAMILY.match(message):\n            continue\n        hooked = _HOOKS_SHAPE.fullmatch(message)\n        if hooked is None:\n",
+        "        hooked = _HOOKS_SHAPE.fullmatch(message)\n        if hooked is None:\n            continue\n        if hooked is None:\n",
+        [A2B + ".test_a_hooks_file_appearing_after_the_probe_refuses"],
+    ),
+    (
+        # At the event, after the run (the unjudged reads, a missing `Path` included) and in the post-stop scan.
+        "3650 row 96: the Outside check made a no-op",
+        A,
+        "        if _inside(real, self.workspace):\n            self.read_paths.append(real)\n",
+        "        if True:\n            self.read_paths.append(real)\n",
+        [A2 + ".test_a_completed_read_outside_the_workspace_refuses"],
+        [
+            (
+                A,
+                "    problem = _unjudged_problem(stream, workspace)\n",
+                '    problem = ""\n',
+            ),
+            (
+                A,
+                "                if not _inside(real, self.workspace):\n                    self.outside_reads.append(real)\n",
+                "                if False:\n                    self.outside_reads.append(real)\n",
+            ),
+        ],
+    ),
+    (
+        # The read's own `Path` compared, at the event, after the run and in the post-stop scan.
+        "3650 row 97: the Outside check compared without realpath",
+        A,
+        "        if _inside(real, self.workspace):\n",
+        "        if _inside(given, self.workspace):\n",
+        [A2 + ".test_a_completed_read_outside_the_workspace_refuses"],
+        [
+            (
+                A,
+                "        if not _inside(real, workspace):\n",
+                "        if not _inside(given, workspace):\n",
+            ),
+            (
+                A,
+                "                if not _inside(real, self.workspace):\n",
+                "                if not _inside(given, self.workspace):\n",
+            ),
+        ],
+    ),
+    (
+        "3650 row 98: the .git/logs absence check made a no-op",
+        H,
+        '\tif ! rm -rf -- "${TREE}/.git/logs" || [[ -e ${TREE}/.git/logs || -L ${TREE}/.git/logs ]]; then\n',
+        '\tif ! rm -rf -- "${TREE}/.git/logs"; then\n',
+        [A12 + ".test_the_copy_holds_no_git_logs"],
+    ),
+    (
+        "3650 row 99: an output-less DONE read skipped by the Outside check",
+        A,
+        "                self.asked_reads.append((given, None, step))\n            self.unjudged.append(given)\n",
+        "                self.asked_reads.append((given, None, step))\n                return True\n            self.unjudged.append(given)\n",
+        [A2 + ".test_a_completed_read_outside_the_workspace_refuses"],
+    ),
+    (
+        "3650 row 100: the Outside check applied to DONE reads only",
+        A,
+        '            if state != "ACTIVE":\n                self.unjudged.append(given)\n',
+        "            if False:\n                self.unjudged.append(given)\n",
+        [A2 + ".test_a_completed_read_outside_the_workspace_refuses"],
+    ),
+    (
+        # D4's capture (the Outside check only ever sees what D4 kept): `realpath` then resolves `""` and `src/x`
+        # against the adapter's working directory, the workspace, so they pass.
+        "3650 row 101: the usable-Path test accepting a non-absolute Path at capture",
+        A,
+        '        and value\n        and "\\0" not in value\n        and Path(value).is_absolute()\n',
+        '        and "\\0" not in value\n',
+        [A2 + ".test_a_completed_read_outside_the_workspace_refuses"],
+    ),
+    (
+        "3650 row 102: the run directory's TMP_ROOT failure made a no-op",
+        H,
+        "\tif ! TMP_ROOT=\"$(CDPATH='' cd -P /tmp && pwd -P)\" || [[ ${TMP_ROOT} != /* ]]; then\n",
+        "\tTMP_ROOT=\"$(CDPATH='' cd -P /tmp && pwd -P)\"\n\tif false; then\n",
+        [A12 + ".test_a_failed_or_foreign_run_directory_refuses_and_is_kept"],
+    ),
+    (
+        "3650 row 103: the ping scratch's TMP_ROOT failure made a no-op",
+        P,
+        "if ! TMP_ROOT=\"$(CDPATH='' cd -P /tmp && pwd -P)\" || [[ ${TMP_ROOT} != /* ]]; then\n",
+        "TMP_ROOT=\"$(CDPATH='' cd -P /tmp && pwd -P)\"\nif false; then\n",
+        [A5 + ".test_a_foreign_ping_scratch_refuses_and_is_kept"],
+    ),
+    (
+        "3650 row 104: the inside-checkout refusal made a no-op",
+        H,
+        '\tif _re_under "${TREE_RUN}" "${REPO}"; then\n',
+        "\tif false; then\n",
+        [A12 + ".test_a_failed_or_foreign_run_directory_refuses_and_is_kept"],
+    ),
+    (
+        # The walk before the probe lists the nearest ancestor alone; the walk after the run is whole, so the row kills
+        # on the stub having run (that walk then refuses, exit 4, not 1).
+        "3650 row 105: the pre-probe ancestor walk stopping after the nearest ancestor",
+        A,
+        "    problem = _ancestor_problem(workspace)\n    if problem:\n        return _fail(problem, 1)\n",
+        "    problem = _ancestor_problem(workspace, nearest_only=True)\n    if problem:\n        return _fail(problem, 1)\n",
+        [A2 + ".test_a_reviewer_name_above_the_workspace_refuses_before_probe"],
+        [
+            (
+                A,
+                "def _ancestor_problem(real: str) -> str:\n",
+                "def _ancestor_problem(real: str, nearest_only: bool = False) -> str:\n",
+            ),
+            (
+                A,
+                '    while current != "/":\n',
+                '    while current != "/" and not (nearest_only and current != real):\n',
+            ),
+        ],
+    ),
+    (
+        # The walk after the run lists the nearest ancestor alone; the walk before the probe is whole.
+        "3650 row 106: the post-run ancestor walk stopping after the nearest ancestor",
+        A,
+        "    problem = _ancestor_problem(workspace)\n    if problem:\n        return _fail(problem)\n",
+        "    problem = _ancestor_problem(workspace, nearest_only=True)\n    if problem:\n        return _fail(problem)\n",
+        [A2 + ".test_a_name_appearing_above_the_workspace_mid_run_refuses"],
+        [
+            (
+                A,
+                "def _ancestor_problem(real: str) -> str:\n",
+                "def _ancestor_problem(real: str, nearest_only: bool = False) -> str:\n",
+            ),
+            (
+                A,
+                '    while current != "/":\n',
+                '    while current != "/" and not (nearest_only and current != real):\n',
+            ),
+        ],
+    ),
+    (
+        "3650 row 107: renderer step 3 applied to the whole posture echo",
+        A,
+        "    echo = _escape(logged[:kept] + _redact(logged[kept:120], tokens))[:_RENDER_CUT]\n",
+        "    echo = _escape(_redact(logged[:120], tokens))[:_RENDER_CUT]\n",
+        [A2 + ".test_the_posture_refusal_names_the_computed_list"],
+    ),
+    (
+        "3650 row 108: the protected-plan check comparing the exact spelling",
+        H,
+        'if unicodedata.normalize("NFD", first).casefold() in names:\n',
+        "if first in names:\n",
+        [A7 + ".test_a_plan_under_a_protected_root_name_refuses"],
+    ),
+    (
+        # The pattern's case and the full case folding's fallback both made case-sensitive.
+        "3650 row 109: identity tokens redacted case-sensitively",
+        A,
+        "            re.IGNORECASE,\n",
+        "            0,\n",
+        [A2 + ".test_refused_read_paths_are_rendered_and_redacted"],
+        [
+            (
+                A,
+                '        unicodedata.normalize("NFC", token).casefold() for token in tokens if token\n',
+                '        unicodedata.normalize("NFC", token) for token in tokens if token\n',
+            ),
+            (
+                A,
+                '        rest = unicodedata.normalize("NFC", replaced.replace(_REDACTED, "/")).casefold()\n',
+                '        rest = unicodedata.normalize("NFC", replaced.replace(_REDACTED, "/"))\n',
+            ),
+        ],
+    ),
+    (
+        "3650 row 110: the Outside check run after the plan-read check",
+        A,
+        (
+            "    problem = _unjudged_problem(stream, workspace)\n    if problem:\n        return _fail(problem)\n"
+            "    if (\n        args.plan is not None\n"
+            "        and os.path.realpath(Path(workspace) / args.plan) not in stream.read_paths\n    ):\n"
+            "        return _fail(\n"
+            '            f"the reviewer never completed a read of the bound plan {_render(args.plan)}; a verdict on it rests on "\n'
+            '            "nothing read"\n        )\n'
+        ),
+        (
+            "    if (\n        args.plan is not None\n"
+            "        and os.path.realpath(Path(workspace) / args.plan) not in stream.read_paths\n    ):\n"
+            "        return _fail(\n"
+            '            f"the reviewer never completed a read of the bound plan {_render(args.plan)}; a verdict on it rests on "\n'
+            '            "nothing read"\n        )\n'
+            "    problem = _unjudged_problem(stream, workspace)\n    if problem:\n        return _fail(problem)\n"
+        ),
+        [A2 + ".test_a_completed_read_outside_the_workspace_refuses"],
+    ),
+    (
+        # Left to the post-run check (an inside read is still recorded for the plan-read check): the row kills on the
+        # `denied_actions` reason replacing the Outside one.
+        "3650 row 111: the read branch's Outside stop dropped",
+        A,
+        "                    return self._completed(given)\n",
+        (
+            "                    if _inside(os.path.realpath(given), self.workspace):\n"
+            "                        self.read_paths.append(os.path.realpath(given))\n"
+        ),
+        [A2 + ".test_a_completed_read_outside_the_workspace_refuses"],
+    ),
+    (
+        "3650 row 112: COMPLETED OUTSIDE READ lines not printed",
+        A,
+        "        for path in stream.outside_reads\n",
+        "        for path in stream.outside_reads[:0]\n",
+        [A2 + ".test_a_completed_read_outside_the_workspace_refuses"],
+    ),
+    (
+        "3650 row 113: the run directory's -d test dropped",
+        H,
+        "^unleashed-review\\.[A-Za-z0-9]{8}$ && -d ${CANDIDATE} && ",
+        "^unleashed-review\\.[A-Za-z0-9]{8}$ && ",
+        [A12 + ".test_a_failed_or_foreign_run_directory_refuses_and_is_kept"],
+    ),
+    (
+        "3650 row 114: the hooks-line echo not rendered",
+        A,
+        "unrecognised hooks line '{_echo(message)}'",
+        "unrecognised hooks line '{message}'",
+        [A2B + ".test_a_hooks_file_appearing_after_the_probe_refuses"],
+    ),
+    (
+        # No line after the stop parsed: the row kills on the second path's line missing.
+        "3650 row 115: the post-stop scan dropped",
+        A,
+        "        self._scan_after_stop(descriptor, left, total)\n",
+        "",
+        [A2 + ".test_a_completed_read_outside_the_workspace_refuses"],
+    ),
+    (
+        "3650 row 116: the post-stop scan not naming a denied tool's unrefused or unended step",
+        A,
+        "            if not _refused_by_rule(name, state, info):\n",
+        "            if False:\n",
+        [A2 + ".test_a_completed_read_outside_the_workspace_refuses"],
+        [(A, "        self.unrefused.extend(\n", "        list(\n")],
+    ),
+    (
+        # The rule's whole path tested at a chain level, and a descended child's.
+        "3650 row 117: identity tested on the whole rule path",
+        A,
+        "            if nearest and _identity_bearing(name, self.user, self.home):\n",
+        "            if nearest and _identity_bearing(path, self.user, self.home):\n",
+        [A13 + ".test_a_sibling_name_carrying_an_identity_token_is_left_out"],
+        [
+            (
+                A,
+                '                f"{components[-1]}/{child}", self.user, self.home\n',
+                "                _child(path, child), self.user, self.home\n",
+            )
+        ],
+    ),
+    (
+        "3650 row 118: an identity-bearing collision descended, its children tested by basename alone",
+        A,
+        "            if nearest and _identity_bearing(name, self.user, self.home):\n",
+        (
+            "            if (\n                nearest\n                and _identity_bearing(name, self.user, self.home)\n"
+            "                and not self.collides([*components, name])\n            ):\n"
+        ),
+        [A13 + ".test_a_sibling_name_carrying_an_identity_token_is_left_out"],
+        [
+            (
+                A,
+                '                f"{components[-1]}/{child}", self.user, self.home\n',
+                "                child, self.user, self.home\n",
+            )
+        ],
+    ),
+    (
+        "3650 row 119: HOME's basename and ~ base taken unnormalised",
+        A,
+        "        normal = _normal(home)\n",
+        "        normal = home\n",
+        [
+            A13 + ".test_a_sibling_name_carrying_an_identity_token_is_left_out",
+            A2 + ".test_refused_read_paths_are_rendered_and_redacted",
+        ],
+        [
+            (
+                A,
+                '    homes = [_normal(home), os.path.realpath(home)] if home.startswith("/") else []\n',
+                '    homes = [home, os.path.realpath(home)] if home.startswith("/") else []\n',
+            )
+        ],
+    ),
+    (
+        "3650 row 120: the first difference measured against form A alone",
+        A,
+        "    closer = max(range(len(forms)), key=lambda which: (shared[which], which))\n",
+        "    closer = 0\n",
+        [A2 + ".test_the_posture_refusal_names_the_computed_list"],
+    ),
+    (
+        "3650 row 121: the in-tree check's leading slashes not collapsed",
+        A,
+        "        path = _normal(resolved)\n",
+        "        path = os.path.normpath(resolved)\n",
+        [A2 + ".test_a_rule_refused_read_of_an_existing_tree_file_refuses"],
+    ),
+    (
+        "3650 row 122: the empty-workspace guard dropped",
+        A,
+        '    return bool(ws) and (p == ws or p.startswith(ws + "/"))\n',
+        '    return p == ws or p.startswith(ws + "/")\n',
+        [A2 + ".test_a_completed_read_outside_the_workspace_refuses"],
+    ),
+    # --- COREDEV-3650 revision 4, new rows 123-130: how the resolved path is read from an asked read's message (H4). ---
+    (
+        # The closing the first fixture invented; no CLI message has it.
+        "3650 row 123: a full stop wanted after an asked read's path",
+        A,
+        '    r"(?P<resolved>.*)\\)\\nDo not attempt to circumvent",\n',
+        '    r"(?P<resolved>.*)\\)\\. Do not attempt to circumvent",\n',
+        [
+            A2 + ".test_an_auto_denied_read_as_the_cli_words_it_names_both_paths",
+            A2 + ".test_an_auto_denied_reads_path_is_read_whole_or_not_at_all",
+        ],
+    ),
+    (
+        "3650 row 124: an asked read's opening not required",
+        A,
+        "    r'\\Apermission check failed for read_file \"(?!(?:.*\": user denied permission for read_file\\(){2})'\n",
+        "    r'(?!(?:.*\": user denied permission for read_file\\(){2})'\n",
+        [
+            A2 + ".test_an_auto_denied_reads_path_is_read_whole_or_not_at_all",
+            A2 + ".test_an_auto_denied_read_not_understood_still_refuses",
+        ],
+    ),
+    (
+        "3650 row 125: the text between an asked read's paths allowed twice",
+        A,
+        "    r'\\Apermission check failed for read_file \"(?!(?:.*\": user denied permission for read_file\\(){2})'\n",
+        "    r'\\Apermission check failed for read_file \"'\n",
+        [
+            A2 + ".test_an_auto_denied_reads_path_is_read_whole_or_not_at_all",
+            A2 + ".test_an_auto_denied_read_not_understood_still_refuses",
+        ],
+    ),
+    (
+        # Greedy: right for a whole message, wrong for one cut inside a path that holds the closing.
+        "3650 row 126: an asked read's closing allowed twice, the last taken",
+        A,
+        "    r'(?!(?:.*\\)\\nDo not attempt to circumvent){2}).*\": user denied permission for read_file\\('\n",
+        "    r'.*\": user denied permission for read_file\\('\n",
+        [A2 + ".test_an_auto_denied_reads_path_is_read_whole_or_not_at_all"],
+    ),
+    (
+        # Lazy: wrong for every path that holds the closing.
+        "3650 row 127: an asked read's closing allowed twice, the first taken",
+        A,
+        '(?!(?:.*\\)\\nDo not attempt to circumvent){2}).*": user denied permission for read_file\\(\'\n    r"(?P<resolved>.*)',
+        '.*": user denied permission for read_file\\(\'\n    r"(?P<resolved>.*?)',
+        [A2 + ".test_an_auto_denied_reads_path_is_read_whole_or_not_at_all"],
+    ),
+    (
+        "3650 row 128: an asked read's closing without the advice's first words",
+        A,
+        '    r"(?P<resolved>.*)\\)\\nDo not attempt to circumvent",\n',
+        '    r"(?P<resolved>.*)\\)(?=\\n|\\.\\s|\\.?\\Z)",\n',
+        [A2 + ".test_an_auto_denied_reads_path_is_read_whole_or_not_at_all"],
+    ),
+    (
+        # Row 42 through paths that are only text, so it runs on every platform.
+        "3650 row 129: the quoted spelling taken, on every platform",
+        A,
+        '){2}).*": user denied permission for read_file\\(\'\n    r"(?P<resolved>.*)\\)\\nDo not attempt to circumvent",\n',
+        '){2})(?P<resolved>.*)": user denied permission for read_file\\(\'\n    r".*\\)\\nDo not attempt to circumvent",\n',
+        [A2 + ".test_an_auto_denied_read_as_the_cli_words_it_names_both_paths"],
+    ),
+    (
+        "3650 row 130: an asked read whose path is not understood is dropped",
+        A,
+        "            asked = _ASKED_READ.search(message)\n",
+        "            asked = _ASKED_READ.search(message)\n            if asked is None:\n                return True\n",
+        [A2 + ".test_an_auto_denied_read_not_understood_still_refuses"],
+    ),
 ]
 
 # ROWS SOME PLATFORMS CANNOT KILL (PR #127 review): where a row's code never runs its cells pass, and it would read as a
@@ -2437,6 +3642,16 @@ NEEDS: dict[str, str] = {
             "fallback kqueue waits for the wrong event",
             "fallback kqueue ignores the timeout",
             "case fold runs a bare tr",
+            # COREDEV-3650 §3 item 6: equivalent where `$TMPDIR`'s physical path is `realpath("/tmp")` (the
+            # fixtures' `TMPDIR` is `tempfile.gettempdir()`, `/tmp` on Linux).
+            "3650 row 10: the ping's TMP_ROOT set to TMPDIR's physical path",
+            # Rows 42 and 55: equivalent where `realpath("/tmp")` is `/tmp` (cell 36's two spellings then coincide;
+            # cell 46's `/tmp` subTest skips while its cell runs, so the baseline would not report the row NOT RUN).
+            "3650 row 42: the resolved path taken from the quoted spelling",
+            "3650 row 55: the plan's Path compared without realpath",
+            # Row 93: its subTest (lowercase `users/x` and `library/y`) skips where the synthetic root's volume is
+            # case-sensitive while its cell runs, so the baseline would not report the row NOT RUN.
+            "3650 row 93: collisions tested with lexists",
         ),
         "darwin",
     ),
@@ -2470,7 +3685,11 @@ def _cells(cells: list[str], root: Path) -> subprocess.CompletedProcess:
 
 def _run_one(root: Path, mutant: tuple) -> bool:
     """Apply one mutant (its edit and any further edits it carries), run its cells, restore every file it touched
-    byte-for-byte. True when the mutant was killed."""
+    byte-for-byte. True when the mutant was killed.
+
+    A cell whose output carries `ENVIRONMENT:` (COREDEV-3650 §3 item 5's shared check) failed on a refusal another
+    process's entry at a shared level can cause, which says nothing about the mutant: the row is scored broken and
+    printed `ENVIRONMENT`, never `RED (killed)`."""
     name, path, old, new, cells = mutant[:5]
     edits = [(path, old, new), *(mutant[5] if len(mutant) > 5 else ())]
     originals: dict[str, str] = {}
@@ -2498,6 +3717,12 @@ def _run_one(root: Path, mutant: tuple) -> bool:
             (root / edit_path).write_text(original, encoding="utf-8")
             if _digest(root / edit_path) != digests[edit_path]:
                 raise SystemExit(f"{edit_path} was NOT restored byte-for-byte")
+    if "ENVIRONMENT:" in result.stdout + result.stderr:
+        print(
+            f"{'ENVIRONMENT':18} {name}: a cell refused for a reason this machine's shared levels can cause; "
+            "not scored"
+        )
+        return False
     killed = result.returncode != 0
     print(f"{'RED (killed)' if killed else 'GREEN — SURVIVED':18} {name}")
     return killed
