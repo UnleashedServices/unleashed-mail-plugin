@@ -1,6 +1,6 @@
 # COREDEV-3806 — The Gemini arm keeps a round whose connection broke and that the CLI retried
 
-**Status:** Planning (revision 4, before gate round 1)
+**Status:** Planning (revision 5, after gate round 1)
 **Created:** 2026-12-26
 **Last Updated:** 2026-12-26
 **Tickets:** COREDEV-3806 (Bug; parent Epic COREDEV-2485; Relates COREDEV-3650) and COREDEV-3816 (Bug, test-only; same
@@ -121,7 +121,7 @@ put a text or a code into this step under a new key is then seen, not guessed at
 
 `_NAMELESS_STEPS` stays as it is. The new type has its own branch in `_event`, before the tool-name and delegate checks.
 
-The settings probe is unchanged: it refuses any step at all (`:353-356`). For this type that line is from now on the
+The settings probe is unchanged: it refuses any step at all (`:354-357`). For this type that line is from now on the
 only guard, so it gets its own cell.
 
 #### 2.2 The cause, from the log, after the run
@@ -144,8 +144,8 @@ round goes on only if
 A refusal gives the first of these that applies: a message of another shape or cause (1, 3), the number (2), a wording
 of condition 4. A stop that the log names is then never reported as a wrong number.
 
-An accepted reason, matched whole (`re.fullmatch`). A name in angle brackets stands for its line as one group, and no
-part takes free text:
+An accepted reason, matched whole (`re.fullmatch`), and the number and the duration of condition 1. A name in angle
+brackets stands for its line as one group, and no part takes free text:
 
 ```text
 reason    (?:request failed|stream reading error): (?:Post "https://[^"\\\s]+": )?<cause>
@@ -161,7 +161,8 @@ system    broken pipe|can't assign requested address|connection refused|connecti
           operation timed out|socket is not connected|software caused connection abort
 lookup    lookup \S+(?: on <address>)?: (?:no such host|i/o timeout|(?:dial|read|write) udp <pair>: <net>)
 pair      (?:<address>->)?<address>
-address   [^\s>]+:\d+
+address   (?:\d{1,3}(?:\.\d{1,3}){3}|\[[0-9A-Fa-f:.]+(?:%[^\s\]>]+)?\]):\d+
+n         [1-9]\d*
 duration  (?:\d+h)?(?:\d+m)?\d+(?:\.\d+)?(?:ns|µs|ms|s)
 ```
 
@@ -188,8 +189,10 @@ condition 1 was not cut, and nothing is joined to it.
 
 #### 2.3 The answer, from the stream
 
-`_Stream` keeps, for each `agent_response` step, its pieces (`text_delta`) and its states, and it notes when an event of
-any other step follows. Steps are told apart by `str(step_index)`, as the pending set does (`:1550`). A step has text
+`_Stream` keeps, for each `agent_response` step, its pieces (`text_delta`) and its states, and it notes when a step
+event follows that is not its own: one with another type, or one whose `step_index` is not the same whole number. A
+whole number is an integer from 0 up; a boolean, a negative number and a number written as a string are not. For the
+memory over the breaks, steps are told apart by `str(step_index)`, as the pending set does (`:1550`). A step has text
 when one of its pieces is not empty; a piece that is not a string, null included, counts as text. An accepted
 `error_message` step discards the pieces and states kept so far. Only one thing outlives every break, to the end of the
 run: which steps have had text. The bytes are bounded by `_STREAM_CAP`. Neither a piece nor a step number of an
@@ -201,7 +204,7 @@ it:
 
 1. every piece is a string, and stands in a step with a whole-number `step_index`;
 2. exactly one `agent_response` step has text, and that step had no text before any break;
-3. it is the last step of the stream: after it began, no event of another step came, of whatever type;
+3. it is the last step of the stream: after it began, every step event has its number and the type `agent_response`;
 4. it ended `DONE`, and none of its events said `ERROR`;
 5. its joined pieces equal `result.response`.
 
@@ -230,7 +233,7 @@ a report and refuses nothing; if the log cannot be read, everything is `not logg
 `GEMINI ARM FAILED`, which the harness and both preflights look for.
 
 When the CLI exits non-zero after such steps, today's reason goes on with the same count, the first `other` text if
-there is one, and the CLI's own error if `result.error` holds one, both masked as in §2.2:
+there is one, and the CLI's own error if there is a `result` event and its `error` holds one, both masked as in §2.2:
 `…; 9 requests to the service broke before that (connection error: 8, not logged: 1); the CLI's own error: '…'`. The
 harness prints that reason on its last lines, so an outage can be told from a defect without opening a file.
 
@@ -254,7 +257,8 @@ harness prints that reason on its last lines, so an outage can be told from a de
 the copy failed once in CI (PR #138, `darwin-suite`) because `.git/objects/maintenance.lock` was listed and then gone.
 The fixture's `git()` (`:4567`) passes `-c maintenance.auto=false -c gc.auto=0` on every call. A cell keeps it so: with
 `GIT_TRACE2_EVENT` set, a commit through the fixture starts no `maintenance` or `gc` child, and as a control a commit
-with `-c maintenance.auto=true` does. No shipped script changes.
+with `-c maintenance.auto=true` does. The control also passes `-c maintenance.autoDetach=false -c gc.autoDetach=false`,
+so its child ends before the commit returns and cannot race the cell's own cleanup. No shipped script changes.
 
 #### 2.7 Alternatives not adopted
 
@@ -297,7 +301,7 @@ In this order, each behaviour test first.
       and one whose reason is a JSON body over several lines shows its `503`, but nothing of the headed line after the
       body; of a body with 25 very short lines the 20th is shown and the 21st is not. A give-up whose `result.error` is
       the error text that the recorded run wrote to stderr shows `connection refused`, and neither the URL nor the
-      address;
+      address. A give-up without a `result` event ends with the count alone;
    4. the step with another state, with an extra key, with a delegate's `tool_name`, and with a `tool_info`: four
       refusals at the event. For the extra key, whose log line exists, the count is printed too;
    5. one log line fewer than steps, one more, and none at all: three refusals, each with its printed count. In one of
@@ -307,11 +311,13 @@ In this order, each behaviour test first.
    7. refused reasons: the recorded capacity error of R13, and written ones: a certificate failure, a plain `EOF`, a
       known cause without its wrapper, `unexpected EOF: …`, `read tcp <pair>: 503 …`, `dial tcp: remote error: tls: …`,
       `read tcp <pair>: read: connection reset by peer: …`, `Post "https://h/a": 503 … "x": unexpected EOF`,
-      `stream idle timeout (503 quota): …`, and `dial tcp: lookup h: 503 Service Unavailable`;
+      `stream idle timeout (503 quota): …`, `dial tcp: lookup h: 503 Service Unavailable`, and an accepted cause behind
+      an address that is none, `dial tcp 1.2.3.4:443:503:0: i/o timeout`;
    8. accepted reasons that no run of this adapter recorded: a name lookup with and without a DNS server's address,
       `network is unreachable`, an IPv6 address with `no route to host`, `write tcp` with `broken pipe`,
       `read: operation timed out`, and the three HTTP/2 wordings. The cell names the source of each (R5, R11, R13);
-   9. what a refusal shows of a reason outside the list and of a line of another shape: `<url>` and `<address>`, and
+   9. each in its own short line, which `_echo` (160 characters) does not cut and whose last word is still shown: what a
+      refusal shows of a reason outside the list and of a line of another shape: `<url>` and `<address>`, and
       none of the URL, a URL with an IPv6 host or with a bracket or an apostrophe in its query, an IPv4 pair, an IPv6
       pair with a zone, a bare IPv6 address with and without a zone, a DNS server's address, an email address or the
       fixture account's name. A whole line with a refused reason, followed by a line without a header, shows nothing of
@@ -328,11 +334,13 @@ In this order, each behaviour test first.
    12. the answer after the break differs from the response: the response holds the cut half before the new answer; it
        is shorter; no piece at all. And two steps with text, where the response holds only the last one; a piece that is
        not a string, beside pieces that equal the response; two text steps without a `step_index`, where the response is
-       both. An empty piece in an earlier step after the break changes nothing;
+       both; one text step whose `step_index` is `true`, -1 or `"7"`. An empty piece in an earlier step after the break
+       changes nothing;
    13. the answer step ends `ERROR` or stays `ACTIVE` while the result says `SUCCESS`; it says `ERROR` and then goes on
        to `DONE`; a text step that ended `DONE` is followed, with that text as the response, by a tool step that ended,
-       by one that never ended, by a tool step and an `agent_response` step without text, or by the `ERROR` of an
-       earlier `agent_response` step without text;
+       by one that never ended, by one that ended and has the answer's own `step_index`, by a tool step and an
+       `agent_response` step without text, or by the `ERROR` of an earlier `agent_response` step without text. And an
+       answer step 7 whose `DONE` comes in an event with the `step_index` `"7"`;
    14. goal 3: a round with no `error_message` step publishes as before, prints no `BROKEN REQUESTS` line, and is not
        touched by a `Run: ` line, a wording of condition 4, a response that differs from its pieces, a piece that is not
        a string, or a `step_index` that is a list;
@@ -357,22 +365,23 @@ In this order, each behaviour test first.
      lines without a header counted; the log checked without an `error_message` step; the continued answer (R14) not
      looked for; the changed model (R9) not looked for; the wordings of condition 4 searched anywhere in a message; the
      number judged before the cause.
-   - The reasons: not compared; matched at their beginning only; any text accepted after the address, as the duration,
-     or as the lookup's cause; only the recorded connection wordings accepted.
+   - The reasons: not compared; matched at their beginning only; any text accepted after the address, as the address, as
+     the duration, or as the lookup's cause; only the recorded connection wordings accepted.
    - The answer: pieces from before the last break kept; discarded at the first break only; a step from before the break
      allowed to go on; the steps with text remembered only since the previous break; every earlier step remembered, with
      or without text; a step whose only piece was not a string not remembered; an empty piece counted as text; a piece
-     that is not a string ignored; the refusal for it kept over a break; a step without a number accepted; several steps
-     with text accepted; a later `agent_response` step not looked at; a later step of another type not looked at; the
-     last state not compared; an earlier `ERROR` of the answer step ignored; the pieces not compared; compared with the
-     normalized response; the answer checked without an `error_message` step.
+     that is not a string ignored; the refusal for it kept over a break; a step without a number accepted; a boolean, a
+     negative number or a string accepted as one; several steps with text accepted; a later `agent_response` step not
+     looked at; a later step of another type not looked at; one that has the answer's number not looked at; `"7"` taken
+     for 7; the last state not compared; an earlier `ERROR` of the answer step ignored; the pieces not compared;
+     compared with the normalized response; the answer checked without an `error_message` step.
    - The texts: the URL not masked; masked only up to a bracket; masked only up to an apostrophe; an address not masked;
      an address's zone not masked; `_echo` left out; the CLI's own error not masked; the following lines of a cut
      message not joined; joined past the next headed line; more than 20 joined; joined to a message that was not cut.
    - The report: printed only when the stream was not refused; printed without a step; only accepted steps counted; the
      causes in the order of the log; `other` not counted; the last `other` text shown instead of the first; the line
      printed before the `READ DENIES` lines; the count, the `other` text or the CLI's own error left out of the non-zero
-     exit's reason.
+     exit's reason; the `result` event taken for granted there.
 6. **`skills/gemini-review/SKILL.md`**, on existing physical lines only, because
    `docs/planning/COREDEV-2619_TRANSCRIPT_PATH_INVENTORY.json` pins the file by line: `:69-71` (what refuses), `:110` (a
    silent connection's five minutes come out of the one timeout), `:333` (the `BROKEN REQUESTS` line).
@@ -384,10 +393,16 @@ In this order, each behaviour test first.
 
 ### 4. Verification
 
-- **V1. Red, then green.** Each cell of §3 item 3 fails first for its own reason, never for an import error, except cell
-  14, which guards what must not change and is green before and after. Cell 19 fails first only by the words of its
-  refusal. Cells 1 to 3 are the recorded failure. Then
-  `python3 -m unittest scripts.tests.test_antigravity_arm` is green, with no cell skipped that 007f7ab did not skip.
+- **V1. Red, then green.** Each cell of §3 item 3 is run first on the unchanged adapter, and none may fail there for an
+  import error. What a red cell shows differs:
+  - Cells 1, 2, 8, 16 and 18, the two orders of cell 11 that publish and the empty piece of cell 12 are red because a
+    good round is refused. They reproduce the defect.
+  - The cells that expect a refusal are red only because its words are not there yet: today every such round refuses at
+    the first broken request. That does not show that the new check works. The row of §3 item 5 that takes the check
+    away and names the cell shows it, so every new check has such a row.
+  - Cell 14 guards what must not change. It is green before and after.
+  - After the change `python3 -m unittest scripts.tests.test_antigravity_arm` is green, with no cell skipped that
+    007f7ab did not skip.
 - **V2. The mutation table, whole, once, on macOS:** `survivors/broken/not run: 0`.
 - **V3. COREDEV-3816.** Its cell is red before the change to `git()` and green after it. The race itself is too rare to
   repeat on demand.
@@ -401,9 +416,11 @@ In this order, each behaviour test first.
   - (b) A full round through `capture-gemini-review.sh` in a scratch repository under the home directory, without a
     fault: it publishes, and `.diag` has no `BROKEN REQUESTS` line.
   - (c) The same with the connection reset in the middle of the answer. The adapter passes no proxy variable, so a small
-    `agy` script stands first on `PATH`. It starts the measurement's proxy, runs the real CLI, passes its stdout through
-    unchanged and uses it as the trigger: the reset comes in the answer's text and ends after the step. It leaves the
-    settings probe alone. The round publishes, with `TREE=clean`, an anchored verdict and `connection error: 1`.
+    `agy` script stands first on `PATH`, in a directory of its own under the home directory, outside the repository and
+    outside every root the reviewer can write, because the arm drops `PATH` entries that lie there. It starts the
+    measurement's proxy, runs the real CLI, passes its stdout through unchanged and line by line and uses it as the
+    trigger: the reset comes in the answer's text and ends after the step. It leaves the settings probe alone. The round
+    publishes, with `TREE=clean`, an anchored verdict and `connection error: 1`.
   - (d) The same script, with every connection refused from the review's first model request on, as in the recorded run:
     exit 4, an empty transcript, and the reason with its count.
   - If the CLI is not 1.6.4, (c) and (d) also show whether the step, the line and the wordings are still the recorded
@@ -434,8 +451,11 @@ In this order, each behaviour test first.
   reason. COREDEV-3818 is the ticket for every other round.
 - **A forged line.** A message over several lines that holds a whole glog header and an accepted `Run: ` line, such as a
   hook's stderr, is counted. It matters only if a real line is missing in the same round.
-- **The CLI may change** the step, the line or the retry. Then a round with a broken request refuses, as today; a round
-  without one is not affected.
+- **The CLI may change** the step, the retry's line or its reasons. Then a round with a broken request refuses, as
+  today; a round without one is not affected. Condition 4 of §2.2 is different, because its wordings only ever refuse.
+  If an update renames or drops one of them and keeps the step and the retry's line, the round is accepted, and an
+  answer continued inside one step, or a model changed by the CLI, is not seen. Nothing in the arm notices that. The
+  wordings can be looked up again in the binary of a new version (R9, R14).
 - **What a retry does to the model is known from the CLI's own records only** (R9). Like the id and the label, they
   report; they do not prove what the service ran.
 - **Two silent connections** in one round cost ten minutes, and a long review may then run into its print timeout. A
@@ -469,6 +489,12 @@ In this order, each behaviour test first.
   one with a model of §2.3 over 622,164 generated rounds. Revision 4 takes in: nothing may follow the answer step, a
   tool step included, and it never said `ERROR`; the order of the reasons in §2.2; what counts as text; when lines are
   joined; and the cells and rows for each.
+- Gate round 1 on revision 4: Codex asked for changes (one medium point, two low), Gemini approved with notes. Both
+  found the same gap: a later step of another type that reuses the answer's `step_index` was not seen. Revision 5 takes
+  in: the type and the whole number of a step (§2.3), the address and the attempt number in the grammar (§2.2), a
+  control commit that leaves no process behind (§2.6), what a red cell proves (V1), where the test script of V6 lies,
+  the limit of condition 4 (§6), and the cells and rows for each. All 17 different recorded lines still match, and all
+  28 recorded good streams pass the stricter rule.
 
 ## Files Changed
 
@@ -486,5 +512,6 @@ new rows in `scripts/tests/mutate_antigravity_arm.py`, on recorded fixtures.
 
 ## Review log
 
-| Round | Gemini | Codex | Combined |
-| ----- | ------ | ----- | -------- |
+| Round          | Gemini             | Codex           | Combined     |
+| -------------- | ------------------ | --------------- | ------------ |
+| 1 (revision 4) | APPROVE_WITH_NOTES | REQUEST_CHANGES | DISAGREEMENT |
