@@ -393,8 +393,9 @@ _JOB_DIGESTS = {
     ("plugin-ci.yml", "redactor-equivalence"): (
         "4fea961a111c1c7670a2a51f5c573076a907013e2491893576852134b3a67e72"
     ),
+    # COREDEV-3650 (§4 V4): darwin-suite's timeout-minutes moved 35 -> 45, its cells projecting the suite past 30.
     ("plugin-ci.yml", "darwin-suite"): (
-        "5b3353add742eda269f607672de3d7719cd659b0a6a8c0aa7b963f4f058e4581"
+        "f6fc32df1e78199ab218ced9374f8db0cf73e49ce248802c6c9b4c711fdcab79"
     ),
     ("plugin-ci.yml", "secret-scan"): (
         "054002e2d1f9657955831df0b242439e59ecae4d2b26146d800dd251a6eed1a0"

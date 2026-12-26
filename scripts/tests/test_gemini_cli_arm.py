@@ -1438,6 +1438,36 @@ class G4aWhatTheCliReceives(_ReviewRepo, unittest.TestCase):
             json.loads(calls[0]["settings"]),
         )
 
+    def test_the_fallback_prompt_is_staged_in_the_workspace(self):
+        """Cell 6 (COREDEV-3650 §2.1): the fallback's prompt is the staged `.unleashed-review/<leaf>.prompt`, named by
+        its absolute path in the tree, with no part of the transcript store's path."""
+        result, leaf = self.capture()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIsNotNone(leaf, result.stdout)
+        (call,) = self.calls()
+        prompt = _option(call["argv"], "-p")
+        self.assertTrue(prompt.startswith("Read and follow /"), prompt)
+        path = prompt[len("Read and follow ") :]
+        self.assertTrue(
+            path.endswith(f"/.unleashed-review/{leaf.name}.prompt"),
+            f"the fallback's prompt is not staged in the workspace: {path}",
+        )
+        self.assertNotIn(str(self.state).strip("/"), path)
+
+    def test_the_fallback_tree_stays_in_its_scratch(self):
+        """Cell 10 (COREDEV-3650 D6): on the fallback the tree is `tree` directly in the harness's `tmp.*` scratch,
+        never in an `unleashed-review.*` run directory, which only the default backend makes.
+        """
+        result, _leaf = self.capture()
+        self.assertEqual(0, result.returncode, result.stderr)
+        (call,) = self.calls()
+        cwd = Path(call["cwd"])
+        self.assertEqual("tree", cwd.name, cwd)
+        self.assertTrue(cwd.parent.name.startswith("tmp."), cwd)
+        self.assertEqual(
+            [], [part for part in cwd.parts if part.startswith("unleashed-review.")]
+        )
+
 
 class G4bTheHarnessNamesTheDiagnostics(_ReviewRepo, unittest.TestCase):
     """G4b (harness half): `--diagnostics <leaf>.diag`, and a pre-existing entry refused before launch."""
@@ -1747,6 +1777,38 @@ class G7AReviewedTreeCannotConfigureItsReviewer(_ReviewRepo, unittest.TestCase):
                     )
                 finally:
                     self.git("reset", "-q", "--hard", head)
+
+    def test_a_committed_unleashed_review_entry_refuses_the_fallback(self):
+        """Cell 7 (COREDEV-3650 §2.1): the fallback stages its prompt in `.unleashed-review` too, so a committed root
+        entry of that name, in any case, refuses the round before the reviewer runs, naming it.
+        """
+        for name in (".unleashed-review", ".UNLEASHED-REVIEW"):
+            with self.subTest(entry=name):
+                head = subprocess.run(
+                    ["git", "rev-parse", "HEAD"],
+                    cwd=self.root,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                ).stdout.strip()
+                if self.log.exists():
+                    self.log.unlink()
+                self.commit_file(f"{name}/notes.md", "committed by the repository\n")
+                try:
+                    result, _ = self.capture()
+                    self.assertEqual(1, result.returncode, result.stderr)
+                    self.assertTrue(
+                        [
+                            line
+                            for line in result.stderr.splitlines()
+                            if line.startswith("GATE FAILED") and name in line
+                        ],
+                        result.stderr,
+                    )
+                    self.assertEqual([], self.calls(), "the reviewer ran")
+                finally:
+                    self.git("reset", "-q", "--hard", head)
+                    shutil.rmtree(self.root / name, ignore_errors=True)
 
     def commit_file(self, relative: str, text: str = "be careful\n") -> None:
         target = self.root / relative
