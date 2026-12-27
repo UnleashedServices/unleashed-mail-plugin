@@ -1,4 +1,4 @@
-# UnleashedMail — Claude Code Plugin v2.8.41
+# UnleashedMail — Claude Code Plugin v2.8.42
 
 A multi-agent development plugin for **UnleashedMail**, a native macOS 15+ email client supporting Gmail and Microsoft Graph, built with Swift 6, SwiftUI, AppKit, WKWebView, GRDB.swift (SQLCipher), and MVVM architecture.
 
@@ -7,6 +7,22 @@ A multi-agent development plugin for **UnleashedMail**, a native macOS 15+ email
 > v2.2.0 introduces [`AGENT_CONTRACTS.md`](AGENT_CONTRACTS.md) — the source of truth for cross-agent boundaries (release contract, plan-implement gate, data→logic→ui handoff, AI pipeline ownership, code review pipeline, CI pinning, MCP tool prefixes, mandatory project gates). When two agents disagree about a boundary, the contracts doc wins.
 
 ## What's New
+
+### v2.8.42
+
+**A broken connection no longer costs a whole Gemini round on the Antigravity backend.** When a request breaks, the
+CLI sends it again; the arm used to stop at the first one. It now lets the run finish and judges it at the end. A
+round without a broken request is judged as before.
+
+- **Publishes only if:** every broken request has its line in the CLI's log with a cause that is a lost connection
+  (idle timeout, early end, TCP connection error, HTTP/2 connection lost); the whole answer came in one step after
+  the last break, ended `DONE` and equals the response; and every other check passes.
+- **Still refuses:** an HTTP status, a quota or capacity stop (a 503 included), a sign-in fault, a safety block, a
+  TLS failure or any wording not on the list; an answer the CLI continued inside one step, or a model it changed
+  after the start.
+- **What you see:** `.diag` has a `GEMINI ARM BROKEN REQUESTS` line with the count and the causes. If the CLI gives
+  up, the refusal carries the count too, and the CLI's own error when it gives one. URLs and addresses are masked there.
+- **Time:** a silent connection takes five minutes to be given up, out of the round's one timeout.
 
 ### v2.8.41
 
