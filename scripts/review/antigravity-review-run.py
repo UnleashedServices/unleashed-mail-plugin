@@ -181,8 +181,90 @@ _DELEGATION = re.compile(r"subagent|workflow|swarm|orchestrat", re.IGNORECASE)
 # THE STEP RULES (plan §2.2 item 6, revision 8). They OBSERVE; the guarantee that no reviewer code runs and nothing is
 # written is the pre-execution denials F12 and F29-F31. Fail closed on SHAPE: the steps that carry no tool name in
 # every measured stream are exactly these three types; any other type must be a `tool` step with an allowlisted name
-# (taken from `tool_name`, else `tool_info.name`), or it refuses — a type or a tool agy adds later included.
+# (taken from `tool_name`, else `tool_info.name`), or it refuses — a type or a tool agy adds later included. An
+# `error_message` step is judged apart, by its own measured shape (`_BROKEN_STEP_KEYS`).
 _NAMELESS_STEPS = frozenset({"user_input", "agent_response", "system_message"})
+# A BROKEN REQUEST (COREDEV-3806 §2.1, R1): the CLI marks one with an `error_message` step, `DONE`, of these keys only,
+# in an event of these keys only, so a text or a code put beside either is seen.
+_BROKEN_STEP_KEYS = frozenset(
+    {"conversation_id", "step_index", "state", "step_type", "duration_seconds"}
+)
+_BROKEN_EVENT_KEYS = frozenset({"event", "step_update"})
+# THE ACCEPTED CAUSES (COREDEV-3806 §2.2), in the report's order. Each is matched WHOLE, and no part takes free text:
+# the client's own words for a connection that was not made, went silent or broke, never the service's. `_ADDRESS` is
+# address-shaped, not a valid address; a digit is one of ten (`\d` would take every script's).
+_DURATION = r"(?:[0-9]+h)?(?:[0-9]+m)?[0-9]+(?:\.[0-9]+)?(?:ns|µs|ms|s)"
+_ADDRESS = (
+    r"(?:(?:[0-9]{1,3}(?:\.[0-9]{1,3}){3}|\[[0-9A-Fa-f:.]+(?:%[^\s\]>]+)?\]):[0-9]+)"
+)
+_PAIR = rf"(?:(?:{_ADDRESS}->)?{_ADDRESS})"
+_SYSTEM = (
+    r"(?:broken pipe|can't assign requested address|connection refused|connection reset by peer|host is down|"
+    r"network dropped connection on reset|network is down|network is unreachable|no route to host|"
+    r"operation timed out|socket is not connected|software caused connection abort)"
+)
+_NET = rf"(?:(?:(?:connect|read|write): )?{_SYSTEM}|i/o timeout)"
+_LOOKUP = (
+    rf"(?:lookup \S+(?: on {_ADDRESS})?: (?:no such host|i/o timeout|"
+    rf"(?:dial|read|write) udp {_PAIR}: {_NET}))"
+)
+_CAUSES: Final[tuple[tuple[str, str], ...]] = (
+    (
+        "idle timeout",
+        rf"stream idle timeout \({_DURATION}\): context deadline exceeded",
+    ),
+    ("early end", r"unexpected EOF"),
+    (
+        "connection error",
+        rf"(?:proxyconnect tcp: )?(?:dial|read|write) tcp(?: {_PAIR})?: (?:{_NET}|{_LOOKUP})",
+    ),
+    (
+        "connection lost",
+        (
+            r"http2: (?:client connection lost|client connection force closed via ClientConn\.Close|"
+            r"timeout awaiting response headers)"
+        ),
+    ),
+)
+_REASONS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = tuple(
+    (
+        cause,
+        re.compile(
+            r'(?:request failed|stream reading error): (?:Post "https://[^"\\\s]+": )?'
+            rf"(?:{pattern})"
+        ),
+    )
+    for cause, pattern in _CAUSES
+)
+_RUN_PREFIX = "Run: "
+_RUN_LINE = re.compile(
+    rf"Run: attempt [1-9][0-9]* failed \((?P<reason>.*)\), retrying in {_DURATION}"
+)
+# WHAT THE CLI DID BY ITSELF (§2.2, condition 4), by how its log line begins: an answer it continued INSIDE one step
+# (R14), or a model it changed after the start (R9). The stream shows neither.
+_CLI_CHANGES: Final[tuple[tuple[str, str], ...]] = (
+    (
+        "Resuming stream generation from continuation checkpoint",
+        "continued an answer inside one step",
+    ),
+    (
+        "Retrying continuation stream dial",
+        "continued an answer inside one step",
+    ),
+    ("Static model ", "changed the model after the start"),
+    ("Inherited model ", "changed the model after the start"),
+)
+# What a shown text never prints (§2.2): a URL, up to a double quote or whitespace; then each IPv6 address, bracketed
+# or bare, with its zone and port, and each IPv4 address with its port. The lengths are bounded (an IPv6 address has at
+# most 45 characters), so a long text costs no more than its length.
+_SHOWN_URL = re.compile(r'https?://[^\s"]*')
+_SHOWN_ADDRESS = re.compile(
+    r"(?:\[(?=[0-9A-Fa-f.]*:)[0-9A-Fa-f:.]{2,45}(?:%[^\s\]]*)?\]"
+    r"|(?<![\w.])(?=[0-9A-Fa-f:.]{0,39}::|(?:[0-9A-Fa-f]{1,4}:){7})[0-9A-Fa-f:]+(?:\.\d+)*(?:%[\w.-]+)?"
+    r"|(?<!\d)(?<!\d\.)\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?"
+)
+# At most this many header-less lines are joined to a message that a line break cut (§2.2; `_joined`).
+_JOINED_LINES = 20
 # NO COMPACTION (COREDEV-3527 live cell L2, agy 1.5.22). agy compacts a long conversation into a `checkpoint` summary
 # once it passes a server-chosen threshold (the binary's checkpointer configs: 50 000 tokens, a summary by the SAME
 # model in some variants and by a separate `checkpoint_model` in others); this plan's own review crossed it after 54
@@ -396,12 +478,24 @@ def _review(args: argparse.Namespace) -> int:  # noqa: PLR0911, PLR0912, PLR0915
     # THE READS, NAMED BEFORE ANY LATER REFUSAL (COREDEV-3650 §2.4): the list's size, then the reads a deny rule refused,
     # whatever the stream's own refusal, so the round's `.diag` shows what the reviewer reached for.
     _report_reads(deny, stream, workspace)
+    # THE BROKEN REQUESTS (COREDEV-3806 §2.4), counted before any refusal; a round without one meets no new check.
+    broken = _broken_requests(args.agy_log, stream.broken) if stream.broken else None
+    if broken is not None:
+        with contextlib.suppress(OSError):
+            print(
+                f"GEMINI ARM BROKEN REQUESTS {broken.steps} {broken.summary()}",
+                file=sys.stderr,
+            )
     if problem:
         return _fail(problem)
     if returncode != 0:
-        return _fail(
-            f"the CLI exited {returncode} (its stderr is above, in this file); nothing is a review"
-        )
+        reason = f"the CLI exited {returncode} (its stderr is above, in this file); nothing is a review"
+        if broken is not None:
+            reason += f"; {broken.steps} requests to the service broke before that {broken.summary()}"
+            own = (stream.result or {}).get("error")
+            if own:
+                reason += f"; the CLI's own error: '{_shown(str(own))}'"
+        return _fail(reason)
     init = stream.init
     if init is None:
         return _fail("the CLI's stream carried no init event")
@@ -457,6 +551,7 @@ def _review(args: argparse.Namespace) -> int:  # noqa: PLR0911, PLR0912, PLR0915
     response = result.get("response")
     if not isinstance(response, str):
         return _fail("the CLI returned no response text")
+    returned = response
     # NORMALIZED FIRST, ALL OF IT, then validated (COREDEV-3527 round 18, codex Q2): every content check below reads
     # the text that would be published. Checked on the raw text, an ANSI-only answer passed "non-blank" and published
     # as a lone newline, and an ANSI-decorated block notice slipped past its prefix check. CRLF and lone CR become LF,
@@ -483,6 +578,12 @@ def _review(args: argparse.Namespace) -> int:  # noqa: PLR0911, PLR0912, PLR0915
     )
     if problem:
         return _fail(problem)
+    # A ROUND WITH A BROKEN REQUEST (COREDEV-3806): each cause in the log (§2.2), then the answer in the stream (§2.3),
+    # on the response as the CLI returned it.
+    if broken is not None:
+        problem = broken.problem() or _answer_problem(stream, returned)
+        if problem:
+            return _fail(problem)
     if facts["version"] != probe_facts["version"]:
         return _fail(
             f"the settings probe ran Antigravity CLI {probe_facts['version']} and the review ran {facts['version']}; the review's "
@@ -1291,6 +1392,26 @@ def _run(
     return stream, proc.returncode, stream.refusal
 
 
+def _whole(number: object) -> int | None:
+    """COREDEV-3806 §2.3's whole number, an integer from 0 up; None for a boolean, a negative number or a string."""
+    if isinstance(number, int) and not isinstance(number, bool) and number >= 0:
+        return number
+    return None
+
+
+class _Answer:
+    """One `agent_response` step since the last broken request (COREDEV-3806 §2.3)."""
+
+    def __init__(self) -> None:
+        self.pieces: list[str] = []
+        # Its last state, whether any of its events said `ERROR`, and whether one came after its `DONE`.
+        self.state: object = None
+        self.failed = False
+        self.reopened = False
+        # The (type, state) of the first step event after it began that is not its own.
+        self.followed: tuple[object, object] | None = None
+
+
 class _Stream:
     """The CLI's stream-json output, read incrementally: only the init and result events and per-tool counts."""
 
@@ -1317,6 +1438,17 @@ class _Stream:
         self.refused_resolved: list[str] = []
         self.outside_reads: list[str] = []
         self.unrefused: list[str] = []
+        # BROKEN REQUESTS (COREDEV-3806 §2.1, §2.3): the `error_message` steps seen, one whose shape stopped the run
+        # included. Since the last of them: each `agent_response` step by its whole number, the one no other step has
+        # followed yet, the steps that had text, and whether a piece was not a string or stood in a step without a
+        # number. To the end of the run: the steps that had text before a break.
+        self.broken = 0
+        self.answers: dict[int, _Answer] = {}
+        self.latest: tuple[int, _Answer] | None = None
+        self.texts: set[str] = set()
+        self.not_text = False
+        self.no_number = False
+        self.answered_before: set[str] = set()
 
     def read(self, proc: subprocess.Popen[bytes]) -> None:
         """Read the stream until EOF — or until the LEADER has exited and its buffered output is drained.
@@ -1451,7 +1583,7 @@ class _Stream:
                     f"{name} step {_escape(key[1])[:12]} ended {str(state)[:20]!r}"
                 )
 
-    def _event(self, line: bytes) -> bool:  # noqa: PLR0911
+    def _event(self, line: bytes) -> bool:  # noqa: PLR0911, PLR0912
         """Record one event; False (with `refusal` set) when the run must stop."""
         if not line.strip():
             return True
@@ -1490,6 +1622,8 @@ class _Stream:
             step = event.get("step_update")
             step = step if isinstance(step, dict) else {}
             self.steps += 1
+            if step.get("step_type") == "error_message":
+                return self._broken_request(event, step)
             tool_info = step.get("tool_info")
             info: dict[str, Any] = tool_info if isinstance(tool_info, dict) else {}
             if (
@@ -1511,6 +1645,7 @@ class _Stream:
                     "is not asserted, so the run is not a review by the requested model"
                 )
                 return False
+            self._note_answer(step)
             return self._step(
                 step_type, name, step.get("state"), info, step.get("step_index")
             )
@@ -1518,6 +1653,66 @@ class _Stream:
             self.refusal = f"the CLI's stream carried an event of kind {str(kind)[:40]!r}, which the step rules cannot see"
             return False
         return True
+
+    def _broken_request(self, event: dict[str, Any], step: dict[str, Any]) -> bool:
+        """COREDEV-3806 §2.1: a step of the measured shape is counted and the run goes on; any other stops it."""
+        self.broken += 1
+        extra = [key for key in step if key not in _BROKEN_STEP_KEYS]
+        beside = [key for key in event if key not in _BROKEN_EVENT_KEYS]
+        seconds = step.get("duration_seconds", 0)
+        if step.get("state") != "DONE":
+            wrong = f"the state {str(step.get('state'))[:20]!r}"
+        elif extra:
+            wrong = f"the key {extra[0][:40]!r}"
+        elif beside:
+            wrong = f"the key {beside[0][:40]!r} beside it in its event"
+        elif isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
+            wrong = "a 'duration_seconds' that is not a number"
+        else:
+            # What came before the break is no answer (§2.3); only which steps had text is remembered.
+            self.answered_before |= self.texts
+            self.answers = {}
+            self.latest = None
+            self.texts = set()
+            self.not_text = self.no_number = False
+            return True
+        self.refusal = (
+            f"the CLI reported an 'error_message' step with {wrong}; only the measured shape is recognised, so the "
+            "run is refused"
+        )
+        return False
+
+    def _note_answer(self, step: dict[str, Any]) -> None:
+        """COREDEV-3806 §2.3: what one step event says about the answer. It judges nothing and never raises."""
+        index = step.get("step_index")
+        state = step.get("state")
+        answers = step.get("step_type") == "agent_response"
+        number = _whole(index) if answers else None
+        if self.latest is not None and number != self.latest[0]:
+            self.latest[1].followed = (step.get("step_type"), state)
+            self.latest = None
+        if not answers:
+            return
+        if number is not None:
+            answer = self.answers.get(number)
+            if answer is None:
+                answer = self.answers[number] = _Answer()
+                self.latest = (number, answer)
+            answer.reopened = answer.reopened or answer.state == "DONE"
+            answer.state = state
+            answer.failed = answer.failed or state == "ERROR"
+        if "text_delta" not in step:
+            return
+        piece = step["text_delta"]
+        text = isinstance(piece, str)
+        self.not_text = self.not_text or not text
+        self.no_number = self.no_number or number is None
+        if number is not None and text:
+            self.answers[number].pieces.append(piece)
+        # Steps are told apart by `str(step_index)`, as `pending` does. A list or an object can equal no step number,
+        # and writing out a deep one could raise.
+        if (piece or not text) and not isinstance(index, (list, dict)):
+            self.texts.add(str(index))
 
     def _step(  # noqa: PLR0911
         self,
@@ -1540,7 +1735,8 @@ class _Stream:
         if step_type != "tool" or not name:
             self.refusal = (
                 f"the CLI reported a step of type {str(step_type)[:40]!r} with tool {name[:80]!r}; only named tool "
-                "steps and the three message types are recognised, so the run is refused"
+                "steps, the three message types and an 'error_message' step of the measured shape are "
+                "recognised, so the run is refused"
             )
             return False
         if name in _READ_TOOLS:
@@ -1647,6 +1843,150 @@ class _Stream:
         return False
 
 
+def _headed(path: str) -> tuple[list[tuple[str, list[str]]], str]:
+    """The log's glog-headed messages, each with the header-less lines after it; (messages, "") or ([], a refusal)."""
+    try:
+        with Path(path).open("rb") as handle:
+            raw = handle.read(_LOG_CAP + 1)
+    except OSError as error:
+        return [], f"could not read the CLI log {path!r}: {error}"
+    if len(raw) > _LOG_CAP:
+        return [], f"the CLI log exceeded {_LOG_CAP} bytes"
+    messages: list[tuple[str, list[str]]] = []
+    for line in raw.decode("utf-8", "replace").splitlines():
+        match = _GLOG.match(line)
+        if match:
+            messages.append((match.group("message"), []))
+        elif messages:
+            messages[-1][1].append(line)
+    return messages, ""
+
+
+def _shown(text: str) -> str:
+    """COREDEV-3806 §2.2's one mask for the CLI's own words: URLs, then addresses, then `_echo`."""
+    return _echo(_SHOWN_ADDRESS.sub("<address>", _SHOWN_URL.sub("<url>", text)))
+
+
+def _joined(message: str, after: list[str]) -> str:
+    """§2.2: a message that a line break cut, with the header-less lines after it, each stripped, by one space each."""
+    return " ".join([message, *(line.strip() for line in after[:_JOINED_LINES])])
+
+
+class _BrokenRequests:
+    """The log's one early reading (COREDEV-3806 §2.2, §2.4), for a stream with at least one `error_message` step."""
+
+    def __init__(self, steps: int) -> None:
+        self.steps = steps
+        self.lines = 0
+        self.causes: dict[str, int] = {}
+        # The `Run: ` lines that are not an accepted one, and the first of them, masked.
+        self.other = 0
+        self.other_text = ""
+        # Condition 4: what the first such line says the CLI did, and the line, masked.
+        self.changed = ""
+        self.changed_text = ""
+
+    def summary(self) -> str:
+        """§2.4: the counts in parentheses, the causes in the order of `_CAUSES`, then the first other text."""
+        parts = [
+            f"{cause}: {self.causes[cause]}"
+            for cause, _pattern in _CAUSES
+            if cause in self.causes
+        ]
+        if self.other:
+            parts.append(f"other: {self.other}")
+        if self.lines < self.steps:
+            parts.append(f"not logged: {self.steps - self.lines}")
+        elif self.lines > self.steps:
+            parts.append(f"without a step: {self.lines - self.steps}")
+        shown = f"; the first other: '{self.other_text}'" if self.other else ""
+        return f"({', '.join(parts)}){shown}"
+
+    def problem(self) -> str:
+        """§2.2's conditions: a message of another shape or cause (1, 3), then the number (2), then condition 4."""
+        if self.other:
+            return (
+                "the CLI log gives a broken request a cause that is not an accepted one: "
+                f"'{self.other_text}'"
+            )
+        if self.lines != self.steps:
+            return (
+                f"the stream reported {self.steps} broken request(s) and the CLI log names {self.lines}; what the "
+                "difference means is unknown"
+            )
+        if self.changed:
+            return f"the CLI {self.changed}: '{self.changed_text}'"
+        return ""
+
+
+def _broken_requests(path: str, steps: int) -> _BrokenRequests:
+    """Read the log once, for its `Run: ` lines and condition 4's wordings.
+
+    A log that cannot be read, or is over the cap, gives none (§2.4: every step is then `not logged`); on exit 0
+    `_read_log` refuses it.
+    """
+    found = _BrokenRequests(steps)
+    messages, _problem = _headed(path)
+    for message, after in messages:
+        # A message that a line break cut is shown with the lines after it (§2.2); one of the whole shape was not cut.
+        change = next(
+            (what for prefix, what in _CLI_CHANGES if message.startswith(prefix)), ""
+        )
+        if change and not found.changed:
+            found.changed = change
+            found.changed_text = _shown(_joined(message, after))
+        if not message.startswith(_RUN_PREFIX):
+            continue
+        found.lines += 1
+        line = _RUN_LINE.fullmatch(message)
+        reason = line.group("reason") if line is not None else ""
+        cause = next(
+            (name for name, pattern in _REASONS if pattern.fullmatch(reason)), None
+        )
+        if cause is not None:
+            found.causes[cause] = found.causes.get(cause, 0) + 1
+            continue
+        found.other += 1
+        if found.other == 1:
+            found.other_text = _shown(
+                message if line is not None else _joined(message, after)
+            )
+    return found
+
+
+def _answer_problem(stream: _Stream, returned: str) -> str:  # noqa: PLR0911
+    """COREDEV-3806 §2.3: the answer is the one whole step after the last broken request; the first reason, or ""."""
+    if stream.not_text:
+        return "a piece of the answer after the last broken request is not text"
+    if stream.no_number:
+        return "a piece of the answer after the last broken request stands in a step without a number"
+    texts = [
+        (index, step) for index, step in stream.answers.items() if any(step.pieces)
+    ]
+    if not texts:
+        return "no answer followed the last broken request"
+    if len(texts) != 1:
+        return f"{len(texts)} answer steps after the last broken request have text; exactly one was expected"
+    index, answer = texts[0]
+    if str(index) in stream.answered_before:
+        return "the answer went on in a step from before a broken request"
+    if answer.followed is not None:
+        kind, state = answer.followed
+        return (
+            f"the run went on after the answer step, with a step of type {str(kind)[:40]!r} in state "
+            f"{str(state)[:20]!r}"
+        )
+    if answer.state != "DONE":
+        return f"the answer step's last state is {str(answer.state)[:20]!r}, not 'DONE'"
+    if answer.failed:
+        return "the answer step reported the state 'ERROR' before it ended 'DONE'"
+    if answer.reopened:
+        return "the answer step went on after it had ended 'DONE'"
+    if "".join(answer.pieces) != returned:
+        return "the response differs from the pieces of the answer step"
+    return ""
+
+
 def _read_log(  # noqa: PLR0911, PLR0912, PLR0913, PLR0915, PLR0917 — one return per named refusal
     path: str,
     model: str | None,
@@ -1663,18 +2003,10 @@ def _read_log(  # noqa: PLR0911, PLR0912, PLR0913, PLR0915, PLR0917 — one retu
     computed list, whose two logged forms (`_permissions_logged`) the settings line must equal.
     """
     forms = _permissions_logged(deny)
-    try:
-        with Path(path).open("rb") as handle:
-            raw = handle.read(_LOG_CAP + 1)
-    except OSError as error:
-        return {}, f"could not read the CLI log {path!r}: {error}"
-    if len(raw) > _LOG_CAP:
-        return {}, f"the CLI log exceeded {_LOG_CAP} bytes"
-    messages = []
-    for line in raw.decode("utf-8", "replace").splitlines():
-        match = _GLOG.match(line)
-        if match:
-            messages.append(match.group("message"))
+    headed, problem = _headed(path)
+    if problem:
+        return {}, problem
+    messages = [message for message, _after in headed]
 
     def every(pattern: str) -> list[re.Match[str]]:
         compiled = re.compile(pattern)
