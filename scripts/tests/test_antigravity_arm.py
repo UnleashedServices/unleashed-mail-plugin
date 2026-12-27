@@ -4565,7 +4565,13 @@ class _ReviewRepo(_Fixture):
         """Hook for a cell to commit more files before the first commit."""
 
     def git(self, *args: str) -> None:
-        subprocess.run(["git", *args], cwd=self.repo, check=True, capture_output=True)
+        """Without git's own maintenance (COREDEV-3816): what a commit starts in the background makes and removes files
+        under `.git` while a cell copies the repository. `gc.auto` is what a git before `maintenance.auto` reads.
+        """
+        quiet = ("-c", "maintenance.auto=false", "-c", "gc.auto=0")
+        subprocess.run(
+            ["git", *quiet, *args], cwd=self.repo, check=True, capture_output=True
+        )
 
     def commit_all(self, message: str) -> None:
         self.git("add", "-A")
@@ -4665,6 +4671,75 @@ class _ReviewRepo(_Fixture):
             for call in self.calls()
             if call["argv"][call["argv"].index("--effort") + 1] != PROBE
         ]
+
+
+class A0TheFixtureRepositoryStartsNoMaintenance(_ReviewRepo):
+    """COREDEV-3816: a commit may start `git maintenance run --auto` in the background, and a cell that then copies the
+    repository can meet a file that is listed and gone (`.git/objects/maintenance.lock`, PR #138, `darwin-suite`).
+    """
+
+    def _maintenance_children(self, trace: Path) -> list:
+        """The `maintenance` and `gc` children in a commit's trace; a trace that holds no commit proves nothing."""
+        events = [
+            json.loads(line) for line in trace.read_text(encoding="utf-8").splitlines()
+        ]
+        self.assertIn(
+            "commit", [event.get("name") for event in events], "no commit was traced"
+        )
+        return [
+            event["argv"]
+            for event in events
+            if event["event"] == "child_start"
+            and {"maintenance", "gc"} & set(event["argv"])
+        ]
+
+    @contextlib.contextmanager
+    def _traced(self, name: str):
+        """The fixture's own environment (no config of the operator's or the system's decides) with the `git` the
+        fixture runs, every event written to the yielded file, which lies beside the repository, never in it.
+        """
+        trace = self.root / name
+        environment = self.env(
+            GIT_TRACE2_EVENT=str(trace),
+            GIT_CONFIG_NOSYSTEM="1",
+            PATH=os.environ["PATH"],
+        )
+        with unittest.mock.patch.dict(os.environ, environment, clear=True):
+            yield trace
+
+    def test_a_commit_through_the_fixture_starts_no_maintenance(self) -> None:
+        with self._traced("fixture-commit.trace") as trace:
+            self.commit_files({"traced.txt": "one\n"})
+        self.assertEqual([], self._maintenance_children(trace))
+        # POSITIVE CONTROL, past the fixture's `git()`: the same trace shows the child of a commit that may start one.
+        # Neither may detach (a git without `maintenance.autoDetach` reads `gc.autoDetach`), so the child has ended
+        # before the commit returns and cannot race this cell's own cleanup.
+        with self._traced("control-commit.trace") as trace:
+            subprocess.run(
+                [
+                    "git",
+                    "-c",
+                    "maintenance.auto=true",
+                    "-c",
+                    "maintenance.autoDetach=false",
+                    "-c",
+                    "gc.autoDetach=false",
+                    "-c",
+                    "user.email=t@test",
+                    "-c",
+                    "user.name=t",
+                    "commit",
+                    "--allow-empty",
+                    "-qm",
+                    "control",
+                ],
+                cwd=self.repo,
+                check=True,
+                capture_output=True,
+            )
+        self.assertNotEqual(
+            [], self._maintenance_children(trace), "the trace cannot show the child"
+        )
 
 
 class A1IsolationStillCatchesAWriter(_ReviewRepo):
