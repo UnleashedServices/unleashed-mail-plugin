@@ -1301,8 +1301,11 @@ EXPECTED_NORMALISED_CONFIG_DIGEST = (
 # candidates join `.trunk/configs` — and changed the encoding to canonical JSON records, so it moved.
 # A digest is a CHANGE detector: it makes a weakening visible, it does not forbid one. The CONTENT
 # checks (cell 7) are what refuse a blanket allowlist outright.
+# COREDEV-3806 moved it: one codespell skip in `.codespellrc`, for the recorded streams
+# (`scripts/tests/fixtures/agy-1.6.4-broken-requests/*.stream.txt`) only. They hold text cut into pieces inside a
+# word and must stay byte for byte; the README, log and stderr files beside them are still checked.
 EXPECTED_CONFIG_TREE_DIGEST = (
-    "06f19dfbf863637e3a2d94a9ef21c8ed2eef70387a4b509d397ecefa6cbfb184"
+    "0082fe7f03733f1ef9c928084256fabb0302688c71db45a581cc35423891d6d3"
 )
 
 

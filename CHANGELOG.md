@@ -13,6 +13,21 @@ from the host app's `MAJOR.MINORRELEASE.YYMMBB` scheme in `docs/VERSIONING.md`).
 
 ## [Unreleased]
 
+## [2.8.42] — 2026-12-26
+
+### Fixed
+
+- **A broken connection no longer ends a Gemini round on the Antigravity backend** (COREDEV-3806). The CLI sends a
+  broken request again, and the arm now judges the finished round where before it stopped at the first one. Every
+  broken request must have a lost connection as its cause in the CLI's log, and the whole answer must come in one
+  step after the last break. The service's own errors, such as a quota or capacity stop, still refuse. `.diag`
+  counts the broken requests and their causes, with URLs and addresses masked.
+
+### Tests
+
+- The fixture repositories of the Antigravity arm's tests start no background git maintenance, which could remove a
+  file while a test copied the repository (COREDEV-3816).
+
 ## [2.8.41] — 2026-12-22
 
 ### Fixed

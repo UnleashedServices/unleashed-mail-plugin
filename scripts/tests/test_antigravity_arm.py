@@ -3535,6 +3535,20 @@ class A2bTheSettingsProbeGatesTheReview(_Fixture):
         self.assertEqual(0, rc, diag)
         self.assertEqual(2, len(self.calls()))
 
+    def test_a_broken_request_in_the_probe_is_a_model_turn(self) -> None:
+        """COREDEV-3806 cell 19: only a model turn sends a request that can break, so a probe whose stream has one
+        recorded `error_message` step, and no `init`, refuses as one that started a turn.
+        """
+        steps, _log = _recorded_until_the_last_break("eof-mid-answer")
+        self._probe(lambda p: p.update(steps=steps[-1:]))
+        self.assertRefused("settings probe: the CLI started a model turn")
+        self.assertIn(
+            "settings probe: the CLI started a model turn",
+            self.failed_line(self.diag()),
+        )
+        self.assertEqual(1, len(self.calls()))
+        self.assertEqual([], self._review_calls())
+
     def test_a_binary_replaced_after_the_probe_stops_the_review(self) -> None:
         """Pre-gate review, critic: an auto-update between the probe and the review means the review ran unprobed."""
         self._probe(lambda p: p.update(replace_self=True))
@@ -4565,7 +4579,13 @@ class _ReviewRepo(_Fixture):
         """Hook for a cell to commit more files before the first commit."""
 
     def git(self, *args: str) -> None:
-        subprocess.run(["git", *args], cwd=self.repo, check=True, capture_output=True)
+        """Without git's own maintenance (COREDEV-3816): what a commit starts in the background makes and removes files
+        under `.git` while a cell copies the repository. `gc.auto` is what a git before `maintenance.auto` reads.
+        """
+        quiet = ("-c", "maintenance.auto=false", "-c", "gc.auto=0")
+        subprocess.run(
+            ["git", *quiet, *args], cwd=self.repo, check=True, capture_output=True
+        )
 
     def commit_all(self, message: str) -> None:
         self.git("add", "-A")
@@ -4665,6 +4685,75 @@ class _ReviewRepo(_Fixture):
             for call in self.calls()
             if call["argv"][call["argv"].index("--effort") + 1] != PROBE
         ]
+
+
+class A0TheFixtureRepositoryStartsNoMaintenance(_ReviewRepo):
+    """COREDEV-3816: a commit may start `git maintenance run --auto` in the background, and a cell that then copies the
+    repository can meet a file that is listed and gone (`.git/objects/maintenance.lock`, PR #138, `darwin-suite`).
+    """
+
+    def _maintenance_children(self, trace: Path) -> list:
+        """The `maintenance` and `gc` children in a commit's trace; a trace that holds no commit proves nothing."""
+        events = [
+            json.loads(line) for line in trace.read_text(encoding="utf-8").splitlines()
+        ]
+        self.assertIn(
+            "commit", [event.get("name") for event in events], "no commit was traced"
+        )
+        return [
+            event["argv"]
+            for event in events
+            if event["event"] == "child_start"
+            and {"maintenance", "gc"} & set(event["argv"])
+        ]
+
+    @contextlib.contextmanager
+    def _traced(self, name: str):
+        """The fixture's own environment (no config of the operator's or the system's decides) with the `git` the
+        fixture runs, every event written to the yielded file, which lies beside the repository, never in it.
+        """
+        trace = self.root / name
+        environment = self.env(
+            GIT_TRACE2_EVENT=str(trace),
+            GIT_CONFIG_NOSYSTEM="1",
+            PATH=os.environ["PATH"],
+        )
+        with unittest.mock.patch.dict(os.environ, environment, clear=True):
+            yield trace
+
+    def test_a_commit_through_the_fixture_starts_no_maintenance(self) -> None:
+        with self._traced("fixture-commit.trace") as trace:
+            self.commit_files({"traced.txt": "one\n"})
+        self.assertEqual([], self._maintenance_children(trace))
+        # POSITIVE CONTROL, past the fixture's `git()`: the same trace shows the child of a commit that may start one.
+        # Neither may detach (a git without `maintenance.autoDetach` reads `gc.autoDetach`), so the child has ended
+        # before the commit returns and cannot race this cell's own cleanup.
+        with self._traced("control-commit.trace") as trace:
+            subprocess.run(
+                [
+                    "git",
+                    "-c",
+                    "maintenance.auto=true",
+                    "-c",
+                    "maintenance.autoDetach=false",
+                    "-c",
+                    "gc.autoDetach=false",
+                    "-c",
+                    "user.email=t@test",
+                    "-c",
+                    "user.name=t",
+                    "commit",
+                    "--allow-empty",
+                    "-qm",
+                    "control",
+                ],
+                cwd=self.repo,
+                check=True,
+                capture_output=True,
+            )
+        self.assertNotEqual(
+            [], self._maintenance_children(trace), "the trace cannot show the child"
+        )
 
 
 class A1IsolationStillCatchesAWriter(_ReviewRepo):
@@ -9486,6 +9575,22 @@ class A5ThePreflight(_Fixture):
                     f"healthy (antigravity, {MODEL}, attempt 1)", result.stdout
                 )
 
+    def test_a_ping_with_a_broken_request_is_healthy(self) -> None:
+        """COREDEV-3806 cell 18: a ping whose connection was reset once, as recorded, and then answered is healthy, and
+        its `.diag` says what broke."""
+        steps, log = _recorded_until_the_last_break("reset-mid-answer")
+        good = good_case()["review"]
+        self.answer(
+            "pong",
+            steps=[*good["steps"], *steps, *_written_answer("pong")],
+            log=[*good["log"], *log],
+        )
+        result = self.preflight()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn(f"healthy (antigravity, {MODEL}, attempt 1)", result.stdout)
+        diag = _regular_text(Path(f"{result.stdout.splitlines()[0]}.diag"))
+        self.assertEqual([f"{BROKEN_LINE}1 (connection error: 1)"], _broken_lines(diag))
+
     def test_the_evidence_is_protected(self) -> None:
         self.answer("pong")
         result = self.preflight()
@@ -10295,6 +10400,1175 @@ class A7dTheGuardNoteIsNotCountedTowardTheFloor(_ReviewRepo):
             "relative",
         )
         self.assertEqual([], [token for token in wanted if token not in guard], guard)
+
+
+# A ROUND WHOSE CONNECTION BROKE AND WAS RETRIED (COREDEV-3806). Eight real runs of the Antigravity CLI 1.6.4, recorded
+# (the fixture README names each source run and what is left out), each with how its `BROKEN REQUESTS` line goes on. The
+# kinds are written out here, never globbed, so a file that is missing fails its cell.
+BROKEN_REQUESTS = STUB.parent / "agy-1.6.4-broken-requests"
+RECORDED_WHOLE = {
+    "reset-mid-answer": "1 (connection error: 1)",
+    "idle-timeout-after-read": "1 (idle timeout: 1)",
+}
+RECOVERED = {
+    **RECORDED_WHOLE,
+    "idle-timeout-first-request": "1 (idle timeout: 1)",
+    "idle-timeout-mid-answer": "1 (idle timeout: 1)",
+    "eof-mid-answer": "1 (early end: 1)",
+    "reset-then-refused-then-reset-mid-answer": "3 (connection error: 3)",
+}
+GAVE_UP = {
+    "refused-until-the-cli-gives-up": (9, "connection error: 8, not logged: 1"),
+    "idle-timeout-until-print-timeout": (3, "idle timeout: 3"),
+}
+BROKEN_LINE = "GEMINI ARM BROKEN REQUESTS "
+# The `Post "…": ` that a recorded connection error stands behind, and an address pair, written.
+POST = 'Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse": '
+PAIR = "10.0.0.2:5->1.2.3.4:443"
+EARLY_END = "stream reading error: unexpected EOF"
+ONE_EARLY_END = "1 (early end: 1)"
+ONE_OTHER = "1 (other: 1); the first other: '"
+# The capacity error of plan R13, from a stored conversation of October 2026: the service's own decision, so refused.
+CAPACITY = "UNAVAILABLE (code 503): No capacity available for model gemini-3.6-flash-high on the server"
+# Condition 4's wordings (plan R9, R14). THE STRINGS COME FROM THE 1.6.4 BINARY, not from a run: no stored log has one.
+CLI_CHANGES = {
+    "Resuming stream generation from continuation checkpoint after mid-stream error (leg=1, retry=1/3): x": (
+        "continued an answer inside one step"
+    ),
+    "Retrying continuation stream dial after error (leg=1, retry=1/3): x": (
+        "continued an answer inside one step"
+    ),
+    "Static model gemini-4-neon-xhigh is unavailable; falling back to default model gemini-3.6-flash-high": (
+        "changed the model after the start"
+    ),
+    "Inherited model gemini-4-neon-xhigh is unavailable; falling back to default model gemini-3.6-flash-high": (
+        "changed the model after the start"
+    ),
+}
+
+
+def _recorded(kind: str) -> tuple:
+    """A recorded run of `BROKEN_REQUESTS`: its steps, its log lines and its result event's body, as they were."""
+    events = [
+        json.loads(line)
+        for line in (BROKEN_REQUESTS / f"{kind}.stream.txt")
+        .read_text(encoding="utf-8")
+        .split("\n")
+        if line
+    ]
+    log = (BROKEN_REQUESTS / f"{kind}.agylog.txt").read_text(encoding="utf-8")
+    steps = [event["step_update"] for event in events[:-1]]
+    return steps, log.splitlines(), events[-1]["result"]
+
+
+def _recorded_until_the_last_break(kind: str) -> tuple:
+    """`_recorded`'s steps up to its last broken request (what a recorded answer brought is left out), and its log."""
+    steps, log, _result = _recorded(kind)
+    breaks = [
+        at for at, step in enumerate(steps) if step["step_type"] == "error_message"
+    ]
+    return steps[: breaks[-1] + 1], log
+
+
+def _break(index: int = 50, **changed: object) -> dict:
+    """The recorded `error_message` step of `eof-mid-answer`, with another number and with `changed` keys."""
+    steps, _log = _recorded_until_the_last_break("eof-mid-answer")
+    return {**steps[-1], "step_index": index, **changed}
+
+
+def _retry(reason: str, attempt: str = "1", wait: str = "4s") -> str:
+    """A log line as the CLI writes one for a broken request (plan R2), its reason, number and duration given."""
+    return glog(
+        "machine_generate",
+        f"Run: attempt {attempt} failed ({reason}), retrying in {wait}",
+    )
+
+
+def _answer_event(index: object, state: str, piece: object = _ABSENT) -> dict:
+    """One event of an `agent_response` step, its `text_delta` and its `step_index` left out when `_ABSENT`."""
+    event: dict = {"state": state, "step_type": "agent_response"}
+    if index is not _ABSENT:
+        event["step_index"] = index
+    if piece is not _ABSENT:
+        event["text_delta"] = piece
+    return event
+
+
+def _written_answer(
+    text: str = REVIEW_TEXT, index: object = 90, state: str = "DONE"
+) -> list:
+    """A short written answer: `text` in three or four pieces of one step, `ACTIVE`, the last one ending `state`."""
+    size = max(1, len(text) // 3)
+    pieces = [text[at : at + size] for at in range(0, len(text), size)]
+    return [
+        *(_answer_event(index, "ACTIVE", piece) for piece in pieces[:-1]),
+        _answer_event(index, state, pieces[-1]),
+    ]
+
+
+def _broken_lines(diag: str) -> list:
+    """`.diag`'s `BROKEN REQUESTS` lines, in order."""
+    return [line for line in diag.splitlines() if line.startswith(BROKEN_LINE)]
+
+
+class A14ABrokenRequestIsRetried(_Fixture):
+    """A round whose connection broke, and that the CLI retried, is finished and judged (COREDEV-3806).
+
+    The steps and the log lines are recorded ones wherever a run recorded them; what is written says so. A cell that
+    expects a refusal reads its own words in the one `FAILED` line, because the refusal of every broken step, which the
+    adapter gave before, would satisfy "it refused".
+    """
+
+    def _round(  # noqa: PLR0913 — one keyword per part of a round
+        self,
+        steps: list,
+        log: list,
+        /,
+        *,
+        response: object = REVIEW_TEXT,
+        result: object = _ABSENT,
+        adapter: Path = ADAPTER,
+        timeout: int = 60,
+        **review: object,
+    ):
+        """One round bound to the plan: `good_case()` with `steps` and `log` after its own, `response` as its answer,
+        `result` as its whole result event (None: no such event) and `review` as the stub's further keys (a `steps` or `log`
+        there replaces the whole list).
+        """
+        self.fresh_run()
+        case = good_case()
+        run = case["review"]
+        run["steps"] += steps
+        run["log"] += log
+        run["result"]["response"] = response
+        if result is not _ABSENT:
+            run["result"] = result
+        run.update(review)
+        self.set_case(case)
+        return self.run_adapter(plan=PLAN_REL, adapter=adapter, timeout=timeout)
+
+    def assertPublishes(
+        self,
+        steps: list,
+        log: list,
+        /,
+        count: str = ONE_EARLY_END,
+        *,
+        published: str = REVIEW_TEXT,
+        **kept,
+    ) -> None:
+        """The round publishes exactly `published`, and its one `BROKEN REQUESTS` line reads `count`."""
+        rc, transcript, diag = self._round(steps, log, **kept)
+        self.assertEqual(0, rc, diag)
+        self.assertEqual(published.encode(), transcript)
+        self.assertEqual([BROKEN_LINE + count], _broken_lines(diag), diag)
+        self.assertNotIn("GEMINI ARM FAILED", diag)
+
+    def assertRefuses(
+        self,
+        steps: list,
+        log: list,
+        /,
+        *words: str,
+        count: str = ONE_EARLY_END,
+        shown: tuple = (),
+        absent: tuple = (),
+        **kept,
+    ) -> str:
+        """The round refuses and publishes nothing: `words` in its one `FAILED` line, `shown` in its one
+        `BROKEN REQUESTS` line, which begins `count` and stands after the `READ DENIES` line and before the refusal,
+        and `absent` nowhere in `.diag`. Returns the `FAILED` line."""
+        rc, transcript, diag = self._round(steps, log, **kept)
+        self.assertEqual(4, rc, diag)
+        self.assertEqual(b"", transcript, "a refused round must publish nothing")
+        failed = self.failed_line(diag)
+        for word in words:
+            self.assertIn(word, failed)
+        self.assertEqual(1, len(_broken_lines(diag)), diag)
+        (line,) = _broken_lines(diag)
+        self.assertTrue(line.startswith(BROKEN_LINE + count), line)
+        for text in shown:
+            self.assertIn(text, line)
+        for text in absent:
+            self.assertNotIn(text, diag)
+        order = [
+            next(
+                at
+                for at, each in enumerate(diag.splitlines())
+                if each.startswith(start)
+            )
+            for start in ("GEMINI ARM READ DENIES", BROKEN_LINE, "GEMINI ARM FAILED")
+        ]
+        self.assertEqual(sorted(order), order, diag)
+        return failed
+
+    # Cells 1 and 2: the recorded runs that recovered.
+    def test_a_whole_recorded_answer_after_a_break_publishes(self) -> None:
+        """Cell 1: each of the two whole recordings publishes exactly its recorded answer."""
+        for kind, count in RECORDED_WHOLE.items():
+            with self.subTest(kind=kind):
+                steps, log, result = _recorded(kind)
+                answer = result["response"]
+                self.assertPublishes(
+                    steps,
+                    log,
+                    count,
+                    result=result,
+                    published=answer if answer.endswith("\n") else answer + "\n",
+                )
+
+    def test_the_log_of_every_recovered_run_is_accepted(self) -> None:
+        """Cell 2: the recorded steps and log lines of each of the six recovered runs, then a short written answer. One
+        answer has CRLF line ends and an ANSI colour: its pieces equal the response as returned, and it publishes in
+        its normalized form."""
+        for kind, count in RECOVERED.items():
+            with self.subTest(kind=kind):
+                steps, log = _recorded_until_the_last_break(kind)
+                self.assertPublishes([*steps, *_written_answer()], log, count)
+        with self.subTest(kind="eof-mid-answer", answer="CRLF and a colour"):
+            steps, log = _recorded_until_the_last_break("eof-mid-answer")
+            returned = (
+                "\x1b[32mVERDICT: APPROVE\x1b[0m\r\nQ1: 0\r\nVERDICT: APPROVE\r\n"
+            )
+            self.assertPublishes(
+                [*steps, *_written_answer(returned)],
+                log,
+                response=returned,
+                published="VERDICT: APPROVE\nQ1: 0\nVERDICT: APPROVE\n",
+            )
+
+    # Cell 3: the CLI gives up.
+    GIVE_UP_RESULT = {
+        "status": "ERROR",
+        "response": "",
+        "error": "There was a network issue connecting to the server, please try again.",
+        "finished_reason": "error",
+    }
+
+    def test_a_recorded_give_up_says_how_many_requests_broke_and_why(self) -> None:
+        """Cell 3: both recorded give-ups refuse, and the reason ends with the count and the CLI's own error; without a
+        `result` event it ends with the count alone."""
+        for kind, (number, causes) in GAVE_UP.items():
+            steps, log, result = _recorded(kind)
+            counted = f"; {number} requests to the service broke before that ({causes})"
+            own = f"{counted}; the CLI's own error: '{result['error']}'"
+            for case, given, ending in (
+                ("as recorded", result, own),
+                ("no result event", None, counted),
+            ):
+                with self.subTest(kind=kind, case=case):
+                    failed = self.assertRefuses(
+                        steps,
+                        log,
+                        "the CLI exited 3 ",
+                        count=f"{number} ({causes})",
+                        result=given,
+                        rc=3,
+                    )
+                    self.assertTrue(failed.endswith(ending), failed)
+
+    def test_a_give_up_on_a_reason_outside_the_list_shows_it(self) -> None:
+        """Cell 3: the capacity error; a JSON body over several lines, its lines stripped and joined up to the next
+        headed line (the body is written, no run recorded one); and of 25 very short lines the 20th but not the 21st.
+        """
+
+        def cut(*body: str) -> list:
+            text = "\n".join(
+                [
+                    "Run: attempt 1 failed (request failed: {",
+                    *body,
+                    "}), retrying in 4s",
+                ]
+            )
+            return [
+                *glog("machine_generate", text).split("\n"),
+                glog("other", "THE NEXT HEADED LINE"),
+            ]
+
+        deep = " " * 24
+        for case, log, words in (
+            ("capacity", [_retry(f"request failed: {CAPACITY}")], ("code 503",)),
+            (
+                "a JSON body",
+                cut('  "error": {', '    "code": 503', "  }"),
+                ('{ "error": { "code": 503 } }), retrying in 4s',),
+            ),
+            (
+                "a deeply indented JSON body",
+                cut(
+                    f'{deep}"error": {{',
+                    f'{deep}"code": 503,',
+                    f'{deep}"message": "The model is overloaded.",',
+                    f'{deep}"status": "UNAVAILABLE"',
+                    f"{deep}}}",
+                ),
+                ('"code": 503, "message"', '"status": "UNAVAILABLE" } }), retrying'),
+            ),
+            ("25 lines", cut(*(f"L{number}" for number in range(1, 26))), (" L20",)),
+        ):
+            with self.subTest(case=case):
+                self.assertRefuses(
+                    [_break()],
+                    log,
+                    "the CLI exited 3 ",
+                    "broke before that (other: 1); the first other: 'Run: attempt 1 ",
+                    *words,
+                    count=ONE_OTHER,
+                    shown=words,
+                    absent=("THE NEXT HEADED LINE", "L21", "\\x0a"),
+                    result=self.GIVE_UP_RESULT,
+                    rc=3,
+                )
+
+    def test_the_clis_own_error_is_shown_masked(self) -> None:
+        """Cell 3: a `result.error` that is the error text the recorded run wrote to stderr shows `connection refused`
+        and neither the URL nor the address; one that is an object is shown, masked the same way.
+        """
+        lines = (
+            (BROKEN_REQUESTS / "refused-until-the-cli-gives-up.stderr.txt")
+            .read_text(encoding="utf-8")
+            .splitlines()
+        )
+        (recorded,) = [
+            json.loads(line.split("AGY_ERROR: ", 1)[1])["short_error"]
+            for line in lines
+            if line.startswith("AGY_ERROR: ")
+        ]
+        self.assertIn("googleapis.com", recorded)
+        written = {"code": 503, "message": "https://h.example/a?key=SECRET 1.2.3.4"}
+        for case, error, words in (
+            (
+                "recorded",
+                recorded,
+                ('Post "<url>": ', "<address>", "connection refused"),
+            ),
+            ("an object", written, ("'{'code': 503, 'message': '<url> <address>'}'",)),
+        ):
+            with self.subTest(case=case):
+                self.assertRefuses(
+                    [_break()],
+                    [_retry(EARLY_END)],
+                    "the CLI exited 3 ",
+                    "; the CLI's own error: '",
+                    *words,
+                    absent=("googleapis", "https://", "127.0.0.1", "SECRET", "1.2.3.4"),
+                    result={**self.GIVE_UP_RESULT, "error": error},
+                    rc=3,
+                )
+
+    def test_the_clis_own_error_is_shown_masked_after_exit_0(self) -> None:
+        """Beside cell 3: with exit 0 a round with a broken request reaches the two refusals that print the CLI's own
+        error, one for a status that is not `SUCCESS` and one for an error beside the response. Both mask it.
+        """
+        error = (
+            f'Post "https://h.googleapis.com/a?key=SECRET": read tcp {PAIR}: '
+            f"someone@example.com {FIXTURE_USER} LAST"
+        )
+        for status, words in (
+            ("SUCCESS", "the CLI reported an error beside its response: "),
+            ("ERROR", "the CLI reported status 'ERROR': "),
+        ):
+            with self.subTest(status=status):
+                self.assertRefuses(
+                    [_break(), *_written_answer()],
+                    [_retry(EARLY_END)],
+                    f"{words}'Post \"<url>\": read tcp <address>-><address>: <redacted> <redacted> LAST'",
+                    absent=self.SECRETS,
+                    result={"status": status, "response": REVIEW_TEXT, "error": error},
+                )
+
+    def test_a_very_long_error_is_masked_in_time(self) -> None:
+        """The masks run in time proportional to the text: 2.4 MB that a pattern without a bound, or a zone that runs past
+        the next bracket, would search again from every character. The limit is generous (the round takes about two
+        seconds)."""
+        self.assertRefuses(
+            [_break()],
+            [_retry(EARLY_END)],
+            "; the CLI's own error: '",
+            result={
+                **self.GIVE_UP_RESULT,
+                "error": "["
+                + ":" * 1_000_000
+                + " "
+                + ":." * 500_000
+                + "[::%" * 100_000,
+            },
+            rc=3,
+            timeout=40,
+        )
+
+    # Cell 4: the step's shape.
+    def test_a_step_of_another_shape_stops_the_run(self) -> None:
+        """Cell 4: another state, an extra key, a delegate's `tool_name` and a `tool_info` each refuse at the event, for
+        the shape. The log line of the broken request exists, so its cause is counted too.
+        """
+        for changed, words in (
+            ({"state": "ERROR"}, "the state 'ERROR'"),
+            ({"text": "x"}, "the key 'text'"),
+            ({"tool_name": "browser_subagent"}, "the key 'tool_name'"),
+            ({"tool_info": {"name": "read_file"}}, "the key 'tool_info'"),
+        ):
+            with self.subTest(changed=changed):
+                self.assertRefuses(
+                    [_break(**changed), *_written_answer()],
+                    [_retry(EARLY_END)],
+                    f"the CLI reported an 'error_message' step with {words}",
+                )
+
+    def test_a_text_or_a_code_beside_the_shape_stops_the_run(self) -> None:
+        """Beside cell 4, stricter than the plan (all 20 recorded events are so): a key beside the step in its event, and
+        a `duration_seconds` that is no number, are a text or a code the CLI began to give, so they refuse as well.
+        """
+        no_number = "a 'duration_seconds' that is not a number"
+        for case, step, beside, words in (
+            ("event", _break(), {"error": {"code": 503}}, "the key 'error' beside it"),
+            ("text", _break(duration_seconds="503 No capacity"), {}, no_number),
+            ("boolean", _break(duration_seconds=True), {}, no_number),
+            ("null", _break(duration_seconds=None), {}, no_number),
+        ):
+            with self.subTest(case=case):
+                events = [
+                    {"event": "step_update", "step_update": each}
+                    for each in (step, *_written_answer())
+                ]
+                self.assertRefuses(
+                    [],
+                    [_retry(EARLY_END)],
+                    f"the CLI reported an 'error_message' step with {words}",
+                    raw_events=[{**events[0], **beside}, *events[1:]],
+                )
+
+    # Cells 5 to 10: the log.
+    def test_the_log_must_name_as_many_requests_as_the_stream(self) -> None:
+        """Cell 5: one log line fewer than steps, one more and none each refuse, with their count. In the second a reset is
+        logged before an idle timeout, and the count still names the idle timeout first.
+        """
+        reset = _retry(
+            f"stream reading error: read tcp {PAIR}: read: connection reset by peer"
+        )
+        idle = _retry(
+            "request failed: stream idle timeout (5m0s): context deadline exceeded"
+        )
+        for log, count in (
+            ([_retry(EARLY_END)], "2 (early end: 1, not logged: 1)"),
+            (
+                [reset, idle, _retry(EARLY_END)],
+                "2 (idle timeout: 1, early end: 1, connection error: 1, without a step: 1)",
+            ),
+            ([], "2 (not logged: 2)"),
+        ):
+            with self.subTest(count=count):
+                self.assertRefuses(
+                    [_break(), _break(51), *_written_answer()],
+                    log,
+                    f"the stream reported 2 broken request(s) and the CLI log names {len(log)};",
+                    count=count,
+                )
+
+    def test_the_log_conditions_are_judged_in_their_order(self) -> None:
+        """Cell 5 and plan §2.2: a refused reason is named before the number, the number before a wording of condition 4,
+        and each of them before what the answer lacks (§2.3)."""
+        refused = _retry(f"request failed: {CAPACITY}")
+        wording = glog("machine_generate", next(iter(CLI_CHANGES)))
+        cause = "in a shape or with a cause that is not an accepted one: 'Run: attempt 1 failed (request failed: "
+        number = "the stream reported 2 broken request(s) and the CLI log names 1;"
+        two = [_break(), _break(51), *_written_answer()]
+        one_missing = "2 (early end: 1, not logged: 1)"
+        for case, steps, log, words, count, response in (
+            (
+                "a refused reason and a line too few",
+                two,
+                [refused],
+                cause,
+                "2 (other: 1, not logged: 1); the first other: '",
+                REVIEW_TEXT,
+            ),
+            (
+                "a refused reason and a wording",
+                [_break(), *_written_answer()],
+                [wording, refused],
+                cause,
+                ONE_OTHER,
+                REVIEW_TEXT,
+            ),
+            (
+                "a line too few and a wording",
+                two,
+                [_retry(EARLY_END), wording],
+                number,
+                one_missing,
+                REVIEW_TEXT,
+            ),
+            (
+                "a line too few and another response",
+                two,
+                [_retry(EARLY_END)],
+                number,
+                one_missing,
+                "other\n",
+            ),
+        ):
+            with self.subTest(case=case):
+                self.assertRefuses(steps, log, words, count=count, response=response)
+
+    def test_a_retry_line_of_another_shape_refuses(self) -> None:
+        """Cell 6: a `Run: ` line of another shape beside the right one is an `other`. Then, alone: a text after or as the
+        retry's duration, a text in the attempt's number, a number that is none (`0`, `01`), and a digit of another
+        script in either."""
+        with self.subTest(case="beside the right line"):
+            self.assertRefuses(
+                [_break(), *_written_answer()],
+                [
+                    _retry(EARLY_END),
+                    glog(
+                        "machine_generate",
+                        f"Run: attempt 1 failed ({EARLY_END}), giving up",
+                    ),
+                ],
+                "in a shape or with a cause that is not an accepted one: 'Run: attempt 1 ",
+                "), giving up'",
+                count="1 (early end: 1, other: 1, without a step: 1); the first other: '",
+            )
+        for line in (
+            _retry(EARLY_END, wait="4s with model gemini-3.6-flash-high"),
+            _retry(EARLY_END, wait="a while"),
+            _retry(EARLY_END, attempt="1 failed (HTTP 503), resumed; attempt 2"),
+            _retry(EARLY_END, attempt="0"),
+            _retry(EARLY_END, attempt="01"),
+            _retry(EARLY_END, attempt="1\u0661"),
+            _retry(EARLY_END, wait="\u0664s"),
+        ):
+            with self.subTest(line=line):
+                self.assertRefuses(
+                    [_break(), *_written_answer()],
+                    [line],
+                    "in a shape or with a cause that is not an accepted one: 'Run: attempt ",
+                    count=ONE_OTHER,
+                )
+
+    def test_a_reason_outside_the_list_refuses(self) -> None:
+        """Cell 7: the recorded capacity error (plan R13), and written reasons: each carries the service's words, a
+        failure that is no connection's, or a text or an address that is none, in a place where the list takes no free
+        text."""
+        lookup = "dial tcp: lookup h on 10.0.0.1:53: read udp 10.0.0.2:5->10.0.0.1:53"
+        for reason in (
+            f"request failed: {CAPACITY}",
+            f"request failed: {POST}tls: failed to verify certificate: x509: certificate signed by unknown authority",
+            f"request failed: {POST}EOF",
+            "unexpected EOF",
+            f"{EARLY_END}: RESOURCE_EXHAUSTED",
+            f"stream reading error: read tcp {PAIR}: 503 Service Unavailable",
+            f"request failed: {POST}dial tcp: remote error: tls: bad certificate",
+            f"stream reading error: read tcp {PAIR}: read: connection reset by peer: quota",
+            'request failed: Post "https://h/a": 503 Service Unavailable "x": unexpected EOF',
+            "request failed: stream idle timeout (503 quota): context deadline exceeded",
+            f"request failed: {POST}dial tcp: lookup h: 503 Service Unavailable",
+            f"request failed: {POST}dial tcp 1.2.3.4:443:503:0: i/o timeout",
+            f"request failed: {POST}{lookup}: 503 quota",
+            f"request failed: {POST}dial tcp 1.2.3.\u0664:443: i/o timeout",
+        ):
+            with self.subTest(reason=reason):
+                self.assertRefuses(
+                    [_break(), *_written_answer()],
+                    [_retry(reason)],
+                    "in a shape or with a cause that is not an accepted one: 'Run: attempt 1 failed (",
+                    count=f"{ONE_OTHER}Run: attempt 1 failed (",
+                )
+
+    def test_a_lost_connection_no_run_recorded_is_accepted(self) -> None:
+        """Cell 8: wordings that no run of this adapter recorded, each with its source: Go's `net.OpError` and its name
+        lookup (R5), the system's words for its error numbers (R5), a stored conversation (R13), and the vendor's
+        changelog (R11). Each part of the list that no recorded line needs stands in one of them; the idle timeouts are
+        the recorded wording (R4) with Go's other spellings of a duration."""
+        error, lost = "1 (connection error: 1)", "1 (connection lost: 1)"
+        idle, server = "1 (idle timeout: 1)", "dial tcp: lookup a.b.com on 10.0.0.1:53"
+        for cause, count in (
+            ("dial tcp: lookup a.b.com on 10.0.0.1:53: no such host", error),  # R5
+            ("dial tcp: lookup a.b.com: no such host", error),  # R5
+            ("dial tcp 1.2.3.4:443: connect: network is unreachable", error),  # R5
+            ("dial tcp [2607:f8b0::200a]:443: connect: no route to host", error),  # R5
+            ("dial tcp [fe80::1%en0]:443: connect: no route to host", error),  # R5
+            ("dial tcp 1.2.3.4:443: i/o timeout", error),  # R5
+            (f"write tcp {PAIR}: write: broken pipe", error),  # R5
+            (
+                "dial tcp 1.2.3.4:443: connect: can't assign requested address",
+                error,
+            ),  # R5
+            ("dial tcp 1.2.3.4:443: connect: host is down", error),  # R5
+            ("dial tcp 1.2.3.4:443: connect: network is down", error),  # R5
+            (
+                f"read tcp {PAIR}: read: network dropped connection on reset",
+                error,
+            ),  # R5
+            (f"write tcp {PAIR}: write: socket is not connected", error),  # R5
+            (f"write tcp {PAIR}: software caused connection abort", error),  # R5
+            ("dial tcp: lookup a.b.com: i/o timeout", error),  # R5
+            (f"{server}: dial udp 10.0.0.1:53: connect: network is down", error),  # R5
+            (f"{server}: read udp 10.0.0.2:5->10.0.0.1:53: i/o timeout", error),  # R5
+            (f"{server}: write udp 10.0.0.2:5->10.0.0.1:53: broken pipe", error),  # R5
+            *(
+                (f"stream idle timeout ({wait}): context deadline exceeded", idle)
+                for wait in ("1h0m0s", "500ms", "250µs", "100ns")
+            ),
+            (f"read tcp {PAIR}: read: operation timed out", error),  # R13
+            ("http2: client connection lost", lost),  # R11, CLI 1.4.1
+            (
+                "http2: client connection force closed via ClientConn.Close",
+                lost,
+            ),  # R11, CLI 1.5.8
+            ("http2: timeout awaiting response headers", lost),  # R11, CLI 1.5.3
+        ):
+            with self.subTest(cause=cause):
+                self.assertPublishes(
+                    [_break(), *_written_answer()],
+                    [_retry(f"request failed: {'' if count == idle else POST}{cause}")],
+                    count,
+                )
+
+    # What a shown text must not hold, each in a short text whose last word is still shown, so `_echo`'s cut at 160
+    # characters is never the reason it is absent: (the text, what stands in its place).
+    MASKED = (
+        ('Post "https://h.googleapis.com/a?key=SECRET": LAST', '"<url>": '),
+        ('Post "https://[2607:f8b0::1]:443/a?key=SECRET": LAST', '"<url>": '),
+        ('Post "https://h.googleapis.com/a?f=(b)[c]&key=SECRET": LAST', '"<url>": '),
+        ("Post \"https://h.googleapis.com/a?q='x'&key=SECRET\": LAST", '"<url>": '),
+        (f"weird tcp {PAIR}: LAST", "tcp <address>-><address>: "),
+        (
+            "weird [fe80::1c2a%en0]:5->[2607:f8b0::1]:443 LAST",
+            "weird <address>-><address> ",
+        ),
+        ('Post "http://h.googleapis.com/a?key=SECRET": LAST', '"<url>": '),
+        ("weird 2001:db8::7 LAST", "weird <address> "),
+        ("weird 2001:db8:0:0:0:0:0:7 LAST", "weird <address> "),
+        ("weird 2001:db8::1.2.3.4 LAST", "weird <address> "),
+        ("weird fe80::1c2a%en0 LAST", "weird <address> "),
+        ("lookup h on 10.0.0.1:53: LAST", "lookup h on <address>: "),
+        ("denied for someone@example.com LAST", "denied for <redacted> "),
+        (f"denied for {FIXTURE_USER} LAST", "denied for <redacted> "),
+    )
+    SECRETS = (
+        "googleapis",
+        "SECRET",
+        "10.0.0.",
+        "1.2.3.4",
+        "fe80::",
+        "%en0",
+        "2607:f8b0",
+        "2001:db8",
+        "example.com",
+        FIXTURE_USER,
+    )
+
+    def _assert_each_text_is_masked(self, line) -> None:
+        for text, instead in self.MASKED:
+            with self.subTest(text=text):
+                self.assertRefuses(
+                    [_break(), *_written_answer()],
+                    [line(text)],
+                    f"{instead}LAST",
+                    count=ONE_OTHER,
+                    shown=(f"{instead}LAST",),
+                    absent=self.SECRETS,
+                )
+
+    def test_a_shown_reason_holds_no_url_address_or_name(self) -> None:
+        """Cell 9: what a refusal shows of a reason outside the list (`MASKED`)."""
+        self._assert_each_text_is_masked(lambda text: _retry(f"request failed: {text}"))
+
+    def test_a_shown_line_of_another_shape_holds_no_url_address_or_name(self) -> None:
+        """Cell 9: what a refusal shows of a `Run: ` line of another shape (`MASKED`)."""
+        self._assert_each_text_is_masked(
+            lambda text: glog("machine_generate", f"Run: gave up: {text}")
+        )
+
+    def test_a_whole_line_is_shown_alone_and_the_first_one_only(self) -> None:
+        """Cell 9: a whole line with a refused reason was not cut, so the header-less line after it (another program's) is
+        not joined to it; and of two different refused lines the first is shown."""
+        for case, steps, log, count, word, absent in (
+            (
+                "a line without a header after it",
+                [_break()],
+                [_retry("request failed: HTTP 429"), "hook says: ANOTHER PROGRAM"],
+                f"{ONE_OTHER}Run: attempt 1 failed (request failed: HTTP 429), retrying in 4s'",
+                "HTTP 429), retrying in 4s'",
+                "ANOTHER PROGRAM",
+            ),
+            (
+                "two refused lines",
+                [_break(), _break(51)],
+                [_retry("request failed: FIRST"), _retry("request failed: SECOND")],
+                "2 (other: 2); the first other: 'Run: attempt 1 failed (request failed: FIRST)",
+                "FIRST",
+                "SECOND",
+            ),
+        ):
+            with self.subTest(case=case):
+                self.assertRefuses(
+                    [*steps, *_written_answer()],
+                    log,
+                    word,
+                    count=count,
+                    absent=(absent,),
+                )
+
+    def test_an_answer_continued_or_a_model_changed_by_the_cli_refuses(self) -> None:
+        """Cell 10: each of condition 4's four wordings, beside an accepted broken request. One that a line break
+        cut (its text is written) is shown with the lines after it."""
+        for wording, what in CLI_CHANGES.items():
+            with self.subTest(wording=wording):
+                self.assertRefuses(
+                    [_break(), *_written_answer()],
+                    [_retry(EARLY_END), glog("machine_generate", wording)],
+                    f"the CLI {what}: '{wording}'",
+                )
+        with self.subTest(case="cut at a line break"):
+            cut = (
+                "Resuming stream generation from continuation checkpoint after an error ({\n"
+                '  "code": 503\n})'
+            )
+            self.assertRefuses(
+                [_break(), *_written_answer()],
+                [_retry(EARLY_END), *glog("machine_generate", cut).split("\n")],
+                "the CLI continued an answer inside one step: 'Resuming ",
+                '({ "code": 503 })\'',
+            )
+
+    # Cells 11 to 13: the answer.
+    def test_an_answer_from_before_the_last_break_refuses(self) -> None:
+        """Cell 11: the published answer must come whole after the last broken request, in a step that had no text before
+        any of them, whatever `result.response` holds."""
+        none = "no answer followed the last broken request"
+        before = "the answer went on in a step from before a broken request"
+        answer = _written_answer(index=40)
+        two = "2 (early end: 2)"
+        for case, steps, words, count in (
+            ("a DONE answer, then the break", [*answer, _break()], none, ONE_EARLY_END),
+            (
+                "the same, then a step without text",
+                [*answer, _break(), _answer_event(95, "DONE")],
+                none,
+                ONE_EARLY_END,
+            ),
+            (
+                "a break between two pieces of one step",
+                [answer[0], _break(), *answer[1:]],
+                before,
+                ONE_EARLY_END,
+            ),
+            (
+                "a break, a whole answer, a second break",
+                [_break(), *_written_answer(index=60), _break(61)],
+                none,
+                two,
+            ),
+            (
+                "a piece, two breaks, a second piece",
+                [
+                    _answer_event(40, "ACTIVE", "VERDICT: "),
+                    _break(),
+                    _break(51),
+                    _answer_event(40, "DONE", REVIEW_TEXT),
+                ],
+                before,
+                two,
+            ),
+            (
+                "a piece that is not a string, a break, the rest in the same step",
+                [_answer_event(40, "ACTIVE", 5), _break(), *answer],
+                before,
+                ONE_EARLY_END,
+            ),
+            (
+                "text in step '7', a break, the answer in step 7",
+                [
+                    _answer_event("7", "ACTIVE", "half"),
+                    _break(),
+                    *_written_answer(index=7),
+                ],
+                before,
+                ONE_EARLY_END,
+            ),
+        ):
+            with self.subTest(case=case):
+                self.assertRefuses(
+                    steps, [_retry(EARLY_END)] * int(count[0]), words, count=count
+                )
+
+    def test_an_answer_begun_again_after_the_last_break_publishes(self) -> None:
+        """Cell 11: what came before the break is forgotten, but for which steps had text: a piece that is not a string,
+        and a step that began, or said `ERROR`, without text. A step begins with its first event after the break, so a
+        tool step before that is not one that followed it."""
+        answer = _written_answer(index=40)
+        for case, steps in (
+            (
+                "a piece that is not a string, then a new step",
+                [_answer_event(40, "ACTIVE", 5), _break(), *_written_answer()],
+            ),
+            (
+                "a step that began without text",
+                [_answer_event(40, "ACTIVE"), _break(), *answer],
+            ),
+            (
+                "a step that said ERROR without text",
+                [_answer_event(40, "ERROR"), _break(), *answer],
+            ),
+            (
+                "a step that began without text, a tool step after the break",
+                [
+                    _answer_event(40, "ACTIVE"),
+                    _break(),
+                    _read_step(60, f"{{CWD}}/{PLAN_REL}"),
+                    *answer,
+                ],
+            ),
+        ):
+            with self.subTest(case=case):
+                self.assertPublishes(steps, [_retry(EARLY_END)])
+
+    def test_an_answer_that_is_not_the_response_refuses(self) -> None:
+        """Cell 12: the response holds the cut half before the new answer, or less than the answer; no piece came at all;
+        or two steps have text and the response is only the last one's."""
+        differs = "the response differs from the pieces of the answer step"
+        for case, steps, response, words in (
+            (
+                "the cut half first",
+                [_answer_event(40, "ERROR", "half "), _break(), *_written_answer()],
+                f"half {REVIEW_TEXT}",
+                differs,
+            ),
+            ("shorter", [_break(), *_written_answer()], REVIEW_TEXT[:-10], differs),
+            (
+                "no piece",
+                [_break(), _answer_event(95, "DONE")],
+                REVIEW_TEXT,
+                "no answer followed the last broken request",
+            ),
+            (
+                "two steps with text",
+                [_break(), _answer_event(80, "DONE", "a "), *_written_answer()],
+                REVIEW_TEXT,
+                "2 answer steps after the last broken request have text; exactly one",
+            ),
+        ):
+            with self.subTest(case=case):
+                self.assertRefuses(steps, [_retry(EARLY_END)], words, response=response)
+
+    def test_the_answer_conditions_are_judged_in_their_order(self) -> None:
+        """Plan §2.3: of two reasons that both apply, the first is given: how many steps have text, a step from before the
+        break, what followed the answer step, its state, and the response last."""
+        half, followed = _answer_event(40, "ACTIVE", "half "), _read_step(91, "{CWD}/x")
+        for case, steps, response, words in (
+            (
+                "two steps with text, one from before the break",
+                [half, _break(), _answer_event(40, "DONE", "a "), *_written_answer()],
+                REVIEW_TEXT,
+                "2 answer steps after the last broken request have text; exactly one",
+            ),
+            (
+                "a step from before the break, then a tool step",
+                [half, _break(), *_written_answer(index=40), followed],
+                REVIEW_TEXT,
+                "the answer went on in a step from before a broken request",
+            ),
+            (
+                "a tool step after the answer, another response",
+                [_break(), *_written_answer(), followed],
+                "other\n",
+                "the run went on after the answer step, with a step of type 'tool'",
+            ),
+            (
+                "an answer that did not end, another response",
+                [_break(), *_written_answer(state="ACTIVE")],
+                "other\n",
+                "the answer step's last state is 'ACTIVE', not 'DONE'",
+            ),
+        ):
+            with self.subTest(case=case):
+                self.assertRefuses(steps, [_retry(EARLY_END)], words, response=response)
+
+    def test_a_piece_without_text_or_number_refuses(self) -> None:
+        """Cell 12: every piece after the last break is a string in a step whose number is an integer from 0 up. A piece
+        that is not a string (null included) is named first, wherever it stands; an empty one needs a number too.
+        """
+        text = "a piece of the answer after the last broken request is not text"
+        number = "a piece of the answer after the last broken request stands in a step without"
+        for case, steps, response, words in (
+            (
+                "5 beside the right pieces",
+                [_answer_event(90, "ACTIVE", 5), *_written_answer()],
+                REVIEW_TEXT,
+                text,
+            ),
+            (
+                "null after the whole answer",
+                [*_written_answer(state="ACTIVE"), _answer_event(90, "DONE", None)],
+                REVIEW_TEXT,
+                text,
+            ),
+            (
+                "5 in a step without a number",
+                [_answer_event(_ABSENT, "ACTIVE", 5), *_written_answer()],
+                REVIEW_TEXT,
+                text,
+            ),
+            (
+                "two steps without a number, the response both",
+                [
+                    _answer_event(_ABSENT, "DONE", "a "),
+                    *_written_answer(index=_ABSENT),
+                ],
+                f"a {REVIEW_TEXT}",
+                number,
+            ),
+            (
+                "an empty piece without a number",
+                [_answer_event(_ABSENT, "DONE", ""), *_written_answer()],
+                REVIEW_TEXT,
+                number,
+            ),
+            *(
+                (repr(index), _written_answer(index=index), REVIEW_TEXT, number)
+                for index in (True, -1, "7", 7.0)
+            ),
+        ):
+            with self.subTest(case=case):
+                self.assertRefuses(
+                    [_break(), *steps], [_retry(EARLY_END)], words, response=response
+                )
+
+    def test_an_empty_piece_and_step_zero_change_nothing(self) -> None:
+        """Cell 12: an empty piece in an earlier step after the break is no text, and 0 is a step's number."""
+        for case, steps in (
+            ("an empty piece", [_answer_event(88, "DONE", ""), *_written_answer()]),
+            ("step 0", _written_answer(index=0)),
+        ):
+            with self.subTest(case=case):
+                self.assertPublishes([_break(), *steps], [_retry(EARLY_END)])
+
+    def test_an_answer_step_that_did_not_end_once_refuses(self) -> None:
+        """Cell 13: the answer step ends `ERROR` or stays `ACTIVE` while the result says `SUCCESS`, or said `ERROR` before
+        its `DONE`. Stricter than the plan (no recorded answer step does it): any event after its `DONE`.
+        """
+        again = "the answer step went on after it had ended 'DONE'"
+        for case, steps, response, words in (
+            *(
+                (
+                    state,
+                    _written_answer(state=state),
+                    REVIEW_TEXT,
+                    f"the answer step's last state is {state!r}, not 'DONE'",
+                )
+                for state in ("ERROR", "ACTIVE")
+            ),
+            (
+                "ERROR, then DONE",
+                [*_written_answer(state="ERROR"), _answer_event(90, "DONE")],
+                REVIEW_TEXT,
+                "the answer step reported the state 'ERROR' before it ended 'DONE'",
+            ),
+            (
+                "half, DONE, then the whole answer, the response both",
+                [_answer_event(90, "DONE", "half "), *_written_answer()],
+                f"half {REVIEW_TEXT}",
+                again,
+            ),
+            (
+                "a second DONE without a piece",
+                [*_written_answer(), _answer_event(90, "DONE")],
+                REVIEW_TEXT,
+                again,
+            ),
+            (
+                "DONE without text, then the whole answer",
+                [_answer_event(90, "DONE"), *_written_answer()],
+                REVIEW_TEXT,
+                again,
+            ),
+        ):
+            with self.subTest(case=case):
+                self.assertRefuses(
+                    [_break(), *steps], [_retry(EARLY_END)], words, response=response
+                )
+
+    def test_a_step_after_the_answer_refuses(self) -> None:
+        """Cell 13: nothing but its own events may follow the answer step once it began: no tool step, one that has its
+        number included, and no other answer step, with or without text. The first event that followed is named.
+        """
+        plan = f"{{CWD}}/{PLAN_REL}"
+        asked = _read_step(91, plan, output=_ABSENT, state="ACTIVE")
+        answer = _written_answer()
+        for case, steps, step_type, state in (
+            (
+                "a tool step that ended",
+                [*answer, asked, _read_step(91, plan)],
+                "tool",
+                "ACTIVE",
+            ),
+            ("one that never ended", [*answer, asked], "tool", "ACTIVE"),
+            (
+                "one with the answer's number",
+                [*answer, _read_step(90, plan)],
+                "tool",
+                "DONE",
+            ),
+            (
+                "a tool step, then an answer step without text",
+                [*answer, _read_step(91, plan), _answer_event(92, "DONE")],
+                "tool",
+                "DONE",
+            ),
+            (
+                "the ERROR of an earlier answer step without text",
+                [_answer_event(88, "ACTIVE"), *answer, _answer_event(88, "ERROR")],
+                "agent_response",
+                "ERROR",
+            ),
+            *(
+                (
+                    f"step {index}, then {other!r}",
+                    [
+                        *_written_answer(index=index, state=state),
+                        _answer_event(other, "DONE"),
+                    ],
+                    "agent_response",
+                    "DONE",
+                )
+                for index, state, other in (
+                    (7, "ACTIVE", "7"),
+                    (7, "ACTIVE", 7.0),
+                    (1, "DONE", True),
+                )
+            ),
+            (
+                "the step began without text, a tool step, then the answer in it",
+                [_answer_event(90, "ACTIVE"), _read_step(80, plan), *answer],
+                "tool",
+                "DONE",
+            ),
+        ):
+            with self.subTest(case=case):
+                self.assertRefuses(
+                    [_break(), *steps],
+                    [_retry(EARLY_END)],
+                    f"the run went on after the answer step, with a step of type {step_type!r} in state {state!r}",
+                )
+
+    # Cells 14 to 17: every other round, every other check, and the log's reading.
+    def test_a_round_without_a_broken_request_meets_no_new_check(self) -> None:
+        """Cell 14 (goal 3), green before the change and after it: with no `error_message` step nothing that §2.2 and §2.3
+        refuse is looked at, and no `BROKEN REQUESTS` line is printed."""
+        other_shape = glog("machine_generate", "Run: gave up")
+        for case, steps, log in (
+            ("plain", [], []),
+            ("a Run: line of another shape", [], [other_shape]),
+            ("an accepted Run: line", [], [_retry(EARLY_END)]),
+            *(
+                (wording, [], [glog("machine_generate", wording)])
+                for wording in CLI_CHANGES
+            ),
+            ("another response than the pieces", _written_answer("other"), []),
+            ("a piece that is not a string", [_answer_event(90, "DONE", 5)], []),
+            ("a step_index that is a list", [_answer_event([1], "DONE", "x")], []),
+        ):
+            with self.subTest(case=case):
+                rc, transcript, diag = self._round(steps, log)
+                self.assertEqual(0, rc, diag)
+                self.assertEqual(REVIEW_TEXT.encode(), transcript)
+                self.assertEqual([], _broken_lines(diag))
+
+    def test_a_broken_request_excuses_no_other_check(self) -> None:
+        """Cell 15: with an accepted broken request, a foreign label, a denied command that never ended and a missing plan
+        read each refuse for their own reason, and the `BROKEN REQUESTS` line stands after the `READ DENIES` line.
+        """
+        steps = [_break(), *_written_answer()]
+        good = good_case()["review"]
+        cases: tuple = (
+            (
+                "a foreign label",
+                {
+                    "log": [
+                        *(line.replace(LABEL, "Other") for line in good["log"]),
+                        _retry(EARLY_END),
+                    ]
+                },
+                "the CLI propagated model label(s) ['Other']",
+            ),
+            (
+                "a pending denied command",
+                {
+                    "steps": [
+                        *good["steps"],
+                        *steps,
+                        _tool_step(97, "run_command", "ACTIVE"),
+                    ]
+                },
+                "'run_command' call (step 97) started and never ended",
+            ),
+            (
+                "a missing plan read",
+                {"steps": [*_without_the_plan_read(good["steps"]), *steps]},
+                PLAN_NOT_READ,
+            ),
+        )
+        for case, changed, words in cases:
+            with self.subTest(case=case):
+                self.assertRefuses(steps, [_retry(EARLY_END)], words, **changed)
+
+    def test_a_retry_line_quoted_elsewhere_counts_for_nothing(self) -> None:
+        """Cell 16: beside one recorded broken request and its line, a retry's text and condition 4's wordings change
+        nothing inside another message, or on a line without a glog header, and the round publishes.
+        """
+        steps, log = _recorded_until_the_last_break("eof-mid-answer")
+        texts = [log[0].split("] ", 1)[1], *CLI_CHANGES]
+        self.assertTrue(texts[0].startswith("Run: attempt 1 failed ("), texts[0])
+        for case, quoted in (
+            (
+                "inside another message",
+                [glog("hook_runner", f"the hook said: {text}") for text in texts],
+            ),
+            ("without a header", texts),
+        ):
+            with self.subTest(case=case):
+                self.assertPublishes([*steps, *_written_answer()], [*log, *quoted])
+
+    def test_a_log_that_cannot_be_read_names_no_request(self) -> None:
+        """Cell 17: with an unreadable log, or one over the size cap (lowered here, in the fixture's own copy of the
+        adapter), every broken request is `not logged`; the round refuses for the log, and a give-up for its exit.
+        """
+        none = "1 (not logged: 1)"
+        with self.subTest(case="unreadable"):
+            self.assertRefuses(
+                [_break(), *_written_answer()],
+                [_retry(EARLY_END)],
+                "could not read the CLI log",
+                count=none,
+                chmod={f"{self.leaf}.agylog": 0},
+            )
+        adapter = self.review / ADAPTER.name
+        text = adapter.read_text(encoding="utf-8")
+        cap = "_LOG_CAP = 64 * 1024 * 1024\n"
+        self.assertEqual(1, text.count(cap))
+        adapter.write_text(text.replace(cap, "_LOG_CAP = 100_000\n"), encoding="utf-8")
+        log = [_retry(EARLY_END), *[glog("other", "y" * 10_000)] * 11]
+        with self.subTest(case="over the cap"):
+            self.assertRefuses(
+                [_break(), *_written_answer()],
+                log,
+                "the CLI log exceeded 100000 bytes",
+                count=none,
+                adapter=adapter,
+            )
+        with self.subTest(case="over the cap, in a give-up"):
+            self.assertRefuses(
+                [_break()],
+                log,
+                "the CLI exited 3 ",
+                "broke before that (not logged: 1)",
+                count=none,
+                adapter=adapter,
+                result=self.GIVE_UP_RESULT,
+                rc=3,
+            )
 
 
 if __name__ == "__main__":  # pragma: no cover

@@ -1,0 +1,1 @@
+I1226 14:40:18.103997    1654 machine_generate.go:599] Run: attempt 1 failed (stream reading error: read tcp 127.0.0.1:55888->127.0.0.1:55876: read: connection reset by peer), retrying in 4s
