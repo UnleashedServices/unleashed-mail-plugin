@@ -256,10 +256,10 @@ _CLI_CHANGES: Final[tuple[tuple[str, str], ...]] = (
 )
 # What a shown text never prints (§2.2): a URL, up to a double quote or whitespace; then each IPv6 address, bracketed
 # or bare, with its zone and port, and each IPv4 address with its port. The lengths are bounded (an IPv6 address has at
-# most 45 characters), so a long text costs no more than its length.
+# most 45 characters, and a bracketed one's zone ends at the next bracket), so a long text costs no more than its length.
 _SHOWN_URL = re.compile(r'https?://[^\s"]*')
 _SHOWN_ADDRESS = re.compile(
-    r"(?:\[(?=[0-9A-Fa-f.]*:)[0-9A-Fa-f:.]{2,45}(?:%[^\s\]]*)?\]"
+    r"(?:\[(?=[0-9A-Fa-f.]*:)[0-9A-Fa-f:.]{2,45}(?:%[^\s\[\]]*)?\]"
     r"|(?<![\w.])(?=[0-9A-Fa-f:.]{0,39}::|(?:[0-9A-Fa-f]{1,4}:){7})[0-9A-Fa-f:]+(?:\.\d+)*(?:%[\w.-]+)?"
     r"|(?<!\d)(?<!\d\.)\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?"
 )
@@ -512,11 +512,11 @@ def _review(args: argparse.Namespace) -> int:  # noqa: PLR0911, PLR0912, PLR0915
         return _fail("the CLI's stream carried no result event")
     if result.get("status") != "SUCCESS":
         return _fail(
-            f"the CLI reported status {str(result.get('status'))[:40]!r}: {str(result.get('error') or '')[:300]!r}"
+            f"the CLI reported status {str(result.get('status'))[:40]!r}: '{_shown(str(result.get('error') or ''))}'"
         )
     if result.get("error"):
         return _fail(
-            f"the CLI reported an error beside its response: {str(result.get('error'))[:300]!r}"
+            f"the CLI reported an error beside its response: '{_shown(str(result.get('error')))}'"
         )
     if result.get("finished_reason"):
         return _fail(
@@ -1906,7 +1906,7 @@ class _BrokenRequests:
         """§2.2's conditions: a message of another shape or cause (1, 3), then the number (2), then condition 4."""
         if self.other:
             return (
-                "the CLI log gives a broken request a cause that is not an accepted one: "
+                "the CLI log names a broken request in a shape or with a cause that is not an accepted one: "
                 f"'{self.other_text}'"
             )
         if self.lines != self.steps:

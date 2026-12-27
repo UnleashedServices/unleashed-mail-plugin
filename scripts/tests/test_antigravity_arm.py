@@ -10756,16 +10756,42 @@ class A14ABrokenRequestIsRetried(_Fixture):
                     rc=3,
                 )
 
+    def test_the_clis_own_error_is_shown_masked_after_exit_0(self) -> None:
+        """Beside cell 3: with exit 0 a round with a broken request reaches the two refusals that print the CLI's own
+        error, one for a status that is not `SUCCESS` and one for an error beside the response. Both mask it.
+        """
+        error = (
+            f'Post "https://h.googleapis.com/a?key=SECRET": read tcp {PAIR}: '
+            f"someone@example.com {FIXTURE_USER} LAST"
+        )
+        for status, words in (
+            ("SUCCESS", "the CLI reported an error beside its response: "),
+            ("ERROR", "the CLI reported status 'ERROR': "),
+        ):
+            with self.subTest(status=status):
+                self.assertRefuses(
+                    [_break(), *_written_answer()],
+                    [_retry(EARLY_END)],
+                    f"{words}'Post \"<url>\": read tcp <address>-><address>: <redacted> <redacted> LAST'",
+                    absent=self.SECRETS,
+                    result={"status": status, "response": REVIEW_TEXT, "error": error},
+                )
+
     def test_a_very_long_error_is_masked_in_time(self) -> None:
-        """The masks run in time proportional to the text: 2 MB that a pattern without a bound would search again from
-        every character. The limit is generous (the round takes about two seconds)."""
+        """The masks run in time proportional to the text: 2.4 MB that a pattern without a bound, or a zone that runs past
+        the next bracket, would search again from every character. The limit is generous (the round takes about two
+        seconds)."""
         self.assertRefuses(
             [_break()],
             [_retry(EARLY_END)],
             "; the CLI's own error: '",
             result={
                 **self.GIVE_UP_RESULT,
-                "error": "[" + ":" * 1_000_000 + " " + ":." * 500_000,
+                "error": "["
+                + ":" * 1_000_000
+                + " "
+                + ":." * 500_000
+                + "[::%" * 100_000,
             },
             rc=3,
             timeout=40,
@@ -10844,7 +10870,7 @@ class A14ABrokenRequestIsRetried(_Fixture):
         and each of them before what the answer lacks (§2.3)."""
         refused = _retry(f"request failed: {CAPACITY}")
         wording = glog("machine_generate", next(iter(CLI_CHANGES)))
-        cause = "a cause that is not an accepted one: 'Run: attempt 1 failed (request failed: "
+        cause = "in a shape or with a cause that is not an accepted one: 'Run: attempt 1 failed (request failed: "
         number = "the stream reported 2 broken request(s) and the CLI log names 1;"
         two = [_break(), _break(51), *_written_answer()]
         one_missing = "2 (early end: 1, not logged: 1)"
@@ -10899,7 +10925,7 @@ class A14ABrokenRequestIsRetried(_Fixture):
                         f"Run: attempt 1 failed ({EARLY_END}), giving up",
                     ),
                 ],
-                "a cause that is not an accepted one: 'Run: attempt 1 ",
+                "in a shape or with a cause that is not an accepted one: 'Run: attempt 1 ",
                 "), giving up'",
                 count="1 (early end: 1, other: 1, without a step: 1); the first other: '",
             )
@@ -10916,7 +10942,7 @@ class A14ABrokenRequestIsRetried(_Fixture):
                 self.assertRefuses(
                     [_break(), *_written_answer()],
                     [line],
-                    "a cause that is not an accepted one: 'Run: attempt ",
+                    "in a shape or with a cause that is not an accepted one: 'Run: attempt ",
                     count=ONE_OTHER,
                 )
 
@@ -10945,15 +10971,17 @@ class A14ABrokenRequestIsRetried(_Fixture):
                 self.assertRefuses(
                     [_break(), *_written_answer()],
                     [_retry(reason)],
-                    "a cause that is not an accepted one: 'Run: attempt 1 failed (",
+                    "in a shape or with a cause that is not an accepted one: 'Run: attempt 1 failed (",
                     count=f"{ONE_OTHER}Run: attempt 1 failed (",
                 )
 
     def test_a_lost_connection_no_run_recorded_is_accepted(self) -> None:
         """Cell 8: wordings that no run of this adapter recorded, each with its source: Go's `net.OpError` and its name
         lookup (R5), the system's words for its error numbers (R5), a stored conversation (R13), and the vendor's
-        changelog (R11)."""
+        changelog (R11). Each part of the list that no recorded line needs stands in one of them; the idle timeouts are
+        the recorded wording (R4) with Go's other spellings of a duration."""
         error, lost = "1 (connection error: 1)", "1 (connection lost: 1)"
+        idle, server = "1 (idle timeout: 1)", "dial tcp: lookup a.b.com on 10.0.0.1:53"
         for cause, count in (
             ("dial tcp: lookup a.b.com on 10.0.0.1:53: no such host", error),  # R5
             ("dial tcp: lookup a.b.com: no such host", error),  # R5
@@ -10962,6 +10990,26 @@ class A14ABrokenRequestIsRetried(_Fixture):
             ("dial tcp [fe80::1%en0]:443: connect: no route to host", error),  # R5
             ("dial tcp 1.2.3.4:443: i/o timeout", error),  # R5
             (f"write tcp {PAIR}: write: broken pipe", error),  # R5
+            (
+                "dial tcp 1.2.3.4:443: connect: can't assign requested address",
+                error,
+            ),  # R5
+            ("dial tcp 1.2.3.4:443: connect: host is down", error),  # R5
+            ("dial tcp 1.2.3.4:443: connect: network is down", error),  # R5
+            (
+                f"read tcp {PAIR}: read: network dropped connection on reset",
+                error,
+            ),  # R5
+            (f"write tcp {PAIR}: write: socket is not connected", error),  # R5
+            (f"write tcp {PAIR}: software caused connection abort", error),  # R5
+            ("dial tcp: lookup a.b.com: i/o timeout", error),  # R5
+            (f"{server}: dial udp 10.0.0.1:53: connect: network is down", error),  # R5
+            (f"{server}: read udp 10.0.0.2:5->10.0.0.1:53: i/o timeout", error),  # R5
+            (f"{server}: write udp 10.0.0.2:5->10.0.0.1:53: broken pipe", error),  # R5
+            *(
+                (f"stream idle timeout ({wait}): context deadline exceeded", idle)
+                for wait in ("1h0m0s", "500ms", "250µs", "100ns")
+            ),
             (f"read tcp {PAIR}: read: operation timed out", error),  # R13
             ("http2: client connection lost", lost),  # R11, CLI 1.4.1
             (
@@ -10973,7 +11021,7 @@ class A14ABrokenRequestIsRetried(_Fixture):
             with self.subTest(cause=cause):
                 self.assertPublishes(
                     [_break(), *_written_answer()],
-                    [_retry(f"request failed: {POST}{cause}")],
+                    [_retry(f"request failed: {'' if count == idle else POST}{cause}")],
                     count,
                 )
 
@@ -10989,7 +11037,10 @@ class A14ABrokenRequestIsRetried(_Fixture):
             "weird [fe80::1c2a%en0]:5->[2607:f8b0::1]:443 LAST",
             "weird <address>-><address> ",
         ),
+        ('Post "http://h.googleapis.com/a?key=SECRET": LAST', '"<url>": '),
         ("weird 2001:db8::7 LAST", "weird <address> "),
+        ("weird 2001:db8:0:0:0:0:0:7 LAST", "weird <address> "),
+        ("weird 2001:db8::1.2.3.4 LAST", "weird <address> "),
         ("weird fe80::1c2a%en0 LAST", "weird <address> "),
         ("lookup h on 10.0.0.1:53: LAST", "lookup h on <address>: "),
         ("denied for someone@example.com LAST", "denied for <redacted> "),
@@ -11197,6 +11248,39 @@ class A14ABrokenRequestIsRetried(_Fixture):
                 [_break(), _answer_event(80, "DONE", "a "), *_written_answer()],
                 REVIEW_TEXT,
                 "2 answer steps after the last broken request have text; exactly one",
+            ),
+        ):
+            with self.subTest(case=case):
+                self.assertRefuses(steps, [_retry(EARLY_END)], words, response=response)
+
+    def test_the_answer_conditions_are_judged_in_their_order(self) -> None:
+        """Plan §2.3: of two reasons that both apply, the first is given: how many steps have text, a step from before the
+        break, what followed the answer step, its state, and the response last."""
+        half, followed = _answer_event(40, "ACTIVE", "half "), _read_step(91, "{CWD}/x")
+        for case, steps, response, words in (
+            (
+                "two steps with text, one from before the break",
+                [half, _break(), _answer_event(40, "DONE", "a "), *_written_answer()],
+                REVIEW_TEXT,
+                "2 answer steps after the last broken request have text; exactly one",
+            ),
+            (
+                "a step from before the break, then a tool step",
+                [half, _break(), *_written_answer(index=40), followed],
+                REVIEW_TEXT,
+                "the answer went on in a step from before a broken request",
+            ),
+            (
+                "a tool step after the answer, another response",
+                [_break(), *_written_answer(), followed],
+                "other\n",
+                "the run went on after the answer step, with a step of type 'tool'",
+            ),
+            (
+                "an answer that did not end, another response",
+                [_break(), *_written_answer(state="ACTIVE")],
+                "other\n",
+                "the answer step's last state is 'ACTIVE', not 'DONE'",
             ),
         ):
             with self.subTest(case=case):
