@@ -1,0 +1,3 @@
+I1226 15:04:15.631219    1633 machine_generate.go:599] Run: attempt 1 failed (request failed: stream idle timeout (5m0s): context deadline exceeded), retrying in 4s
+I1226 15:09:19.653600    1633 machine_generate.go:599] Run: attempt 2 failed (request failed: stream idle timeout (5m0s): context deadline exceeded), retrying in 7.105937935s
+I1226 15:14:26.787174    1633 machine_generate.go:599] Run: attempt 3 failed (request failed: stream idle timeout (5m0s): context deadline exceeded), retrying in 11.232032282s

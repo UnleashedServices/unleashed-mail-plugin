@@ -1,0 +1,3 @@
+I1226 15:20:38.889569    1660 machine_generate.go:599] Run: attempt 1 failed (request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse": read tcp 127.0.0.1:56922->127.0.0.1:56911: read: connection reset by peer), retrying in 4s
+I1226 15:20:42.894007    1660 machine_generate.go:599] Run: attempt 2 failed (request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse": proxyconnect tcp: dial tcp 127.0.0.1:56911: connect: connection refused), retrying in 4.8981059s
+I1226 15:21:52.880907    1660 machine_generate.go:599] Run: attempt 1 failed (stream reading error: read tcp 127.0.0.1:56950->127.0.0.1:56911: read: connection reset by peer), retrying in 4s

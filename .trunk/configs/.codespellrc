@@ -5,6 +5,7 @@
 # mathematical term (codespell wants the unrelated "disjointedness").
 ignore-words-list = unparseable,disjointness,pre-empts,pre-empt,re-declaring,re-use,re-uses,ba,nd,fo,alle,ans,te,som,parms,inout,shs,crate,tread,ist,nin,fpr,strat,caf,anc,ody,afile,ue,fo,dout,nwe
 # Fixture corpora are deliberately near-miss character soup; spell-checking them is noise.
-skip = ./.git,./.trunk/tools,./.trunk/logs,./.claude,*.lock,./mcp/review-synthesizer/redactor_fixture.py
+# COREDEV-3806: the recorded streams hold text cut into pieces inside a word, and must stay byte for byte.
+skip = ./.git,./.trunk/tools,./.trunk/logs,./.claude,*.lock,./mcp/review-synthesizer/redactor_fixture.py,scripts/tests/fixtures/agy-1.6.4-broken-requests/*.stream.txt
 # Do not auto-"fix" prose. A wrong autocorrect in a shipped agent asset is worse than a typo.
 check-filenames =
